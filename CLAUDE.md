@@ -9,6 +9,7 @@ Read these before changing behaviour:
 - `README.md`: how the tool is used, every command and flag, the brief format.
 - `docs/decisions.md`: where the code departs from the spec and why, with the measurements behind each choice. Check it before "fixing" something that looks odd.
 - `docs/roadmap.md`: what is built, what the owner still owes, what comes next.
+- `docs/live-clips-plan.md`: the plan of 2026-11-29 for clips while a match is still on. Its way A (recording each stream) was built on 2026-11-30 as "Record live streams"; way B (fetching each goal's part from the live stream) was not. The code and the rules below win where they differ from it.
 - `docs/home-pc.md`: the owner's own steps for connecting the home PC to the data repository. Keep it true when sync's page or messages change.
 - `docs/youtube-upload.md`: the owner's own steps for the Google Cloud project that uploading needs. Its Google steps were written from Google's documentation, not run; keep it true when the sign-in, the permissions or the `.env` names change.
 - `docs/install-windows.md`: installing on Windows through WSL. Keep its versions, sizes and expected outputs true when setup, the commands or the test count change.
