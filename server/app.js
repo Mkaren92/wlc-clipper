@@ -131,11 +131,12 @@ const suggestRequest = z.strictObject({
  * @param {import('../src/ai/client.js').Ai} [options.ai]   replaced in tests
  * @param {import('../src/fetch.js').Downloader} [options.downloader]   replaced in tests
  * @param {(address: string) => Promise<Buffer>} [options.pictureDownload]   replaced in tests
+ * @param {import('../src/timer/read.js').TimerReader} [options.timerReader]   replaced in tests
  * @param {number} [options.syncEvery]   how often to look whether the owner's data needs syncing, in
  *   milliseconds. 0, the default, never looks by itself: the real dashboard passes a minute.
  * @param {boolean} [options.syncAnyAddress]   for tests, which sync with a folder and not with GitHub
  */
-export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, syncEvery = 0, syncAnyAddress = false }) {
+export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, timerReader, syncEvery = 0, syncAnyAddress = false }) {
   const app = express();
   const jobs = createJobs();
 
@@ -480,7 +481,7 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
 
   // --- Sources and fetching (server/sources.js) ------------------------------
 
-  addSourceRoutes(app, { dataDir, inDir, jobs, downloader, pictureDownload, cacheDir: path.join(outDir, '.cache'), transcriber: () => transcriber ?? getTranscriber() });
+  addSourceRoutes(app, { dataDir, inDir, jobs, downloader, pictureDownload, timerReader, cacheDir: path.join(outDir, '.cache'), transcriber: () => transcriber ?? getTranscriber() });
   addChatRoutes(app, { dataDir, outDir, inDir, jobs, videoPath, ai, ...(downloader ? { downloader } : {}) });
 
   // --- The owner's data that travels between machines (src/transfer/contents.js) ---

@@ -3,9 +3,10 @@
 // folder (`in/`), from a channel in the sources list. The engine does every check that counts (src/fetch.js);
 // this page runs the same link and range checks first (src/fetchLink.js), so a
 // mistake shows while typing instead of after the job starts.
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { checkFetchRange, fileLabel, MAX_FETCH_SECONDS, MAX_FILE_LABEL, MAX_WHOLE_SECONDS, videoLink } from '../../../src/fetchLink.js';
 import { formatClock, parseTime } from '../../../src/time.js';
+import { formatMatchTime, HALF_TIME, halfOf, halfProblem, MAX_TIMER_ACTIONS, MAX_TIMER_STREAMS, parseMatchTime, TIMER_AFTER, TIMER_BEFORE } from '../../../src/timer/matchTime.js';
 import { api } from '../api.js';
 import Icon from '../components/Icon.vue';
 import { describe, isActive, jobs, refresh as refreshJobs, track } from '../jobs.js';
@@ -48,6 +49,7 @@ onMounted(async () => {
     const answer = await api.sources();
     channels.value = answer.sources.filter((source) => source.status === 'agreed');
     installed.value = answer.downloaderInstalled;
+    readerInstalled.value = answer.timerReaderInstalled !== false;
   } catch (e) {
     loadError.value = e.message;
   }
@@ -196,6 +198,132 @@ async function stopClips() {
   await refreshJobs();
   stopping.value = false;
 }
+
+// --- Clips at a match time -------------------------------------------------------
+// The streams that watched one match, and each action's time on the match clock. The engine
+// finds that moment in every stream by reading the match timer on the streamer's screen
+// (src/timer/timerClips.js); this only asks and shows.
+//
+// What is typed here is kept in this browser as it is typed. A list of links and times is
+// minutes of work during a match, and a reload must not lose it.
+const TIMER_DRAFT = 'clipper.timerClips';
+let nextAction = 1;
+const newAction = () => ({ id: nextAction++, time: '', half: 'auto', label: '' });
+const timerLinks = ref('');
+const timerActions = ref([newAction()]);
+const timerBefore = ref(TIMER_BEFORE);
+const timerAfter = ref(TIMER_AFTER);
+const timerError = ref('');
+// Whether the program that reads the timer off the picture (Tesseract) is installed.
+const readerInstalled = ref(true);
+try {
+  const kept = JSON.parse(localStorage.getItem(TIMER_DRAFT) ?? 'null');
+  if (kept && typeof kept === 'object') {
+    if (typeof kept.links === 'string') timerLinks.value = kept.links;
+    if (Array.isArray(kept.actions) && kept.actions.length > 0) {
+      timerActions.value = kept.actions.slice(0, MAX_TIMER_ACTIONS).map((action) => ({
+        id: nextAction++, time: String(action?.time ?? ''), half: ['first', 'second'].includes(action?.half) ? action.half : 'auto', label: String(action?.label ?? ''),
+      }));
+    }
+    if (Number.isFinite(kept.before)) timerBefore.value = kept.before;
+    if (Number.isFinite(kept.after)) timerAfter.value = kept.after;
+  }
+} catch {
+  // No storage here, or not what this page wrote: the form starts empty.
+}
+watch([timerLinks, timerActions, timerBefore, timerAfter], () => {
+  try {
+    localStorage.setItem(TIMER_DRAFT, JSON.stringify({
+      links: timerLinks.value, actions: timerActions.value.map(({ time, half, label }) => ({ time, half, label })), before: timerBefore.value, after: timerAfter.value,
+    }));
+  } catch {
+    // Not kept; it still applies to this request.
+  }
+}, { deep: true });
+
+// Every link, checked as the engine will check it. Links may stand one on a line or with spaces between.
+const timerStreams = computed(() => timerLinks.value.split(/\s+/).filter(Boolean).map((text, index) => {
+  try {
+    return { url: videoLink(text).url, error: '' };
+  } catch (e) {
+    return { url: null, error: `Link ${index + 1}: ${e.message}` };
+  }
+}));
+// The same stream pasted twice is fetched once.
+const timerUrls = computed(() => [...new Set(timerStreams.value.filter((stream) => stream.url).map((stream) => stream.url))]);
+// Every action, with its time read and its half settled. A row left empty is not an action.
+const timerRows = computed(() => timerActions.value.map((action) => {
+  const empty = !action.time.trim() && !action.label.trim();
+  if (!action.time.trim()) return { ...action, empty, seconds: null, settled: null, error: empty ? '' : 'Give the time of this action on the match clock, such as 21:08.' };
+  try {
+    const seconds = parseMatchTime(action.time);
+    const settled = action.half === 'auto' ? halfOf(seconds) : action.half;
+    return { ...action, empty, seconds, settled, error: halfProblem(seconds, settled) };
+  } catch (e) {
+    return { ...action, empty, seconds: null, settled: null, error: e.message };
+  }
+}));
+const timerAsked = computed(() => timerRows.value.filter((row) => !row.empty));
+// One clip for each action from each stream.
+const timerCount = computed(() => timerUrls.value.length * timerAsked.value.length);
+const timerSecondsOk = computed(() => Number.isFinite(timerBefore.value) && timerBefore.value >= 0 && timerBefore.value <= 120 && Number.isFinite(timerAfter.value) && timerAfter.value >= 1 && timerAfter.value <= 120);
+const timerJobs = computed(() => jobs.list.filter((job) => job.kind === 'timer-clips'));
+const timerRunning = computed(() => timerJobs.value.find(isActive));
+const lastTimer = computed(() => timerRunning.value ?? timerJobs.value.at(-1));
+const timerReady = computed(() => installed.value && readerInstalled.value && channels.value.length > 0
+  && timerUrls.value.length > 0 && timerUrls.value.length <= MAX_TIMER_STREAMS && timerStreams.value.every((stream) => !stream.error)
+  && timerAsked.value.length > 0 && timerAsked.value.every((row) => !row.error)
+  && timerSecondsOk.value && !timerRunning.value);
+
+function addAction() {
+  if (timerActions.value.length < MAX_TIMER_ACTIONS) timerActions.value.push(newAction());
+}
+function removeAction(index) {
+  timerActions.value.splice(index, 1);
+  if (timerActions.value.length === 0) timerActions.value.push(newAction());
+}
+function clearTimerForm() {
+  timerLinks.value = '';
+  timerActions.value = [newAction()];
+  timerError.value = '';
+}
+async function getTimerClips() {
+  timerError.value = '';
+  try {
+    const job = await api.clipsAtMatchTimes({
+      urls: timerUrls.value,
+      actions: timerAsked.value.map((row) => ({ time: row.seconds, half: row.settled, label: row.label })),
+      before: timerBefore.value, after: timerAfter.value,
+    });
+    await track(job).catch(() => {});
+  } catch (e) {
+    timerError.value = e.message;
+  }
+}
+// Streams of the last request that were skipped because they were not ready (still live, or ended
+// and still being prepared by YouTube), and asking again for those alone, with the same actions.
+const WAITING = { live: 'still live', upcoming: 'not started yet', preparing: 'still being prepared' };
+const skippedStreams = computed(() => (lastTimer.value?.status === 'done' ? lastTimer.value.result.streams.filter((stream) => stream.waiting) : []));
+async function askSkippedAgain() {
+  timerError.value = '';
+  const { actions, before, after } = lastTimer.value.result;
+  try {
+    const job = await api.clipsAtMatchTimes({ urls: skippedStreams.value.map((stream) => stream.url), actions, before, after });
+    await track(job).catch(() => {});
+  } catch (e) {
+    timerError.value = e.message;
+  }
+}
+async function stopTimerClips() {
+  stopping.value = true;
+  try {
+    await api.stopJob(timerRunning.value.id);
+  } catch {
+    // It finished by itself in the meantime.
+  }
+  await refreshJobs();
+  stopping.value = false;
+}
 </script>
 
 <template>
@@ -296,6 +424,129 @@ async function stopClips() {
       </template>
       <p v-else-if="last.status === 'stopped'" class="row middle"><Icon name="stop" class="fixed" /> {{ describe(last) }} Nothing was kept.</p>
       <p v-else class="error" role="alert">{{ describe(last) }}</p>
+    </section>
+
+    <section class="panel">
+      <h2><Icon name="start" /> Clips at a match time</h2>
+      <p class="hint first">
+        For a match that several of your channels watched. Paste the links of their <strong>finished streams</strong>, and give
+        each action (a goal, a penalty, a red card, a second yellow) by its exact time on the match clock. The tool reads the
+        match timer each streamer shows on screen, finds that moment in every stream, and downloads from {{ timerBefore }} s
+        before it to {{ timerAfter }} s after into your videos: one clip for each action from each stream. It works for a
+        streamer who goes quiet at a goal too, because nothing is listened to.
+      </p>
+      <p v-if="loaded && !readerInstalled" class="notice">
+        The program that reads the timer is not installed yet. In Ubuntu, run <code>sudo apt install tesseract-ocr</code>, then
+        open this page again.
+      </p>
+
+      <label for="tc-links">Links to the streams, one on each line</label>
+      <textarea
+        id="tc-links" v-model="timerLinks" rows="4" autocomplete="off" spellcheck="false"
+        placeholder="https://www.youtube.com/watch?v=...&#10;https://www.youtube.com/watch?v=..."
+      />
+      <p v-for="stream in timerStreams.filter((one) => one.error)" :key="stream.error" class="error" role="alert">{{ stream.error }}</p>
+      <p v-if="timerUrls.length > MAX_TIMER_STREAMS" class="error" role="alert">At most {{ MAX_TIMER_STREAMS }} streams at a time; there are {{ timerUrls.length }}.</p>
+      <p v-else-if="timerUrls.length" class="muted length">{{ timerUrls.length }} {{ timerUrls.length === 1 ? 'stream' : 'streams' }}</p>
+
+      <div v-for="(action, index) in timerRows" :key="action.id" class="action">
+        <div class="row">
+          <div class="narrow">
+            <label :for="`tc-time-${action.id}`">Time on the match clock</label>
+            <input :id="`tc-time-${action.id}`" v-model="timerActions[index].time" type="text" placeholder="21:08" class="numbers" autocomplete="off" />
+          </div>
+          <div class="half">
+            <label :for="`tc-half-${action.id}`">Half</label>
+            <select :id="`tc-half-${action.id}`" v-model="timerActions[index].half">
+              <option value="auto">By the time{{ action.half === 'auto' && action.settled ? (action.settled === 'first' ? ': 1st half' : ': 2nd half') : '' }}</option>
+              <option value="first">1st half</option>
+              <option value="second">2nd half</option>
+            </select>
+          </div>
+          <div class="wide">
+            <label :for="`tc-name-${action.id}`">Start of the files' names (the score after it, say)</label>
+            <input :id="`tc-name-${action.id}`" v-model="timerActions[index].label" type="text" :maxlength="MAX_FILE_LABEL * 2" placeholder="10" autocomplete="off" spellcheck="false" />
+          </div>
+          <button class="fixed small icon-only go" :aria-label="`Remove action ${index + 1}`" title="Remove this action" @click="removeAction(index)"><Icon name="cross" /></button>
+        </div>
+        <p v-if="action.error" class="error" role="alert">{{ action.error }}</p>
+        <p v-else-if="action.half === 'auto' && action.seconds !== null && action.seconds >= HALF_TIME && action.seconds < HALF_TIME + 600" class="hint">
+          {{ formatMatchTime(action.seconds) }} is taken as the second half. If it was in the time added to the first half, choose “1st half”.
+        </p>
+      </div>
+      <div class="row middle actions-end">
+        <button class="fixed" :disabled="timerActions.length >= MAX_TIMER_ACTIONS" @click="addAction"><Icon name="plus" /> Add an action</button>
+        <button class="fixed" :disabled="!timerLinks && timerRows.every((row) => row.empty)" @click="clearTimerForm">Clear the form</button>
+        <span />
+        <button class="fixed primary" :disabled="!timerReady" @click="getTimerClips">
+          <Icon name="download" /> {{ timerCount ? `Get ${timerCount} ${timerCount === 1 ? 'clip' : 'clips'}` : 'Get the clips' }}
+        </button>
+      </div>
+      <p class="hint">
+        Your text goes in front of the name the tool gives each file, so all the clips of one action start alike:
+        <code>{{ fileLabel(timerAsked[0]?.label ?? '') || '10' }} channel_videoid_45m33s-46m03s.mp4</code>. Letters and digits are kept, anything else becomes a dash.
+        What you type here is kept in this browser until you clear it, so a reload does not lose it.
+      </p>
+      <details class="more">
+        <summary>Seconds before and after</summary>
+        <div class="row">
+          <div class="tiny"><label for="tc-before">Before</label><input id="tc-before" v-model.number="timerBefore" type="number" min="0" max="120" class="numbers" /></div>
+          <div class="tiny"><label for="tc-after">After</label><input id="tc-after" v-model.number="timerAfter" type="number" min="1" max="120" class="numbers" /></div>
+        </div>
+      </details>
+      <p v-if="!timerSecondsOk" class="error" role="alert">The seconds before must be between 0 and 120, and the seconds after between 1 and 120.</p>
+      <p v-if="busy && !timerRunning && timerReady" class="muted">Another job is running; these clips will wait for it.</p>
+      <p v-if="timerError" class="error" role="alert">{{ timerError }}</p>
+
+      <div v-if="lastTimer" class="result" :class="lastTimer.status" aria-live="polite">
+        <div v-if="isActive(lastTimer)" class="row middle">
+          <span class="fixed running"><span class="spinner" aria-hidden="true" /> {{ describe(lastTimer) }}</span>
+          <span />
+          <button class="fixed small" :disabled="stopping" @click="stopTimerClips"><Icon name="stop" /> {{ stopping ? 'Stopping…' : 'Stop' }}</button>
+        </div>
+        <template v-else-if="lastTimer.status === 'done'">
+          <p class="row middle done-line">
+            <Icon name="check" class="fixed" />
+            <span>{{ lastTimer.result.made }} of {{ lastTimer.result.asked }} clips are in your videos.</span>
+          </p>
+          <div v-if="skippedStreams.length" class="notice">
+            <p class="skipped-line">
+              {{ skippedStreams.length }} {{ skippedStreams.length === 1 ? 'stream was' : 'streams were' }} skipped because
+              {{ skippedStreams.length === 1 ? 'it is' : 'they are' }} not ready yet; the other streams went ahead. Ask again for
+              {{ skippedStreams.length === 1 ? 'it' : 'them' }} in a while: only {{ skippedStreams.length === 1 ? 'that stream' : 'those streams' }}, with the same actions.
+            </p>
+            <button class="small" :disabled="Boolean(timerRunning)" @click="askSkippedAgain"><Icon name="refresh" /> Ask again for the skipped {{ skippedStreams.length === 1 ? 'stream' : 'streams' }}</button>
+          </div>
+          <div v-for="stream in lastTimer.result.streams" :key="stream.url" class="stream">
+            <p class="stream-name">
+              <strong>{{ stream.channel || stream.url }}</strong><template v-if="stream.title">: {{ stream.title }}</template>
+              <span v-if="stream.waiting" class="chip warn">skipped: {{ WAITING[stream.waiting] ?? 'not ready yet' }}</span>
+            </p>
+            <p v-if="stream.waiting" class="muted">{{ stream.error }}</p>
+            <p v-else-if="stream.error" class="error">Nothing from this stream: {{ stream.error }}</p>
+            <ol class="clips">
+              <li v-for="(clip, n) in stream.clips" :key="n">
+                <div class="row middle">
+                  <span v-if="clip.label" class="chip mark fixed">{{ clip.label }}</span>
+                  <strong class="fixed numbers">{{ formatMatchTime(clip.time) }}</strong>
+                  <span class="muted fixed">{{ clip.half === 'first' ? '1st half' : '2nd half' }}</span>
+                  <template v-if="clip.name">
+                    <span class="muted fixed numbers">at {{ formatClock(clip.start).replace(/\.\d+$/, '') }} of the stream</span>
+                    <span v-if="clip.check === 'right'" class="chip good fixed">timer checked</span>
+                    <span v-else-if="clip.check === 'unread'" class="chip warn fixed">timer not read in the clip: look at it</span>
+                    <span v-else class="chip bad fixed">starts {{ Math.abs(clip.late) }} s too {{ clip.late > 0 ? 'early' : 'late' }}: look at it</span>
+                    <span />
+                    <button class="fixed small" @click="emit('open', clip.name)"><Icon name="scissors" /> Open</button>
+                  </template>
+                </div>
+                <p v-if="clip.error" class="error">Not downloaded: {{ clip.error }}</p>
+              </li>
+            </ol>
+          </div>
+        </template>
+        <p v-else-if="lastTimer.status === 'stopped'" class="row middle"><Icon name="stop" class="fixed" /> {{ describe(lastTimer) }} The clips already downloaded are kept.</p>
+        <p v-else class="error" role="alert">{{ describe(lastTimer) }}</p>
+      </div>
     </section>
 
     <section class="panel">
@@ -442,4 +693,12 @@ async function stopClips() {
 .result .muted { margin: 0 0 12px; word-break: break-word; }
 summary { cursor: pointer; font-weight: 600; }
 .names { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+/* Clips at a match time: one row for each action, and the result stream by stream. */
+.action { margin-top: 12px; }
+.half { flex: 0 1 210px; }
+.actions-end { margin-top: 12px; }
+.stream { margin-top: 10px; }
+.stream-name { margin: 0; word-break: break-word; }
+.stream-name .chip { margin-left: 8px; }
+.skipped-line { margin: 0 0 8px; }
 </style>

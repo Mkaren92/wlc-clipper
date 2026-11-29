@@ -18,6 +18,7 @@ It works on files on your disk and it does not post anything. The one way video 
 - Node.js 22.12 or later
 - `ffmpeg` and `ffprobe` on the PATH, built with libass (check: `ffmpeg -filters | grep subtitles`)
 - Python 3 with the venv module, only for captions and for fetching from YouTube or Twitch (on Ubuntu: `sudo apt install python3-venv`)
+- Tesseract, a program that reads text off a picture, only for ["Clips at a match time"](#clips-at-a-match-time) (on Ubuntu: `sudo apt install tesseract-ocr`; check: `tesseract --version`)
 
 It has only been run on Linux. **On Windows**, it runs inside WSL: follow [docs/install-windows.md](docs/install-windows.md), a step-by-step guide from an empty computer to a first clip.
 
@@ -264,7 +265,29 @@ The file is named after the channel, the video and the range, such as `channel-n
 
 **Your own name for the file.** On the Download page, "Your own name for the file (optional)" puts a name of yours in front of that name, so you can tell your downloads apart wherever videos are listed: typing `barca first goal` gives `barca-first-goal channel-name_<video id>_1h02m00s-1h05m00s.mp4`. Letters and digits are kept (of any alphabet), anything else becomes a dash, and it is cut at 40 characters. The tool's own part of the name stays as it is, after one space, so the credit, the chat and the skipping of parts already downloaded still work. The link, the times and this name stay in their boxes after a download, until you leave the page.
 
-**Clips from a stream's chat**, the second section of the Download page, works the other way round: paste the link of a **finished live stream**, optionally a few words (`goal, penalty`), and how many clips you want (6), and press "Get the clips". The tool reads the stream's chat and its top comments (not the video), finds its best moments, and downloads only those parts: 30 seconds before to 30 seconds after each one, so 1-minute clips (15 and 15 at first, 20 and 20 for 40-second clips, then 30 and 30 on 2026-11-22). Change the seconds under "Seconds before and after".
+### Clips at a match time
+
+The second section of the Download page is for a match that several of your channels watched: it gives you every streamer's reaction to every goal without your looking for any of them.
+
+1. Paste the links of the **finished streams**, one on each line (up to 12).
+2. For each goal, penalty, red card or second yellow, press "Add an action" and give its exact time on the match clock, such as `21:08`, and a text for the start of the files' names, such as the score after it (`10`).
+3. Press "Get the clips". Every stream gives one clip for every action, from 5 seconds before that time to 25 seconds after. Change the seconds under "Seconds before and after".
+
+How the moment is found: a streamer watching a match shows a match timer on screen, and it runs in step with what the streamer sees. The tool downloads a few seconds of the stream here and there, finds the timer in the picture, reads it, and works out which second of the stream shows the time you gave. It downloads that part and then reads the timer once more inside the clip itself. Nothing is listened to, so a streamer who goes quiet at a goal is found like any other. The reading is done on this computer by Tesseract (`sudo apt install tesseract-ocr`); no picture is sent anywhere.
+
+- **The half.** A time before 45:00 is in the first half and a time from 45:00 on in the second. For a goal in the time added to the first half (45:00 to about 50:00), choose "1st half" on its row: the timer starts the second half at 45:00 again, so the same time comes twice.
+- **Each clip says how sure it is.** "timer checked": the timer inside the clip shows your time where it should. "timer not read in the clip: look at it": the clip is where the timer said earlier, but it could not be read again (the streamer was showing something else). A clip that was a few seconds out is fetched again, corrected, by itself; a streamer's timer lost 31 seconds late in a match on the first day this was tried.
+- **A stream that is not ready yet is skipped, and the rest go ahead.** YouTube can take a while after a stream ends before it plays as an ordinary video; until then (and while a stream is still live) it is marked "skipped" in yellow, the side column says how many were skipped, and "Ask again for the skipped streams" asks for those alone, with the same actions, once they are ready.
+- **A stream with no timer the tool can find or read** gives nothing and says so; the other streams still give theirs. Download those parts by their times in the stream, with the form above.
+- **The names.** Your text goes in front of the name the tool makes, after it is made fit for a file name: `10 channel-name_<video id>_45m33s-46m03s.mp4`. So all the clips of one action start alike, and the credit in a compilation still finds the channel.
+- **What you type is kept** in your browser as you type it, until you press "Clear the form", so a reload during a match does not lose your links and times.
+- **The rules of a download hold for every clip**: only channels in your list, only finished streams.
+
+On the first three streams it was tried on (one match, 2026-11-29; timers black on red, black on white, and white on a see-through grey plate), all nine clips came out within a second of the moment found by hand, each with its timer checked, in three and a half minutes for the three streams (50 to 95 seconds a stream: most of it is finding the timer, which takes longer when the first place looked at is half-time). What it does not do yet: extra time, a timer that shows only minutes, and a timer it cannot find (there is no way yet to show it where the timer is).
+
+### Clips from a stream's chat
+
+**Clips from a stream's chat**, the third section of the Download page, works the other way round: paste the link of a **finished live stream**, optionally a few words (`goal, penalty`), and how many clips you want (6), and press "Get the clips". The tool reads the stream's chat and its top comments (not the video), finds its best moments, and downloads only those parts: 30 seconds before to 30 seconds after each one, so 1-minute clips (15 and 15 at first, 20 and 20 for 40-second clips, then 30 and 30 on 2026-11-22). Change the seconds under "Seconds before and after".
 
 A best moment is found two ways:
 
@@ -668,7 +691,7 @@ To use a different Python than `.venv/bin/python`, set the `CLIPPER_PYTHON` envi
 npm test
 ```
 
-Some tests run the real `ffmpeg` on a small generated video, so `ffmpeg` and `ffprobe` must be installed, built with the `libx264`, `aac` and `libopus` encoders (check: `ffmpeg -encoders | grep -E "libx264|libopus"`). They do not need the transcriber or the downloader, and they never reach YouTube, Twitch or an AI service.
+Some tests run the real `ffmpeg` on a small generated video, so `ffmpeg` and `ffprobe` must be installed, built with the `libx264`, `aac` and `libopus` encoders (check: `ffmpeg -encoders | grep -E "libx264|libopus"`). They do not need the transcriber or the downloader, and they never reach YouTube, Twitch or an AI service. Two tests read a timer off a generated video with Tesseract; without Tesseract they are skipped, and the rest still run.
 
 The tests cover the engine and the dashboard's server. They do not cover the dashboard's pages; check those by opening them in a browser.
 

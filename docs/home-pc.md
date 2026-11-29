@@ -1,6 +1,6 @@
 # Home PC: what to do
 
-What to do on the home PC so it has the same code and the same channels, clubs, logos, sounds and briefs as the office PC. Last updated 2026-11-27.
+What to do on the home PC so it has the same code and the same channels, clubs, logos, sounds and briefs as the office PC. Last updated 2026-11-29.
 
 The data lives in the private repository https://github.com/Mkaren92/wlc-clipper-data. The code lives in the public one, https://github.com/Mkaren92/wlc-clipper.
 
@@ -23,7 +23,14 @@ npm run dashboard
 If the project is in another folder, `cd` there instead. Then open http://127.0.0.1:4517.
 
 - `git status` should say `nothing to commit, working tree clean`. If it lists changed files, or says `Your branch is ahead of 'origin/main'`, there is work on the home PC that was never pushed. Do not delete the folder or clone again. Open Claude Code in that folder and write: **"I have work here that was never pushed. Get the latest main from GitHub, put it together with my work here, run the tests, and commit-push."**
-- `npm run setup` is **not** needed. Nothing new has to be installed.
+- `npm run setup` is **not** needed.
+- **One program is new since 2026-11-29, once on each PC: Tesseract**, which reads the match timer on a streamer's screen for "Clips at a match time" on the Download page. The home PC has it since that day. On a PC that does not, `tesseract --version` says "command not found"; install it with:
+
+  ```bash
+  sudo apt install tesseract-ocr
+  ```
+
+  Without it everything else works, and that section of the Download page says what is missing. If the sudo password is forgotten, set a new one from a Windows PowerShell window with `wsl -d Ubuntu -u root passwd <your Ubuntu user name>`; it does not ask for the old one.
 
 ## Pull before starting the dashboard: it matters more now
 

@@ -123,6 +123,7 @@ export const api = {
   deleteChat: (video) => request(`/api/chat/${enc(video)}`, { method: 'DELETE' }),
   checkChat: (video, options) => request(`/api/chat/${enc(video)}/check`, { method: 'POST', body: options }),
   clipsFromChat: (options) => request('/api/chat-clips', { method: 'POST', body: options }),
+  clipsAtMatchTimes: (options) => request('/api/timer-clips', { method: 'POST', body: options }),
   fixWords: (name) => request(`/api/clips/${enc(name)}/fix-words`, { method: 'POST' }),
   render: (name) => request(`/api/clips/${enc(name)}/render`, { method: 'POST' }),
   jobs: () => request('/api/jobs'),

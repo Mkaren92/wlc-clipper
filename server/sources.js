@@ -9,6 +9,9 @@ import { checkLive } from '../src/live.js';
 import { fetchPictures, listPictures, listSubscribers, pictureFile, removeOtherPictures, syncSource } from '../src/pictures.js';
 import { readSources, removeSource, saveSources, setSourceClubs, setSourceFavourite } from '../src/sources.js';
 import { formatClock, parseTime } from '../src/time.js';
+import { MAX_MATCH_SECONDS, MAX_TIMER_ACTIONS, MAX_TIMER_STREAMS } from '../src/timer/matchTime.js';
+import { timerReader } from '../src/timer/read.js';
+import { checkTimerRequest, clipsAtMatchTimes } from '../src/timer/timerClips.js';
 import { HttpError } from './http.js';
 
 const time = z.union([z.number().nonnegative(), z.string().min(1)]).transform((value, ctx) => {
@@ -24,6 +27,18 @@ const time = z.union([z.number().nonnegative(), z.string().min(1)]).transform((v
 // `transcribe`: make the whole transcript for "Suggest moments" straight after, as a job of its own.
 const fetchRequest = z.strictObject({ url: z.string().min(1).max(300), start: time.optional(), end: time.optional(), whole: z.boolean().optional(), transcribe: z.boolean().optional(), label: z.string().max(200).optional() })
   .refine((ask) => ask.whole === true || (ask.start !== undefined && ask.end !== undefined), { message: 'Give the start and the end of the part, or ask for the whole video.' });
+// Clips at a match time: the streams, and each action's time on the match clock (in seconds),
+// its half and the owner's text for the start of the files' names. The engine checks the rest.
+const timerRequest = z.strictObject({
+  urls: z.array(z.string().min(1).max(300)).min(1).max(MAX_TIMER_STREAMS),
+  actions: z.array(z.strictObject({
+    time: z.number().finite().min(0).max(MAX_MATCH_SECONDS),
+    half: z.enum(['first', 'second']),
+    label: z.string().max(200).default(''),
+  })).min(1).max(MAX_TIMER_ACTIONS),
+  before: z.number().min(0).max(120).optional(),
+  after: z.number().min(1).max(120).optional(),
+});
 
 /**
  * @param {import('express').Express} app
@@ -35,8 +50,9 @@ const fetchRequest = z.strictObject({ url: z.string().min(1).max(300), start: ti
  * @param {(address: string) => Promise<Buffer>} [options.pictureDownload]   replaced in tests
  * @param {string} [options.cacheDir]   where whole-video transcripts are kept (out/.cache)
  * @param {() => import('../src/transcribe/index.js').Transcriber} [options.transcriber]   the transcriber, asked for when needed
+ * @param {import('../src/timer/read.js').TimerReader} [options.timerReader]   reads a match timer off the picture; replaced in tests
  */
-export function addSourceRoutes(app, { dataDir, inDir, jobs, downloader = ytDlp(), pictureDownload, cacheDir, transcriber }) {
+export function addSourceRoutes(app, { dataDir, inDir, jobs, downloader = ytDlp(), pictureDownload, cacheDir, transcriber, timerReader: reader = timerReader() }) {
   // `prefixes` is what a file fetched from each source is named after, by source id.
   // A mark that changes whenever the saved list does. A page sends it back with a whole-list save,
   // so a page that read the list before a sync (or another tab) changed it cannot write the old list back.
@@ -50,6 +66,8 @@ export function addSourceRoutes(app, { dataDir, inDir, jobs, downloader = ytDlp(
     subscribers: await listSubscribers(dataDir, sources),
     prefixes: Object.fromEntries(sources.map((source) => [source.id, filePrefix(source.name)])),
     downloaderInstalled: await downloader.isInstalled(),
+    // Whether the match timer can be read (Tesseract), for "Clips at a match time" on the Download page.
+    timerReaderInstalled: await reader.isInstalled(),
   });
 
   app.get('/api/sources', async (req, res) => {
@@ -167,6 +185,25 @@ export function addSourceRoutes(app, { dataDir, inDir, jobs, downloader = ytDlp(
         : null;
       return { name: fetched.name, seconds: fetched.seconds, early: fetched.early, source: fetched.source.name, title: fetched.title, slow: fetched.slow, transcript };
     });
+    res.status(202).json(job);
+  });
+
+  // Clips at a match time: a short part of each stream around each action, found by reading the
+  // match timer on the streamer's screen. Every part is an ordinary fetch, so the same rules hold.
+  app.post('/api/timer-clips', async (req, res) => {
+    const parsed = timerRequest.safeParse(req.body);
+    if (!parsed.success) throw new HttpError(400, z.prettifyError(parsed.error));
+    // A link that is not a video's, or a time in the wrong half, is said now and not when the job's turn comes.
+    let checked;
+    try {
+      checked = checkTimerRequest(parsed.data);
+    } catch (error) {
+      throw new HttpError(400, error.message);
+    }
+    const sources = await readSources(dataDir);
+    const clips = checked.links.length * checked.actions.length;
+    const job = jobs.add('timer-clips', `${clips} ${clips === 1 ? 'clip' : 'clips'} at match times`, (onStep) =>
+      clipsAtMatchTimes({ ...parsed.data, sources, outDir: inDir, downloader, reader, onStep }));
     res.status(202).json(job);
   });
 }

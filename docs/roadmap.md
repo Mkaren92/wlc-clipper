@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated 2026-11-28. Update this file when something here changes.
+Last updated 2026-11-29. Update this file when something here changes.
 
 ## Built
 
@@ -20,6 +20,7 @@ Version 1 of the spec is complete: all three "evenings".
 - A YouTube title, description and tags for a compilation (2026-11-25): chapters and fan channels worked out, the owner's own text typed once and kept, title ideas and tags worked out from the match on this machine; short team names on a match for the chapter list
 - Tick boxes to delete several videos, clips or parts with one question (2026-11-27)
 - Favourite channels (2026-11-27): a star on a row of the Sources page lists that channel first, whatever its count
+- Clips at a match time (2026-11-29), on the Download page: the links of the finished streams that watched a match, and each goal, penalty or card by its exact time on the match clock with a text for the start of the files' names; every stream gives a 30-second clip of every action (5 seconds before, 25 after), found by reading the match timer on the streamer's screen with Tesseract, on this computer. On three streams of one match all nine clips came out within a second of the moment found by hand, in three and a half minutes
 - A missed penalty (2026-11-27): goal type "Penalty missed" on the goal card, titled "PENALTY MISSED", left out of the full-time scorers and silent on "Automatic"
 - The owner's own name in front of a fetched file's name (2026-11-25), from the Download page or `--label`; and the link stays in its box after a download
 - The leaning logo (2026-11-25): in a compilation, the logo of the club that scored or had a player sent off leans right and left three times as its card appears
@@ -54,7 +55,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Clips from a stream's chat are 1 minute (30 s before and after) since 2026-11-22, and "Skip parts already suggested" gives new parts when asking a stream again
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-609 tests pass (on the home PC on 2026-11-28, Ubuntu in WSL, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube or Twitch.
+630 tests pass (on the home PC on 2026-11-29, Ubuntu in WSL, ffmpeg 4.4.2, Tesseract 4.1.1). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube or Twitch. Two of them read a timer off a generated video with Tesseract and are skipped on a PC without it.
 
 ## Waiting on the owner
 
@@ -64,6 +65,8 @@ Version 1 of the spec is complete: all three "evenings".
 - **A verdict on caption timing** in continuous speech, judged by eye on real clips. Word starts after pauses were measured, and since 2026-11-22 starts under game sound (the clip "what-just-happened-here", rendered again with the fix): watch it and say whether the captions now land with the shouts.
 - **How to keep two downloader runs from rewriting the YouTube sign-in at once.** yt-dlp writes the cookies file back when it ends, and the live check runs beside a fetch or a chat download, so two can write it at the same moment and spoil it. Ways out: run downloader calls one at a time (the live check would then wait behind a long fetch), or hand each call a copy of the file (the rules say never to copy it). Found in review on 2026-11-22; not yet seen to happen.
 
+- **For the work PC, from the home PC (2026-11-29).** After `git pull`, install Tesseract once: `sudo apt install tesseract-ocr` (the steps, and what to do about a forgotten sudo password, are in `docs/home-pc.md`). Until then "Clips at a match time" says what is missing and everything else works.
+- **A verdict on clips at a match time, on the next match.** The owner looked at the first nine clips, made before the page existed, and found them "almost perfect"; what was short of perfect was not said. If the clips start too early or too late for the reaction, the seconds before and after are on the page.
 - **For the home PC, from the work PC (2026-11-25).** The steps are in `docs/home-pc.md` under "Do these once after the pull of 2026-11-25": run `npm test` once (done on the home PC on 2026-11-27: 607 passed, the leaning-logo test among them, with ffmpeg 4.4.2), save every match once on the Cards page, remove intro items and video sounds from older compilations and generate each once, and type the description's standing sentences there too, since compilations do not sync. `sounds/intro.mp4` stays in the home PC's sounds folder unused, because a video there is no longer a kind sync knows; it can be deleted by hand. The leaning logo's colour steps were measured only with ffmpeg 4.4.2 on the work PC.
 - **For the work PC, from the home PC (2026-11-24).** After `git pull`, run `npm run setup` once: it installs `yt-dlp-ejs`, the solver YouTube's JavaScript puzzle needs, without which a signed-in lookup fails with "could not be looked up" (on the home PC the sign-in was off for a day because of that); if `nvidia-smi --query-gpu=name --format=csv` finds a card there, it also installs the card's libraries. With no NVIDIA card, transcripts (captions, whole videos, hooks) and the clip's picture are made on the processor, exactly as before. The Combine page's sync marks and each video's own player need nothing; the owner tried them on the home PC and they work. Combinations stay on the PC they were made on (they do not sync), so one made at home is not on the work PC. On the home PC captions now run on its card (see "Captions on the graphics card" in `docs/decisions.md`): a word can start up to about 0.3 s apart between a clip made there and one made here, so compare caption timing between the two PCs with that in mind. The card code in `scripts/transcribe.py` and `src/render.js` can only be tried on the home PC: keep its fallback to the processor when changing those files, and leave a note here if it needs trying there.
 - **Pull the new code on every PC before adding the first Twitch channel.** A PC with older code cannot read a channels list that has a Twitch address, so its sync would stop with a message until it is updated.
@@ -85,6 +88,7 @@ Found in a review on 2026-11-22. They are in the pages, which need driving in a 
 
 ## Not verified
 
+- Clips at a match time beyond one match. It was run on three streams of one match, all 1080p, with three scoreboards; the page was driven in a hidden Chrome with one stream and two goals, not used by the owner yet. Not tried: the "skipped, not ready yet" notice and its "Ask again" button in a browser (built and tested with stand-ins only), Stop pressed while it runs, a Twitch broadcast, a 720p stream (digits two thirds the size), a goal in the time added to the first half on a real stream, a streamer whose timer is not in step with what they watch (the owner says they all are), and more than three scoreboard designs. Extra time is not handled at all.
 - The Windows guide (`docs/install-windows.md`) on a real Windows computer. Its Ubuntu steps were run from a fresh copy cloned from GitHub; installing WSL, and the browser and Explorer on the Windows side, were written from Microsoft's documentation and not run.
 - The Combine page in the owner's hands, beyond the sync marks (which the owner used on 2026-11-24 and confirmed work). It was driven by script: a whole run on generated test videos with a frame counter, and a preview of two of the owner's own videos (a fetched part and a phone recording), which played in step within about 0.03 s. Lining up a real reaction by eye and ear is the owner's to judge.
 - How a combined video sounds. Levels were measured, not listened to.
@@ -134,6 +138,11 @@ The owner was told about the rest on 2026-11-19 and accepted them as they are, a
 ## Next
 
 Nothing is decided. Ideas the owner has been offered:
+
+- For clips at a match time: remembering where each channel's timer is, so the search (about half the time of a stream) is skipped the next match (a new kind of saved data: the owner says whether it travels); a way to show the tool where the timer is when it cannot find it; extra time; and filling a compilation's timeline from the actions, goal card then its reactions
+- A waiting list for streams that are still live: the clips asked for wait, and download by themselves once YouTube has prepared the stream
+- Trying a part from a stream that has only just ended (`post_live`), which is refused today only out of caution; if it works, the wait after a stream's end goes
+- Recording chosen streams from kickoff as they happen (about 2 GB a stream for two hours), the only way to have the clips minutes after full time; it would lift the rule that a live stream is refused, so it waits for the owner's word and a 10-minute test first
 
 - Refreshing an open Sources page by itself when a sync brings a change; now it shows the older list until reloaded, and refuses "Save the list"
 - Covering swear words in `post.txt` titles too, where YouTube is strictest; and turning the cover or the muffle on or off for a clip that is already made

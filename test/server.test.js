@@ -81,6 +81,8 @@ beforeAll(async () => {
     transcriber: fakeTranscriber,
     ai: fakeAi,
     downloader: fakeDownloader,
+    // Stands in for reading a match timer off the picture (Tesseract): it finds no timer anywhere.
+    timerReader: { isInstalled: async () => true, async* places() {}, read: async (file, { from, count }) => Array.from({ length: count }, (_, k) => ({ t: from + k, readings: [] })) },
     // Sync is tried against a repository in a folder, never GitHub, and only when a test asks.
     syncAnyAddress: true,
     // Stands in for fetching a picture: any address gives the test video's first frame as a picture.
@@ -509,7 +511,7 @@ describe('sources and fetching', () => {
   const source = (status) => [{ id: 'a', name: 'Agreed Channel', url: 'https://www.youtube.com/@agreed', status, note: '' }];
 
   it('keeps the sources list, and fetches only from a channel marked as agreed', async () => {
-    expect((await api('/api/sources')).data).toEqual({ sources: [], version: expect.any(String), pictures: {}, subscribers: {}, prefixes: {}, downloaderInstalled: true });
+    expect((await api('/api/sources')).data).toEqual({ sources: [], version: expect.any(String), pictures: {}, subscribers: {}, prefixes: {}, downloaderInstalled: true, timerReaderInstalled: true });
     expect((await api('/api/sources', { method: 'PUT', body: [{ id: 'a', name: 'X', url: 'https://example.com/@x' }] })).status).toBe(400);
 
     // Asked, but not agreed yet: the fetch is refused and nothing is written.
@@ -625,6 +627,34 @@ describe('sources and fetching', () => {
     expect((await api('/api/sources/sync', { method: 'POST', body: { id: 'x', url: 'https://www.youtube.com/@agreed' }, headers: { Origin: 'https://example.com' } })).status).toBe(403);
     await jobs.idle();
     await api('/api/sources', { method: 'PUT', body: [] });
+  }, 60_000);
+
+  it('asks for clips at match times: checked before anything is queued, then one job for all the streams', async () => {
+    const ask = (body, headers) => api('/api/timer-clips', { method: 'POST', body, headers });
+    const goal = { time: 21 * 60 + 8, half: 'first', label: '10' };
+    // Said at once, not when the job's turn comes: no action, a link that is not a video's, a time in the wrong half, a made-up field.
+    expect((await ask({ urls: [link] })).status).toBe(400);
+    expect((await ask({ urls: ['https://example.com/video'], actions: [goal] })).data.error).toMatch(/^Stream 1: /);
+    expect((await ask({ urls: [link], actions: [{ ...goal, half: 'second' }] })).data.error).toMatch(/21:08 cannot be in the second half/);
+    expect((await ask({ urls: [link], actions: [goal], anything: true })).status).toBe(400);
+    expect((await ask({ urls: [link], actions: [goal] }, { Origin: 'https://example.com' })).status).toBe(403);
+    expect((await api('/api/jobs')).data.some((job) => job.kind === 'timer-clips')).toBe(false);
+
+    await api('/api/sources', { method: 'PUT', body: source('agreed') });
+    try {
+      // The same stream given twice is one stream. The stand-in reader finds no timer on it,
+      // which is this stream's answer and not a failed job.
+      const asked = await ask({ urls: [link, `${link}&t=90s`], actions: [goal] });
+      expect(asked.status).toBe(202);
+      expect(asked.data).toMatchObject({ kind: 'timer-clips', label: '1 clip at match times' });
+      const done = await finished(asked.data.id);
+      expect(done).toMatchObject({ status: 'done', result: { asked: 1, made: 0, streams: [{ url: link, clips: [], error: expect.stringMatching(/No running match timer was found/) }] } });
+      // The pieces it looked at were not left among the videos.
+      expect((await api('/api/videos')).data.map((video) => video.name)).toEqual(['game.mp4']);
+    } finally {
+      await jobs.idle();
+      await api('/api/sources', { method: 'PUT', body: [] });
+    }
   }, 60_000);
 });
 

@@ -113,10 +113,12 @@ Tip: to paste into the Ubuntu window, right-click, or press Ctrl+Shift+V.
 
 ```bash
 sudo apt update
-sudo apt install -y ffmpeg python3-venv git curl ca-certificates
+sudo apt install -y ffmpeg python3-venv git curl ca-certificates tesseract-ocr
 ```
 
 `sudo` asks for the password from step 2. This downloads a few hundred MB and takes a few minutes.
+
+`tesseract-ocr` is a program that reads text off a picture. Only "Clips at a match time" on the Download page uses it, to read the match timer on a streamer's screen; everything else works without it. It was added to this step on 2026-11-29 and installed that day on Ubuntu 22.04 by itself, not as part of a fresh run of this guide.
 
 **Check 1:**
 
@@ -124,9 +126,10 @@ sudo apt install -y ffmpeg python3-venv git curl ca-certificates
 ffmpeg -version | head -1
 python3 --version
 git --version
+tesseract --version | head -1
 ```
 
-**It should print** `ffmpeg version 4.4.2-0ubuntu0.22.04.1` (the start of the line), `Python 3.10.` and a number, and `git version` and a number.
+**It should print** `ffmpeg version 4.4.2-0ubuntu0.22.04.1` (the start of the line), `Python 3.10.` and a number, `git version` and a number, and `tesseract 4.1.1`.
 
 **Check 2**, that this ffmpeg has every piece the project uses:
 
@@ -182,8 +185,8 @@ This takes two to three minutes and uses every processor core.
 **It should end with** two lines like these, with no failed count:
 
 ```
- Test Files  25 passed (25)
-      Tests  609 passed (609)
+ Test Files  26 passed (26)
+      Tests  630 passed (630)
 ```
 
 The numbers grow as the project grows. What matters is that everything passed. If a test fails, see [Troubleshooting](#troubleshooting) before going on.
