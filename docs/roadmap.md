@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated 2026-11-29. Update this file when something here changes.
+Last updated 2026-11-30. Update this file when something here changes.
 
 ## Built
 
@@ -20,6 +20,7 @@ Version 1 of the spec is complete: all three "evenings".
 - A YouTube title, description and tags for a compilation (2026-11-25): chapters and fan channels worked out, the owner's own text typed once and kept, title ideas and tags worked out from the match on this machine; short team names on a match for the chapter list
 - Tick boxes to delete several videos, clips or parts with one question (2026-11-27)
 - Favourite channels (2026-11-27): a star on a row of the Sources page lists that channel first, whatever its count
+- Recording live streams (2026-11-30), on the Download page: the links of streams that are live now are recorded as they play, each into its own file, beside the job queue, until the stream ends, Stop, or 3 hours; and "Clips at a match time" cuts each goal's clip out of the recordings while they run, named by the match clock, each made once
 - Clips at a match time (2026-11-29), on the Download page: the links of the finished streams that watched a match, and each goal, penalty or card by its exact time on the match clock with a text for the start of the files' names; every stream gives a 30-second clip of every action (5 seconds before, 25 after), found by reading the match timer on the streamer's screen with Tesseract, on this computer. On three streams of one match all nine clips came out within a second of the moment found by hand, in three and a half minutes
 - A missed penalty (2026-11-27): goal type "Penalty missed" on the goal card, titled "PENALTY MISSED", left out of the full-time scorers and silent on "Automatic"
 - The owner's own name in front of a fetched file's name (2026-11-25), from the Download page or `--label`; and the link stays in its box after a download
@@ -55,7 +56,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Clips from a stream's chat are 1 minute (30 s before and after) since 2026-11-22, and "Skip parts already suggested" gives new parts when asking a stream again
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-630 tests pass (on the home PC on 2026-11-29, Ubuntu in WSL, ffmpeg 4.4.2, Tesseract 4.1.1). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube or Twitch. Two of them read a timer off a generated video with Tesseract and are skipped on a PC without it.
+647 tests pass (on the work PC on 2026-11-30, Linux, ffmpeg 4.4.2, Tesseract 4.1.1). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube or Twitch. Four of them read a timer off a generated video with Tesseract and are skipped on a PC without it.
 
 ## Waiting on the owner
 
@@ -65,6 +66,7 @@ Version 1 of the spec is complete: all three "evenings".
 - **A verdict on caption timing** in continuous speech, judged by eye on real clips. Word starts after pauses were measured, and since 2026-11-22 starts under game sound (the clip "what-just-happened-here", rendered again with the fix): watch it and say whether the captions now land with the shouts.
 - **How to keep two downloader runs from rewriting the YouTube sign-in at once.** yt-dlp writes the cookies file back when it ends, and the live check runs beside a fetch or a chat download, so two can write it at the same moment and spoil it. Ways out: run downloader calls one at a time (the live check would then wait behind a long fetch), or hand each call a copy of the file (the rules say never to copy it). Found in review on 2026-11-22; not yet seen to happen.
 
+- **A first match recorded live, on the home PC (2026-11-30).** The steps are in `docs/home-pc.md` under "Recording a match live". What only a real match can show: the timer read off a real recording, six streams at once on that line and disk, and two hours without a break. Tell Claude Code what happened: which streams recorded to the end, how long after a goal its clips were there, and any clip marked "timer not read".
 - **For the work PC, from the home PC (2026-11-29).** After `git pull`, install Tesseract once: `sudo apt install tesseract-ocr` (the steps, and what to do about a forgotten sudo password, are in `docs/home-pc.md`). Until then "Clips at a match time" says what is missing and everything else works.
 - **A verdict on clips at a match time, on the next match.** The owner looked at the first nine clips, made before the page existed, and found them "almost perfect"; what was short of perfect was not said. If the clips start too early or too late for the reaction, the seconds before and after are on the page.
 - **For the home PC, from the work PC (2026-11-25).** The steps are in `docs/home-pc.md` under "Do these once after the pull of 2026-11-25": run `npm test` once (done on the home PC on 2026-11-27: 607 passed, the leaning-logo test among them, with ffmpeg 4.4.2), save every match once on the Cards page, remove intro items and video sounds from older compilations and generate each once, and type the description's standing sentences there too, since compilations do not sync. `sounds/intro.mp4` stays in the home PC's sounds folder unused, because a video there is no longer a kind sync knows; it can be deleted by hand. The leaning logo's colour steps were measured only with ffmpeg 4.4.2 on the work PC.
@@ -88,6 +90,7 @@ Found in a review on 2026-11-22. They are in the pages, which need driving in a 
 
 ## Not verified
 
+- Recording live streams at a match. Two streams of channels in the list were recorded for a few minutes each (one with the downloader, one through the dashboard), and clips by the match clock were cut only out of made-up recordings with a drawn timer. Not tried: a match timer on a real recording (HLS at about 2 to 4.5 Mbit/s, where the finished streams measured before were other files), more than three streams at once (the owner ran three from the page for a minute or two), two hours, a stream that drops, the restart after a break (it is tried once, and only if YouTube answers at that moment), the recordings being ended when the dashboard is stopped, a recording ended by the 3-hour limit or a full disk on real files, and the page's Stop and Delete pressed by hand (the routes were called). The page was looked at in a browser: links checked, the live channels offered, a stream that had ended refused.
 - Clips at a match time beyond one match. It was run on three streams of one match, all 1080p, with three scoreboards; the page was driven in a hidden Chrome with one stream and two goals, not used by the owner yet. Not tried: the "skipped, not ready yet" notice and its "Ask again" button in a browser (built and tested with stand-ins only), Stop pressed while it runs, a Twitch broadcast, a 720p stream (digits two thirds the size), a goal in the time added to the first half on a real stream, a streamer whose timer is not in step with what they watch (the owner says they all are), and more than three scoreboard designs. Extra time is not handled at all.
 - The Windows guide (`docs/install-windows.md`) on a real Windows computer. Its Ubuntu steps were run from a fresh copy cloned from GitHub; installing WSL, and the browser and Explorer on the Windows side, were written from Microsoft's documentation and not run.
 - The Combine page in the owner's hands, beyond the sync marks (which the owner used on 2026-11-24 and confirmed work). It was driven by script: a whole run on generated test videos with a frame counter, and a preview of two of the owner's own videos (a fetched part and a phone recording), which played in step within about 0.03 s. Lining up a real reaction by eye and ear is the owner's to judge.
@@ -142,7 +145,7 @@ Nothing is decided. Ideas the owner has been offered:
 - For clips at a match time: remembering where each channel's timer is, so the search (about half the time of a stream) is skipped the next match (a new kind of saved data: the owner says whether it travels); a way to show the tool where the timer is when it cannot find it; extra time; and filling a compilation's timeline from the actions, goal card then its reactions
 - A waiting list for streams that are still live: the clips asked for wait, and download by themselves once YouTube has prepared the stream
 - Trying a part from a stream that has only just ended (`post_live`), which is refused today only out of caution; if it works, the wait after a stream's end goes
-- Recording chosen streams from kickoff as they happen (about 2 GB a stream for two hours), the only way to have the clips minutes after full time; it would lift the rule that a live stream is refused, so it waits for the owner's word and a 10-minute test first
+- For recording live streams: trying again after a pause when a recording breaks off and YouTube cannot be asked just then (today it gives up at once); giving up sooner on a recording that shows no match timer (a dozen places are looked through, which takes minutes); joining a stream late and catching up from its beginning (about 4.6 times as fast as it plays; its file cannot be read until it is finished, so the clips would wait for the catch-up); a count of recordings in the side column; Twitch; 720p to halve the disk (the timer has not been read at that size)
 
 - Refreshing an open Sources page by itself when a sync brings a change; now it shows the older list until reloaded, and refuses "Save the list"
 - Covering swear words in `post.txt` titles too, where YouTube is strictest; and turning the cover or the muffle on or off for a clip that is already made
@@ -157,7 +160,6 @@ Nothing is decided. Ideas the owner has been offered:
 - Ending the dashboard's running jobs when it is stopped with Ctrl+C. On 2026-11-21 a restart during a slow fetch left its ffmpeg running, holding a deleted 276 MB file, until it was ended by hand
 - A notice when a channel in the list goes live
 - Using the club a streamer supports elsewhere, such as choosing streamers by club when building a compilation for a match
-- Recording a live stream from now on for a set number of minutes, offered when the owner asked about fetching from a live stream
 - A screen for creating and editing briefs, so the JSON is not edited by hand
 - An option to keep the source's frame rate (60 fps) in clips and compilations, offered after the quality check of 2026-11-19 (see `docs/decisions.md`)
 - Cutting several ranges in one go

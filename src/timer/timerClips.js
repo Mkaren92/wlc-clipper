@@ -16,11 +16,16 @@
 //
 // Every piece and every part goes through fetchVideo, so the rules of `fetch` hold for each:
 // a channel in the sources list, a finished stream, a file named by the tool.
-import { mkdtemp, rm } from 'node:fs/promises';
+//
+// A stream that is being recorded, or was (record.js, 2026-11-30), is not asked for at all: its
+// pieces and parts are cut out of the recording on this computer, by the same steps. Seconds
+// are then seconds into the recording, and a part whose last second is not recorded yet waits.
+import { access, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fetchVideo, ytDlp } from '../fetch.js';
-import { videoLink } from '../fetchLink.js';
+import { fetchVideo, filePrefix, ytDlp } from '../fetch.js';
+import { fileLabel, videoLink } from '../fetchLink.js';
+import { cutRecording, recordedSeconds } from '../record.js';
 import { isStopped } from '../run.js';
 import { agreedSourceOf } from '../sources.js';
 import { agreedOffset, formatMatchTime, HALF_TIME, halfProblem, MAX_MATCH_SECONDS, MAX_TIMER_ACTIONS, MAX_TIMER_STREAMS, SURELY_SECOND, TIMER_AFTER, TIMER_BEFORE } from './matchTime.js';
@@ -44,6 +49,12 @@ const CHECK_SECONDS = 12;
 const CHECK_LEAD = 4;
 // A timer changes once a second and nobody says when in the second, so within this it is right.
 const CLOSE_ENOUGH = 1.5;
+// In a recording that is still running the match is at its end, so the timer is looked for there
+// first: this many seconds back from what is recorded, then at parts of its length.
+const RECORDING_LOOKS = [8, 60, 180, 420, 900];
+// How long a part waits for its last second to be recorded, beyond the seconds still missing.
+const WAIT_FOR_RECORDING = 120;
+const WAIT_STEP = 2000;
 
 /**
  * Check a request before any stream is asked about: the links, the actions and the seconds.
@@ -95,10 +106,12 @@ export function checkTimerRequest({ urls, actions, before = TIMER_BEFORE, after 
  * @param {string} options.outDir          the videos folder
  * @param {import('../fetch.js').Downloader} [options.downloader]
  * @param {import('./read.js').TimerReader} [options.reader]
+ * @param {(videoId: string) => Promise<Array<{ id: string, file: string, channel: string, title: string, running: () => boolean }>>} [options.recordings]
+ *   the recordings of a stream on this computer, the newest first; a stream that has any is cut from them and not asked for
  * @param {(step: string, detail?: unknown) => void} [options.onStep]
  * @returns {Promise<{ asked: number, made: number, streams: object[] }>}
  */
-export async function clipsAtMatchTimes({ urls, actions: asked, before: askedBefore, after: askedAfter, sources, outDir, downloader = ytDlp(), reader = timerReader(), onStep = () => {} }) {
+export async function clipsAtMatchTimes({ urls, actions: asked, before: askedBefore, after: askedAfter, sources, outDir, downloader = ytDlp(), reader = timerReader(), recordings = async () => [], onStep = () => {} }) {
   const { links, actions, before, after } = checkTimerRequest({ urls, actions: asked, before: askedBefore, after: askedAfter });
   if (!(await downloader.isInstalled())) throw new Error('The downloader is not installed. Run "npm run setup" to install it.');
   if (!(await reader.isInstalled())) {
@@ -114,8 +127,9 @@ export async function clipsAtMatchTimes({ urls, actions: asked, before: askedBef
     for (const [index, link] of links.entries()) {
       const place = { stream: index + 1, streams: links.length };
       try {
-        streams.push(await clipsOfStream({
-          link, actions, before, after, sources, outDir, downloader, reader, work,
+        const recorded = await recordings(link.id);
+        streams.push(await (recorded.length > 0 ? clipsOfRecordings : clipsOfStream)({
+          link, recorded, actions, before, after, sources, outDir, downloader, reader, work,
           onStep: (step) => onStep(step, step === 'fetching' ? { ...place, done, total } : place),
           onClip: () => {
             done += 1;
@@ -140,6 +154,23 @@ export async function clipsAtMatchTimes({ urls, actions: asked, before: askedBef
   };
 }
 
+/**
+ * Where a stream's pieces come from: YouTube or Twitch, through `fetchVideo`, or a recording
+ * on this computer. Seconds are seconds into the stream, or into the recording.
+ *
+ * @typedef {object} Pieces
+ * @property {string} what             'stream' or 'recording', for messages
+ * @property {number} duration         how much there is, in seconds, when the work begins
+ * @property {number[]} looks          where a running timer is looked for first
+ * @property {string} noTimer          what to do when no timer is found, for the message
+ * @property {(second: number) => Promise<number>} until
+ *   how much there is once `second` is there, or once waiting for it is given up
+ * @property {(job: { start: number, end: number, dir: string, action?: Action }) => Promise<{ file: string, name: string, seconds: number, early: number, slow?: string | null }>} piece
+ *   a probe (no `action`) or an action's part, as a file in `dir`
+ * @property {(action: Action, dir: string) => Promise<string | null>} [made]
+ *   the name of this action's part when it is already in `dir`
+ */
+
 /** One stream: look it up, find its timer's offset in each half that is needed, and download each action's part. */
 async function clipsOfStream({ link, actions, before, after, sources, outDir, downloader, reader, work, onStep, onClip }) {
   const site = link.site === 'twitch' ? 'Twitch' : 'YouTube';
@@ -152,12 +183,101 @@ async function clipsOfStream({ link, actions, before, after, sources, outDir, do
   // A stream that is not ready yet is skipped, not failed: the owner asks again for it later
   // (the page offers a button for exactly those). The other streams go on either way.
   const notYet = (message, waiting) => Object.assign(new Error(message), { waiting, channel: source.name, title: info.title });
-  if (info.live === 'is_live') throw notYet('This stream is still live. Its clips can be fetched once it has ended.', 'live');
+  if (info.live === 'is_live') throw notYet('This stream is still live. Its clips can be fetched once it has ended, or now if it is being recorded.', 'live');
   if (info.live === 'is_upcoming') throw notYet('This stream has not started yet.', 'upcoming');
   if (info.live === 'post_live') throw notYet(`This stream has ended, but ${site} is still preparing the video. Ask again for it in a while.`, 'preparing');
   if (!(info.duration > PROBE_SECONDS * 2)) throw new Error(`${site} did not say how long this stream is.`);
   // The stream is looked up once for all its probes and parts.
   const once = { ...downloader, info: async () => info };
+  /** @type {Pieces} */
+  const pieces = {
+    what: 'stream', duration: info.duration, looks: FIRST_LOOKS.map((part) => info.duration * part),
+    noTimer: 'Download these parts by their times in the stream instead.',
+    until: async () => info.duration,
+    piece: ({ start, end, dir, action }) => fetchVideo({ url: link.url, start, end, label: action?.label ?? '', sources, outDir: dir, downloader: once }),
+  };
+  const clips = await clipsFrom({ pieces, actions, before, after, outDir, reader, work, onStep, onClip });
+  return { url: link.url, videoId: link.id, title: info.title, channel: source.name, error: null, waiting: null, clips };
+}
+
+/**
+ * One stream that was recorded on this computer: each action's part is cut out of the
+ * recording that holds it. A recording that broke off and was started again is several files,
+ * so each is tried, the newest first, for the actions the ones before it did not give.
+ */
+async function clipsOfRecordings({ link, recorded, actions, before, after, outDir, reader, work, onStep, onClip }) {
+  /** Each action's part, or why it was not made; by the action's place in the list. */
+  const clips = actions.map(() => null);
+  for (const recording of recorded) {
+    const left = actions.map((action, index) => ({ action, index })).filter(({ index }) => !clips[index]?.name);
+    if (left.length === 0) break;
+    let made;
+    try {
+      made = await clipsFrom({ pieces: await piecesOfRecording(recording, link, work), actions: left.map(({ action }) => action), before, after, outDir, reader, work, onStep, onClip: () => {} });
+    } catch (error) {
+      if (isStopped()) throw error;
+      made = left.map(({ action }) => ({ label: action.label, time: action.time, half: action.half, error: error.message }));
+    }
+    // The newest recording's reason is kept for an action no recording gave.
+    for (const [k, { index }] of left.entries()) if (made[k].name || !clips[index]) clips[index] = made[k];
+  }
+  for (let k = 0; k < actions.length; k++) onClip();
+  return { url: link.url, videoId: link.id, title: recorded[0].title, channel: recorded[0].channel, error: null, waiting: null, recorded: true, clips };
+}
+
+/** @returns {Promise<Pieces>} */
+async function piecesOfRecording(recording, link, work) {
+  await access(recording.file).catch(() => {
+    throw new Error('The recording\'s file is gone.');
+  });
+  const duration = await recordedSeconds(recording.file);
+  // Named by the tool: the owner's text, the channel, the stream's id and the action's time on
+  // the match clock. Not a range in the stream: a recording does not know where in the stream it began.
+  const nameOf = (action) => {
+    const own = fileLabel(action.label ?? '');
+    // The time as the match clock shows it, minutes past 59 too: 71m10s, not 1h11m10s.
+    const clock = `${Math.floor(action.time / 60)}m${String(action.time % 60).padStart(2, '0')}s`;
+    return `${own ? `${own} ` : ''}${filePrefix(recording.channel)}_${link.id}_live-${action.half === 'first' ? 'h1' : 'h2'}-${clock}.mp4`;
+  };
+  let probes = 0;
+  return {
+    what: 'recording', duration,
+    looks: [...RECORDING_LOOKS.map((back) => duration - back), ...FIRST_LOOKS.map((part) => duration * part)],
+    noTimer: 'It may not have reached the match yet.',
+    async until(second) {
+      let have = await recordedSeconds(recording.file).catch(() => duration);
+      const giveUp = Date.now() + (Math.max(0, second - have) + WAIT_FOR_RECORDING) * 1000;
+      // The part's last second is not recorded yet: it is waited for, never cut short.
+      while (have < second + 1 && recording.running() && Date.now() < giveUp && !isStopped()) {
+        await new Promise((resolve) => setTimeout(resolve, WAIT_STEP));
+        have = await recordedSeconds(recording.file).catch(() => have);
+      }
+      return have;
+    },
+    async piece({ start, end, dir, action }) {
+      const name = action ? nameOf(action) : `probe-${++probes}.mp4`;
+      const cut = await cutRecording({ file: recording.file, start, end, out: path.join(dir, name) });
+      return { ...cut, name, slow: null };
+    },
+    made: async (action, dir) => access(path.join(dir, nameOf(action))).then(() => nameOf(action), () => null),
+  };
+}
+
+/** Find the timer's offset in each half that is needed, and make each action's part. */
+async function clipsFrom({ pieces, actions, before, after, outDir, reader, work, onStep, onClip }) {
+  const said = (action) => ({ label: action.label, time: action.time, half: action.half });
+  // A part that is already there (cut from this recording at an earlier goal) is not made again,
+  // and when every part is, the timer is not looked for at all.
+  const kept = new Map();
+  for (const action of actions) {
+    const name = await pieces.made?.(action, outDir);
+    if (name) kept.set(action, { ...said(action), name, already: true, check: 'kept', late: null, slow: null });
+  }
+  const todo = actions.filter((action) => !kept.has(action));
+  if (todo.length === 0) {
+    for (let k = 0; k < actions.length; k++) onClip();
+    return actions.map((action) => kept.get(action));
+  }
 
   /** Places in this stream's picture that have held a running timer, the latest first. */
   const boxes = [];
@@ -204,6 +324,8 @@ async function clipsOfStream({ link, actions, before, after, sources, outDir, do
     return null;
   }
 
+  const lastLook = pieces.duration - PROBE_SECONDS - 1;
+  if (!(lastLook >= 0)) throw new Error(`This ${pieces.what} is too short to find a match timer in.`);
   let probes = 0;
   /**
    * What the timer says at a second of the stream.
@@ -212,10 +334,10 @@ async function clipsOfStream({ link, actions, before, after, sources, outDir, do
    * @returns {Promise<{ offset: number, shows: number } | null>} null when no running timer is there
    */
   async function look(second, options) {
-    if (probes >= MAX_PROBES) throw new Error('The match timer could not be followed on this stream: it was looked for in too many places.');
+    if (probes >= MAX_PROBES) throw new Error(`The match timer could not be followed on this ${pieces.what}: it was looked for in too many places.`);
     probes += 1;
-    const start = Math.round(Math.max(0, Math.min(second, info.duration - PROBE_SECONDS - 1)));
-    const fetched = await fetchVideo({ url: link.url, start, end: start + PROBE_SECONDS, sources, outDir: work, downloader: once });
+    const start = Math.round(Math.max(0, Math.min(second, lastLook)));
+    const fetched = await pieces.piece({ start, end: start + PROBE_SECONDS, dir: work });
     try {
       const agreed = await running(fetched.file, fetched.early, PROBE_SECONDS, options);
       if (!agreed) return null;
@@ -230,7 +352,7 @@ async function clipsOfStream({ link, actions, before, after, sources, outDir, do
   async function lookAmong(seconds, fits = () => true, options = undefined) {
     // A second before the stream's start or after its end is looked for at that end: a stream
     // that began during the first half still shows that half's timer in its first minutes.
-    const inside = seconds.map((second) => Math.round(Math.max(0, Math.min(second, info.duration - PROBE_SECONDS - 1))));
+    const inside = seconds.map((second) => Math.round(Math.max(0, Math.min(second, lastLook))));
     for (const second of new Set(inside)) {
       const found = await look(second, options);
       if (found && fits(found)) return found;
@@ -241,10 +363,10 @@ async function clipsOfStream({ link, actions, before, after, sources, outDir, do
   const lookHarder = async (seconds, fits) => await lookAmong(seconds, fits) ?? (boxes.length > 0 ? await lookAmong(seconds, fits, { everywhere: true }) : null);
 
   onStep('timer');
-  const needs = { first: actions.some((action) => action.half === 'first'), second: actions.some((action) => action.half === 'second') };
-  const any = await lookAmong(FIRST_LOOKS.map((part) => info.duration * part));
+  const needs = { first: todo.some((action) => action.half === 'first'), second: todo.some((action) => action.half === 'second') };
+  const any = await lookAmong(pieces.looks);
   if (!any) {
-    throw new Error('No running match timer was found on this stream. It may not show one, or it may be too small or too faint to read. Download these parts by their times in the stream instead.');
+    throw new Error(`No running match timer was found on this ${pieces.what}. It may not show one, or it may be too small or too faint to read. ${pieces.noTimer}`);
   }
   /** Stream second minus timer second, for each half; null until it is known. */
   const offset = { first: null, second: null };
@@ -275,30 +397,36 @@ async function clipsOfStream({ link, actions, before, after, sources, outDir, do
 
   const clips = [];
   for (const action of actions) {
+    if (kept.has(action)) {
+      clips.push(kept.get(action));
+      onClip();
+      continue;
+    }
     onStep('fetching');
-    const said = { label: action.label, time: action.time, half: action.half };
     try {
-      if (offset[action.half] === null) throw new Error(`The timer of the ${action.half} half was not found on this stream.`);
-      clips.push({ ...said, ...await clipOfAction({ link, action, offset, before, after, duration: info.duration, sources, outDir, downloader: once, running }) });
+      if (offset[action.half] === null) throw new Error(`The timer of the ${action.half} half was not found on this ${pieces.what}.`);
+      clips.push({ ...said(action), ...await clipOfAction({ pieces, action, offset, before, after, outDir, running }) });
     } catch (error) {
       if (isStopped()) throw error;
-      clips.push({ ...said, error: error.message });
+      clips.push({ ...said(action), error: error.message });
     }
     onClip();
   }
-  return { url: link.url, videoId: link.id, title: info.title, channel: source.name, error: null, waiting: null, clips };
+  return clips;
 }
 
 /**
- * Download one action's part and check the timer inside it. `offset` is corrected when the
+ * Make one action's part and check the timer inside it. `offset` is corrected when the
  * timer turns out to have moved, so the half's later actions start from the right place.
  */
-async function clipOfAction({ link, action, offset, before, after, duration, sources, outDir, downloader, running }) {
-  const inside = (second) => second - before >= 0 && second + after <= duration;
+async function clipOfAction({ pieces, action, offset, before, after, outDir, running }) {
   let at = Math.round(offset[action.half] + action.time);
-  if (!inside(at)) throw new Error(`${formatMatchTime(action.time)} is outside this stream: it began after that moment or ended before it.`);
+  // In a recording still running the part's last second may not be there yet: it is waited for.
+  const duration = await pieces.until(at + after);
+  const inside = (second) => second - before >= 0 && second + after <= duration;
+  if (!inside(at)) throw new Error(`${formatMatchTime(action.time)} is outside this ${pieces.what}: it began after that moment or ended before it.`);
   for (let attempt = 1; ; attempt++) {
-    const fetched = await fetchVideo({ url: link.url, start: at - before, end: at + after, label: action.label, sources, outDir, downloader });
+    const fetched = await pieces.piece({ start: at - before, end: at + after, dir: outDir, action });
     // The action's moment in the file, which begins `early` seconds before the asked start.
     const moment = fetched.early + before;
     const from = Math.max(0, moment - CHECK_LEAD);
@@ -315,7 +443,7 @@ async function clipOfAction({ link, action, offset, before, after, duration, sou
       continue;
     }
     return {
-      name: fetched.name, start: at - before, end: at + after, seconds: fetched.seconds, early: fetched.early, slow: fetched.slow,
+      name: fetched.name, start: at - before, end: at + after, seconds: fetched.seconds, early: fetched.early, slow: fetched.slow ?? null,
       // 'right': the timer in the part shows the action's time where it should. 'unread': the timer
       // could not be read in the part, so it is where the half's offset says and nobody checked.
       // 'off': the timer was read and the part is `late` seconds away, even after correcting once.

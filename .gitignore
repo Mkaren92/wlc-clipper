@@ -5,6 +5,8 @@ in/
 web/dist/
 .env
 parts/
+# Live streams as they were recorded: large, and other people's broadcasts.
+recordings/
 data/
 sounds/
 # Campaign logos and other overlay images: the owner's, and the repository is public.

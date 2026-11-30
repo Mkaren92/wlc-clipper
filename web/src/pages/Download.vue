@@ -3,7 +3,7 @@
 // folder (`in/`), from a channel in the sources list. The engine does every check that counts (src/fetch.js);
 // this page runs the same link and range checks first (src/fetchLink.js), so a
 // mistake shows while typing instead of after the job starts.
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { checkFetchRange, fileLabel, MAX_FETCH_SECONDS, MAX_FILE_LABEL, MAX_WHOLE_SECONDS, videoLink } from '../../../src/fetchLink.js';
 import { formatClock, parseTime } from '../../../src/time.js';
 import { formatMatchTime, HALF_TIME, halfOf, halfProblem, MAX_TIMER_ACTIONS, MAX_TIMER_STREAMS, parseMatchTime, TIMER_AFTER, TIMER_BEFORE } from '../../../src/timer/matchTime.js';
@@ -197,6 +197,115 @@ async function stopClips() {
   }
   await refreshJobs();
   stopping.value = false;
+}
+
+// --- Recording live streams ----------------------------------------------------
+// A stream that is live is recorded as it plays (src/record.js), so "Clips at a match time"
+// below can cut a goal out of the recording minutes after it. A recording is not a job: it
+// runs beside the queue, and the server holds its state, which is asked for while this page
+// is on screen.
+const recordLinks = ref('');
+const recordings = ref([]);
+const recordLimits = ref({ max: 8, maxSeconds: 3 * 3600 });
+const recordErrors = ref([]);
+const recordStarting = ref(false);
+const recordNow = ref(Date.now());
+// The recording the page is asking about before deleting it, by its id.
+const confirmingRecording = ref('');
+const recordingBusy = ref('');
+const WHY = {
+  'stream-ended': 'the stream ended', stopped: 'stopped by you', cap: 'the longest length was reached', disk: 'the disk was nearly full',
+  failed: 'it broke off', restarted: 'it broke off and was started again', closed: 'the dashboard was closed',
+};
+const recordStreams = computed(() => recordLinks.value.split(/\s+/).filter(Boolean).map((text, index) => {
+  try {
+    const checked = videoLink(text);
+    if (checked.site !== 'youtube') return { url: null, error: `Stream ${index + 1}: only a YouTube stream can be recorded.` };
+    return { url: checked.url, error: '' };
+  } catch (e) {
+    return { url: null, error: `Stream ${index + 1}: ${e.message}` };
+  }
+}));
+const recordUrls = computed(() => [...new Set(recordStreams.value.filter((stream) => stream.url).map((stream) => stream.url))]);
+const recordingNow = computed(() => recordings.value.filter((one) => one.status === 'recording'));
+// The channels of the list that are live on YouTube now, as the live store already knows them.
+const liveNow = computed(() => Object.entries(live.channels)
+  .filter(([, stream]) => stream?.live && stream.videoId && /youtube\.com/.test(stream.url ?? ''))
+  .map(([id, stream]) => ({ name: channels.value.find((source) => source.id === id)?.name ?? 'A channel', url: stream.url }))
+  .filter((one) => !recordingNow.value.some((recording) => recording.url === one.url)));
+function addLiveNow() {
+  const have = new Set(recordUrls.value);
+  const more = liveNow.value.map((one) => one.url).filter((url) => !have.has(url));
+  recordLinks.value = [recordLinks.value.trim(), ...more].filter(Boolean).join('\n');
+}
+async function loadRecordings() {
+  try {
+    const answer = await api.recordings();
+    recordings.value = answer.recordings;
+    recordLimits.value = { max: answer.max, maxSeconds: answer.maxSeconds };
+  } catch {
+    // The server may be restarting; the next look will say.
+  }
+  recordNow.value = Date.now();
+}
+// Asked again every few seconds while something is being recorded and this tab is on screen.
+let recordTimer = null;
+onMounted(() => {
+  loadRecordings();
+  recordTimer = setInterval(() => {
+    if (!document.hidden && (recordingNow.value.length > 0 || recordStarting.value)) loadRecordings();
+  }, 5000);
+});
+onBeforeUnmount(() => clearInterval(recordTimer));
+async function record() {
+  recordErrors.value = [];
+  recordStarting.value = true;
+  const left = [];
+  // One after another: each stream is looked up before its recording starts.
+  for (const url of recordUrls.value) {
+    try {
+      await api.startRecording(url);
+    } catch (e) {
+      recordErrors.value.push(`${url}: ${e.message}`);
+      left.push(url);
+    }
+    await loadRecordings();
+  }
+  // What could not be started stays in the box, to try again.
+  recordLinks.value = left.join('\n');
+  recordStarting.value = false;
+}
+async function stopRecording(id) {
+  recordingBusy.value = id;
+  try {
+    await api.stopRecording(id);
+  } catch {
+    // It ended by itself in the meantime; the list will say so.
+  }
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  await loadRecordings();
+  recordingBusy.value = '';
+}
+async function deleteRecording(id) {
+  recordingBusy.value = id;
+  recordErrors.value = [];
+  try {
+    await api.deleteRecording(id);
+  } catch (e) {
+    recordErrors.value = [e.message];
+  }
+  confirmingRecording.value = '';
+  await loadRecordings();
+  recordingBusy.value = '';
+}
+const recordedFor = (one) => formatClock(Math.max(0, Math.round(((one.endedAt ?? recordNow.value) - one.startedAt) / 1000))).replace(/\.\d+$/, '');
+const sizeOf = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
+/** Put the streams that are recorded into the clips form below: those recording now, or else every one in the list. */
+function useRecorded() {
+  const from = recordingNow.value.length > 0 ? recordingNow.value : recordings.value;
+  const have = new Set(timerUrls.value);
+  const more = [...new Set(from.map((one) => one.url))].filter((url) => !have.has(url));
+  timerLinks.value = [timerLinks.value.trim(), ...more].filter(Boolean).join('\n');
 }
 
 // --- Clips at a match time -------------------------------------------------------
@@ -427,13 +536,67 @@ async function stopTimerClips() {
     </section>
 
     <section class="panel">
+      <h2><Icon name="video" /> Record live streams</h2>
+      <p class="hint first">
+        For a match that is on <strong>now</strong>. Paste the links of the streams that are live and press Record: each is
+        recorded as it plays, onto this computer, until the stream ends, you stop it, or {{ Math.round(recordLimits.maxSeconds / 3600) }} hours
+        have passed. While they record, “Clips at a match time” below cuts each goal out of the recordings, half a minute after it
+        happened. A recording takes about 2.5 GB for two hours, and at most {{ recordLimits.max }} run at once. Start them before
+        kickoff: a recording holds only what was shown after it began. Do not close or restart the dashboard while they record.
+      </p>
+      <p class="hint">
+        The recordings are files in the folder <code>recordings</code> of the project, not among your videos: a recording is
+        in a format that can be read while it is still being written, which the browser does not play. The clips cut from
+        them do go into your videos.
+      </p>
+      <label for="rec-links">Links to the live streams, one on each line</label>
+      <textarea
+        id="rec-links" v-model="recordLinks" rows="3" autocomplete="off" spellcheck="false"
+        placeholder="https://www.youtube.com/watch?v=...&#10;https://www.youtube.com/watch?v=..."
+      />
+      <p v-for="stream in recordStreams.filter((one) => one.error)" :key="stream.error" class="error" role="alert">{{ stream.error }}</p>
+      <div class="row middle actions-end">
+        <button v-if="liveNow.length" class="fixed" @click="addLiveNow">
+          <Icon name="plus" /> Add the {{ liveNow.length }} of your channels live now
+        </button>
+        <span />
+        <button class="fixed primary" :disabled="!installed || recordUrls.length === 0 || recordStreams.some((stream) => stream.error) || recordStarting" @click="record">
+          <Icon name="video" /> {{ recordStarting ? 'Starting…' : recordUrls.length > 1 ? `Record ${recordUrls.length} streams` : 'Record' }}
+        </button>
+      </div>
+      <p v-if="liveNow.length" class="muted length">Live now: {{ liveNow.map((one) => one.name).join(', ') }}</p>
+      <p v-for="problem in recordErrors" :key="problem" class="error" role="alert">{{ problem }}</p>
+
+      <ol v-if="recordings.length" class="clips recordings" aria-live="polite">
+        <li v-for="one in recordings" :key="one.id">
+          <div class="row middle">
+            <span v-if="one.status === 'recording'" class="chip good fixed"><span class="spinner" aria-hidden="true" /> recording</span>
+            <span v-else class="chip fixed" :class="one.why === 'failed' || one.why === 'disk' || one.why === 'closed' ? 'warn' : ''">ended: {{ WHY[one.why] ?? 'it ended' }}</span>
+            <strong class="fixed">{{ one.channel }}</strong>
+            <span class="muted title">{{ one.title }}</span>
+            <span class="muted fixed numbers">{{ recordedFor(one) }} · {{ sizeOf(one.bytes) }}</span>
+            <button v-if="one.status === 'recording'" class="fixed small" :disabled="recordingBusy === one.id" @click="stopRecording(one.id)"><Icon name="stop" /> Stop</button>
+            <button v-else-if="confirmingRecording !== one.id" class="fixed small" @click="confirmingRecording = one.id"><Icon name="cross" /> Delete</button>
+          </div>
+          <div v-if="confirmingRecording === one.id" class="confirm" role="alertdialog" :aria-label="`Delete the recording of ${one.channel}?`">
+            <span>Delete this recording of {{ one.channel }}? This cannot be undone. Clips already cut from it stay in your videos.</span>
+            <button class="small danger" :disabled="recordingBusy === one.id" @click="deleteRecording(one.id)">Delete</button>
+            <button class="small" @click="confirmingRecording = ''">Keep</button>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="panel">
       <h2><Icon name="start" /> Clips at a match time</h2>
       <p class="hint first">
-        For a match that several of your channels watched. Paste the links of their <strong>finished streams</strong>, and give
+        For a match that several of your channels watched. Paste the links of their <strong>finished streams</strong>, or of
+        streams you are <strong>recording</strong> above, and give
         each action (a goal, a penalty, a red card, a second yellow) by its exact time on the match clock. The tool reads the
         match timer each streamer shows on screen, finds that moment in every stream, and downloads from {{ timerBefore }} s
         before it to {{ timerAfter }} s after into your videos: one clip for each action from each stream. It works for a
-        streamer who goes quiet at a goal too, because nothing is listened to.
+        streamer who goes quiet at a goal too, because nothing is listened to. A stream with a recording on this computer is
+        cut from the recording: add each goal as it happens and press the button again, and only the new clips are made.
       </p>
       <p v-if="loaded && !readerInstalled" class="notice">
         The program that reads the timer is not installed yet. In Ubuntu, run <code>sudo apt install tesseract-ocr</code>, then
@@ -448,6 +611,7 @@ async function stopTimerClips() {
       <p v-for="stream in timerStreams.filter((one) => one.error)" :key="stream.error" class="error" role="alert">{{ stream.error }}</p>
       <p v-if="timerUrls.length > MAX_TIMER_STREAMS" class="error" role="alert">At most {{ MAX_TIMER_STREAMS }} streams at a time; there are {{ timerUrls.length }}.</p>
       <p v-else-if="timerUrls.length" class="muted length">{{ timerUrls.length }} {{ timerUrls.length === 1 ? 'stream' : 'streams' }}</p>
+      <p v-if="recordings.length" class="after"><button class="small" @click="useRecorded"><Icon name="plus" /> Use the streams {{ recordingNow.length ? 'being recorded' : 'that were recorded' }}</button></p>
 
       <div v-for="(action, index) in timerRows" :key="action.id" class="action">
         <div class="row">
@@ -521,6 +685,7 @@ async function stopTimerClips() {
             <p class="stream-name">
               <strong>{{ stream.channel || stream.url }}</strong><template v-if="stream.title">: {{ stream.title }}</template>
               <span v-if="stream.waiting" class="chip warn">skipped: {{ WAITING[stream.waiting] ?? 'not ready yet' }}</span>
+              <span v-if="stream.recorded" class="chip">from the recording</span>
             </p>
             <p v-if="stream.waiting" class="muted">{{ stream.error }}</p>
             <p v-else-if="stream.error" class="error">Nothing from this stream: {{ stream.error }}</p>
@@ -531,8 +696,10 @@ async function stopTimerClips() {
                   <strong class="fixed numbers">{{ formatMatchTime(clip.time) }}</strong>
                   <span class="muted fixed">{{ clip.half === 'first' ? '1st half' : '2nd half' }}</span>
                   <template v-if="clip.name">
-                    <span class="muted fixed numbers">at {{ formatClock(clip.start).replace(/\.\d+$/, '') }} of the stream</span>
-                    <span v-if="clip.check === 'right'" class="chip good fixed">timer checked</span>
+                    <span v-if="clip.already" class="chip fixed">already in your videos</span>
+                    <span v-else class="muted fixed numbers">at {{ formatClock(clip.start).replace(/\.\d+$/, '') }} of the {{ stream.recorded ? 'recording' : 'stream' }}</span>
+                    <span v-if="clip.already" />
+                    <span v-else-if="clip.check === 'right'" class="chip good fixed">timer checked</span>
                     <span v-else-if="clip.check === 'unread'" class="chip warn fixed">timer not read in the clip: look at it</span>
                     <span v-else class="chip bad fixed">starts {{ Math.abs(clip.late) }} s too {{ clip.late > 0 ? 'early' : 'late' }}: look at it</span>
                     <span />
@@ -701,4 +868,7 @@ summary { cursor: pointer; font-weight: 600; }
 .stream-name { margin: 0; word-break: break-word; }
 .stream-name .chip { margin-left: 8px; }
 .skipped-line { margin: 0 0 8px; }
+/* Live recordings: one row each. */
+.recordings .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.recordings .chip { display: inline-flex; align-items: center; gap: 6px; }
 </style>

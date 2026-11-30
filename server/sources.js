@@ -51,8 +51,9 @@ const timerRequest = z.strictObject({
  * @param {string} [options.cacheDir]   where whole-video transcripts are kept (out/.cache)
  * @param {() => import('../src/transcribe/index.js').Transcriber} [options.transcriber]   the transcriber, asked for when needed
  * @param {import('../src/timer/read.js').TimerReader} [options.timerReader]   reads a match timer off the picture; replaced in tests
+ * @param {ReturnType<import('../src/record.js').createRecorder>} [options.recorder]   the live recordings, which clips at a match time are cut from when a stream has one
  */
-export function addSourceRoutes(app, { dataDir, inDir, jobs, downloader = ytDlp(), pictureDownload, cacheDir, transcriber, timerReader: reader = timerReader() }) {
+export function addSourceRoutes(app, { dataDir, inDir, jobs, downloader = ytDlp(), pictureDownload, cacheDir, transcriber, timerReader: reader = timerReader(), recorder }) {
   // `prefixes` is what a file fetched from each source is named after, by source id.
   // A mark that changes whenever the saved list does. A page sends it back with a whole-list save,
   // so a page that read the list before a sync (or another tab) changed it cannot write the old list back.
@@ -189,7 +190,8 @@ export function addSourceRoutes(app, { dataDir, inDir, jobs, downloader = ytDlp(
   });
 
   // Clips at a match time: a short part of each stream around each action, found by reading the
-  // match timer on the streamer's screen. Every part is an ordinary fetch, so the same rules hold.
+  // match timer on the streamer's screen. Every part is an ordinary fetch, so the same rules hold;
+  // a stream that was recorded here is not fetched at all, its parts are cut out of the recording.
   app.post('/api/timer-clips', async (req, res) => {
     const parsed = timerRequest.safeParse(req.body);
     if (!parsed.success) throw new HttpError(400, z.prettifyError(parsed.error));
@@ -203,7 +205,7 @@ export function addSourceRoutes(app, { dataDir, inDir, jobs, downloader = ytDlp(
     const sources = await readSources(dataDir);
     const clips = checked.links.length * checked.actions.length;
     const job = jobs.add('timer-clips', `${clips} ${clips === 1 ? 'clip' : 'clips'} at match times`, (onStep) =>
-      clipsAtMatchTimes({ ...parsed.data, sources, outDir: inDir, downloader, reader, onStep }));
+      clipsAtMatchTimes({ ...parsed.data, sources, outDir: inDir, downloader, reader, recordings: (videoId) => recorder?.ofVideo(videoId) ?? [], onStep }));
     res.status(202).json(job);
   });
 }

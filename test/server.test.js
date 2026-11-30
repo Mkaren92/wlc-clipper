@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../server/app.js';
-import { run } from '../src/run.js';
+import { isStopped, run } from '../src/run.js';
 
 let dir;
 let server;
@@ -50,6 +50,20 @@ const fakeDownloader = {
   download: async (job) => {
     await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30', '-t', '1', '-pix_fmt', 'yuv420p', path.join(job.dir, `${job.name}.mp4`)]);
   },
+  // What YouTube says about a stream asked to be recorded: live, unless a test says otherwise.
+  liveStream: async () => ({ id: 'dQw4w9WgXcQ', title: 'On air', channel: 'Agreed Channel', channelId: 'UCxxx', handle: '@agreed', live: liveState, manifest: 'https://manifest.googlevideo.com/api/manifest/hls_variant/x.m3u8', agent: 'Test' }),
+};
+let liveState = 'is_live';
+// Stands in for recording a live stream: a file is written, and it goes on until it is stopped.
+const fakeRecord = async ({ file }) => {
+  await writeFile(file, 'a recording');
+  await new Promise((resolve, reject) => {
+    const look = setInterval(() => {
+      if (!isStopped()) return;
+      clearInterval(look);
+      reject(new Error('stopped'));
+    }, 10);
+  });
 };
 
 beforeAll(async () => {
@@ -81,6 +95,7 @@ beforeAll(async () => {
     transcriber: fakeTranscriber,
     ai: fakeAi,
     downloader: fakeDownloader,
+    liveRecord: fakeRecord,
     // Stands in for reading a match timer off the picture (Tesseract): it finds no timer anywhere.
     timerReader: { isInstalled: async () => true, async* places() {}, read: async (file, { from, count }) => Array.from({ length: count }, (_, k) => ({ t: from + k, readings: [] })) },
     // Sync is tried against a repository in a folder, never GitHub, and only when a test asks.
@@ -653,6 +668,53 @@ describe('sources and fetching', () => {
       expect((await api('/api/videos')).data.map((video) => video.name)).toEqual(['game.mp4']);
     } finally {
       await jobs.idle();
+      await api('/api/sources', { method: 'PUT', body: [] });
+    }
+  }, 60_000);
+
+  it('records a live stream beside the jobs: started, listed, stopped and removed by name', async () => {
+    const start = (body, headers) => api('/api/recordings', { method: 'POST', body, headers });
+    expect((await api('/api/recordings')).data).toEqual({ recordings: [], max: 8, maxSeconds: 3 * 3600 });
+    expect((await start({})).status).toBe(400);
+    expect((await start({ url: link, anything: true })).status).toBe(400);
+    expect((await start({ url: 'https://example.com/video' })).status).toBe(400);
+    expect((await start({ url: link }, { Origin: 'https://example.com' })).status).toBe(403);
+    // Only a channel in the list, and only while it is live.
+    expect((await start({ url: link })).data.error).toMatch(/"Agreed Channel", which is not in your sources list/);
+    await api('/api/sources', { method: 'PUT', body: source('agreed') });
+    try {
+      liveState = 'was_live';
+      expect((await start({ url: link })).data.error).toMatch(/not live, so there is nothing to record/);
+      liveState = 'is_live';
+      const started = await start({ url: `${link}&t=90s` });
+      expect(started.status).toBe(201);
+      expect(started.data).toMatchObject({ url: link, videoId: 'dQw4w9WgXcQ', channel: 'Agreed Channel', title: 'On air', status: 'recording' });
+      const { id } = started.data;
+      expect(id).toMatch(/^agreed-channel_dQw4w9WgXcQ_rec-\d{8}-\d{6}$/);
+      // It is not a job: the queue stays free for cuts and clips.
+      expect((await api('/api/jobs')).data.some((job) => job.finishedAt === null)).toBe(false);
+      expect((await api('/api/recordings')).data.recordings).toMatchObject([{ id, status: 'recording' }]);
+      expect((await start({ url: link })).data.error).toMatch(/already being recorded/);
+      // A fetch of the same stream is still refused: recording is the only thing a live stream allows.
+      expect((await api(`/api/recordings/${id}`, { method: 'DELETE' })).status).toBe(409);
+
+      expect((await api(`/api/recordings/${id}/stop`, { method: 'POST' })).status).toBe(200);
+      let ended;
+      for (let n = 0; n < 200 && !ended; n++) {
+        ended = (await api('/api/recordings')).data.recordings.find((one) => one.status === 'ended');
+        if (!ended) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(ended).toMatchObject({ id, why: 'stopped', bytes: 11 });
+      expect((await api(`/api/recordings/${id}/stop`, { method: 'POST' })).status).toBe(404);
+      expect((await api('/api/recordings/..%2F..%2Fsecret/stop', { method: 'POST' })).status).toBe(404);
+      // Removed by name, and only a recording's name.
+      expect((await api('/api/recordings/..%2F..%2Fsecret', { method: 'DELETE' })).status).toBe(404);
+      expect((await api('/api/recordings/agreed-channel_dQw4w9WgXcQ_rec-20200101-000000', { method: 'DELETE' })).status).toBe(404);
+      expect((await api(`/api/recordings/${id}`, { method: 'DELETE' })).status).toBe(200);
+      expect((await api('/api/recordings')).data.recordings).toEqual([]);
+      expect((await stat(path.join(dir, 'secret.mp4'))).size).toBeGreaterThan(0);
+    } finally {
+      liveState = 'is_live';
       await api('/api/sources', { method: 'PUT', body: [] });
     }
   }, 60_000);

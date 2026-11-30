@@ -36,6 +36,9 @@ import { formatClock } from './time.js';
  *   a video's top comments: only their words and like counts, never who wrote them
  * @property {(url: string) => Promise<{ site?: 'youtube' | 'twitch', name: string, channelId: string, handle: string, login?: string, pictureUrl: string, subscribers?: number | null }>} channel
  *   what the site says about a channel, for its profile picture and subscriber (on Twitch, follower) count (see pictures.js)
+ * @property {(url: string) => Promise<{ id: string, title: string, channel: string, channelId: string, handle: string, live: string, manifest: string, agent: string }>} [liveStream]
+ *   a YouTube stream that is live now, for recording it (see record.js): who it is from, its state,
+ *   and the address of the playlist that names its picture and sound together
  * @property {(url: string) => Promise<{ site?: 'youtube' | 'twitch', live: boolean, videoId?: string, title?: string, channelId?: string, handle?: string, login?: string, viewers?: number, started?: number }>} live
  *   whether a channel is broadcasting right now, and which stream (see live.js)
  */
@@ -513,6 +516,30 @@ export function ytDlp() {
         live: typeof data.live_status === 'string' ? data.live_status : '',
         // Whether YouTube offers a chat replay (a finished stream with chat on).
         chat: Boolean(data.subtitles?.live_chat),
+      };
+    },
+    async liveStream(url) {
+      // Asked without the sign-in first: several streams are recorded at once, and the fewer runs
+      // that hold the cookies file the better (see the rule on the YouTube sign-in). Only when
+      // YouTube refuses that is the stream asked about once more, signed in.
+      const ask = (signedIn) => call(['--skip-download', '--dump-single-json', '--', url], { timeout: 90_000 }, { signedIn });
+      const { stdout } = await ask(false).catch((first) => {
+        if (isStopped()) throw first;
+        return ask(true).catch((error) => {
+          throw youtubeRefusal(error) ?? new Error('The stream could not be looked up. Check the link, and that it is public.');
+        });
+      });
+      const data = JSON.parse(stdout);
+      // A live stream's picture comes as playlists, one for each size. Every one names the same
+      // master playlist, which lists them all with the sound: that one is recorded from.
+      const best = (data.formats ?? [])
+        .filter((format) => String(format.protocol ?? '').startsWith('m3u8') && format.vcodec && format.vcodec !== 'none' && Number(format.height) <= 1080 && typeof format.manifest_url === 'string')
+        .sort((a, b) => Number(b.height) - Number(a.height) || Number(b.tbr ?? 0) - Number(a.tbr ?? 0))[0];
+      return {
+        id: String(data.id ?? ''), title: data.title ?? '', channel: data.channel ?? data.uploader ?? 'Unknown channel',
+        channelId: data.channel_id ?? '', handle: data.uploader_id ?? '',
+        live: typeof data.live_status === 'string' ? data.live_status : '',
+        manifest: best?.manifest_url ?? '', agent: typeof best?.http_headers?.['User-Agent'] === 'string' ? best.http_headers['User-Agent'] : '',
       };
     },
     async chat({ url, dir, name }) {

@@ -23,6 +23,9 @@ import { addCombinationRoutes } from './combinations.js';
 import { addCompilationRoutes } from './compilations.js';
 import { HttpError } from './http.js';
 import { createJobs } from './jobs.js';
+import { createRecorder } from '../src/record.js';
+import { readSources } from '../src/sources.js';
+import { addRecordingRoutes } from './recordings.js';
 import { addSourceRoutes } from './sources.js';
 import { addSyncRoutes } from './sync.js';
 
@@ -125,6 +128,8 @@ const suggestRequest = z.strictObject({
  * @param {string} [options.soundsDir]  audio files to put under cards; next to the data folder when not given
  * @param {string} [options.overlaysDir]  overlay images (PNG) for clips; next to the data folder when not given
  * @param {string} options.dataDir     saved matches, cards and compilations
+ * @param {string} [options.recordingsDir]  live streams as they were recorded; next to the data folder when not given
+ * @param {typeof import('../src/record.js').recordLive} [options.liveRecord]   how a live stream is recorded; replaced in tests
  * @param {string} [options.webDir]    built dashboard pages, if they exist
  * @param {string} options.toolVersion
  * @param {import('../src/transcribe/index.js').Transcriber} [options.transcriber]   replaced in tests
@@ -136,7 +141,7 @@ const suggestRequest = z.strictObject({
  *   milliseconds. 0, the default, never looks by itself: the real dashboard passes a minute.
  * @param {boolean} [options.syncAnyAddress]   for tests, which sync with a folder and not with GitHub
  */
-export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, timerReader, syncEvery = 0, syncAnyAddress = false }) {
+export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), recordingsDir = path.join(dataDir, '..', 'recordings'), liveRecord, webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, timerReader, syncEvery = 0, syncAnyAddress = false }) {
   const app = express();
   const jobs = createJobs();
 
@@ -481,7 +486,10 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
 
   // --- Sources and fetching (server/sources.js) ------------------------------
 
-  addSourceRoutes(app, { dataDir, inDir, jobs, downloader, pictureDownload, timerReader, cacheDir: path.join(outDir, '.cache'), transcriber: () => transcriber ?? getTranscriber() });
+  // Live streams being recorded (src/record.js). Not jobs: they run beside the queue.
+  const recorder = createRecorder({ dir: recordingsDir, sources: () => readSources(dataDir), ...(downloader ? { downloader } : {}), ...(liveRecord ? { record: liveRecord } : {}) });
+  addRecordingRoutes(app, { recorder, jobs });
+  addSourceRoutes(app, { dataDir, inDir, jobs, downloader, pictureDownload, timerReader, recorder, cacheDir: path.join(outDir, '.cache'), transcriber: () => transcriber ?? getTranscriber() });
   addChatRoutes(app, { dataDir, outDir, inDir, jobs, videoPath, ai, ...(downloader ? { downloader } : {}) });
 
   // --- The owner's data that travels between machines (src/transfer/contents.js) ---
@@ -546,7 +554,7 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
     if (jobs.busy()) throw new HttpError(409, 'A clip is being made right now. Try again when it has finished.');
   }
 
-  return { app, jobs };
+  return { app, jobs, recorder };
 }
 
 /**

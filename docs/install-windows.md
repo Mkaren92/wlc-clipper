@@ -185,8 +185,8 @@ This takes two to three minutes and uses every processor core.
 **It should end with** two lines like these, with no failed count:
 
 ```
- Test Files  26 passed (26)
-      Tests  630 passed (630)
+ Test Files  27 passed (27)
+      Tests  647 passed (647)
 ```
 
 The numbers grow as the project grows. What matters is that everything passed. If a test fails, see [Troubleshooting](#troubleshooting) before going on.
@@ -295,8 +295,9 @@ The project's folders, all inside `~/wlc-clipper`:
 | `out/` | Finished clips, one folder each, with `clip.mp4` inside |
 | `parts/` | Plain parts saved with "Save this part as it is" |
 | `data/` | Matches and cards, combinations, compilations, your sources list and the channels' pictures |
-| `sounds/` | Your own sound and video files for cards |
+| `sounds/` | Your own sound files for cards |
 | `overlays/` | Logos and pictures shown over a whole clip |
+| `recordings/` | Live streams as they were recorded ("Record live streams"), to cut clips from. Large: about 2.5 GB for two hours |
 
 These six folders, and the file `.env`, are yours. They are never sent to GitHub and are not part of a download of the project. The tool creates the folders when it needs them.
 
@@ -410,7 +411,7 @@ npm run setup
 | Fetching from YouTube fails | Run `npm run setup` to update the downloader. Check the channel is in your Sources list; only those can be fetched from. If a download on the Download page says it came "the slow way", it shows why. |
 | A video does not play in the dashboard but cuts fine | The browser cannot play that file type. The start and end can still be typed, and the clip is made. |
 | Everything is very slow | Check the project is in `~/wlc-clipper` and not under `/mnt/c/`. Making video uses every processor core for about as long as the video plays. |
-| The disk fills up | The big folders are `in/`, `out/`, `parts/` and `data/compilations/`. Delete videos you no longer need from the dashboard. |
+| The disk fills up | The big folders are `recordings/`, `in/`, `out/`, `parts/` and `data/compilations/`. Delete recordings (on the Download page) and videos you no longer need from the dashboard. |
 
 ## Removing it
 

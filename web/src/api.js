@@ -90,6 +90,11 @@ export const api = {
   fetchPictures: () => request('/api/sources/pictures', { method: 'POST' }),
   sourcePictureUrl: (id, version) => `/media/source-pictures/${enc(id)}?v=${version}`,
   fetchVideo: (options) => request('/api/fetch', { method: 'POST', body: options }),
+  // Live streams being recorded, and those that were.
+  recordings: () => request('/api/recordings'),
+  startRecording: (url) => request('/api/recordings', { method: 'POST', body: { url } }),
+  stopRecording: (id) => request(`/api/recordings/${enc(id)}/stop`, { method: 'POST' }),
+  deleteRecording: (id) => request(`/api/recordings/${enc(id)}`, { method: 'DELETE' }),
   parts: () => request('/api/parts'),
   partUrl: (name) => `/media/parts/${enc(name)}`,
   savePart: (options) => request('/api/parts', { method: 'POST', body: options }),

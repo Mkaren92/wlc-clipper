@@ -1,0 +1,416 @@
+// Recording a live stream as it happens (asked for on 2026-11-30: the owner wants each
+// streamer's clip of a goal minutes after it, not hours after the stream has ended).
+//
+// A part of a live stream cannot be fetched: YouTube refuses a time range on a stream that is
+// still going (see docs/decisions.md). What can be done is to take the stream from now on, as
+// it plays, into a file, and cut the clips out of that file while it grows. So `fetch` keeps
+// refusing a live stream, and this is its own, equally narrow door:
+//
+//   - a YouTube link to one video that is live right now,
+//   - from a channel marked as agreed in the sources list, read from the stream's own data,
+//   - at most MAX_RECORDINGS at once, each ending by itself: when the stream ends, after
+//     MAX_RECORD_SECONDS, or when the disk is nearly full.
+//
+// A recording is not a job: it runs for hours beside the queue, so cuts and clips go on while
+// it does. Its file is an MPEG transport stream, the one kind that can be read while it is
+// still being written, in a folder of its own.
+import { mkdir, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { filePrefix, removeHiddenLeadIn, ytDlp } from './fetch.js';
+import { videoLink } from './fetchLink.js';
+import { probe } from './probe.js';
+import { run, withStop } from './run.js';
+import { agreedSourceOf } from './sources.js';
+
+/** @typedef {import('./sources.js').Source} Source */
+
+/** A recording ends by itself after this long, whatever the stream does. */
+export const MAX_RECORD_SECONDS = 3 * 3600;
+/** How many streams are recorded at once, at most. */
+export const MAX_RECORDINGS = 8;
+// A recording is not started with less free disk than this, and one that is running is ended
+// when less than STOP_FREE is left: 1080p came to about 21 MB a minute on 2026-11-30.
+const START_FREE = 4_000_000_000;
+const STOP_FREE = 1_500_000_000;
+// A recording whose file has not grown for this long has lost its stream.
+const STALLED = 120_000;
+// A recording that stopped by itself is started again, into a new file, this many times.
+const MAX_RESTARTS = 3;
+// Once a recording's file is this large, its picture is checked against the one that was asked for.
+const CHECK_FROM = 500_000;
+
+/**
+ * @typedef {object} Recording
+ * @property {string} id          the file's name without its ending; what the page names it by
+ * @property {string} name        the file's name
+ * @property {string} url         the stream's link, rebuilt from its checked id
+ * @property {string} videoId
+ * @property {string} channel     the channel's name in the sources list
+ * @property {string} title
+ * @property {number} startedAt   milliseconds
+ * @property {number | null} endedAt
+ * @property {'recording' | 'ended'} status
+ * @property {string | null} why  'stream-ended', 'stopped', 'cap', 'disk', 'failed', 'restarted' or 'closed'
+ * @property {number} bytes
+ */
+
+const NAME = /^[a-z0-9][a-z0-9-]{0,79}_[\w-]{11}_rec-\d{8}-\d{6}(?:_\d+)?$/;
+
+/** Whether `id` is a recording's name without its ending, as this tool makes it. */
+export const isRecordingId = (id) => typeof id === 'string' && NAME.test(id);
+
+// Where YouTube serves a live stream's playlist from. Anywhere else is refused.
+const MANIFEST_HOSTS = /^([a-z0-9-]+\.)+googlevideo\.com$/;
+
+/**
+ * Check a live stream's playlist address before ffmpeg is given it: it comes from outside.
+ *
+ * @param {unknown} address
+ * @returns {string}
+ */
+export function checkLiveManifest(address) {
+  let url;
+  try {
+    url = new URL(String(address));
+  } catch {
+    throw new Error('YouTube gave no live playlist for this stream.');
+  }
+  if (url.protocol !== 'https:' || !MANIFEST_HOSTS.test(url.hostname) || url.username || url.port) {
+    throw new Error('YouTube gave a live playlist at an address this tool does not take video from.');
+  }
+  return url.href;
+}
+
+/**
+ * Which picture and which sound to take from a live playlist, from ffprobe's list of its
+ * streams: the largest picture up to 1080p (the one with the most data when two are as large)
+ * and the sound with the most data.
+ *
+ * @param {Array<{ index: number, codec_type: string, height?: number, tags?: Record<string, string> }>} streams
+ * @returns {{ video: string, audio: string | null, height: number }}
+ *   `video` and `audio` are what ffmpeg is told to take (`-map`); see below for why they are not places in the list
+ */
+export function pickLiveStreams(streams) {
+  const rate = (stream) => Number(stream.tags?.variant_bitrate) || Number(stream.bit_rate) || 0;
+  const pictures = (streams ?? []).filter((stream) => stream.codec_type === 'video' && Number(stream.height) > 0 && Number(stream.height) <= 1080);
+  if (pictures.length === 0) throw new Error('This stream offers no picture this tool can record.');
+  const video = pictures.reduce((best, one) => (one.height > best.height || (one.height === best.height && rate(one) > rate(best)) ? one : best));
+  const sounds = (streams ?? []).filter((stream) => stream.codec_type === 'audio');
+  const audio = sounds.length === 0 ? null : sounds.reduce((best, one) => (rate(one) > rate(best) ? one : best));
+  // A stream is named to ffmpeg by the data rate its playlist states, not by its place in the
+  // list: on 2026-11-30 the 1080p picture was third in ffprobe's list and a 240p one stood there
+  // when ffmpeg read the same address a moment later, and 240p was recorded. A rate that is not
+  // in ffmpeg's list matches nothing, and the recording fails instead of taking another picture.
+  const named = (stream, kind) => (/^\d+$/.test(stream.tags?.variant_bitrate ?? '') ? `0:${kind}:m:variant_bitrate:${stream.tags.variant_bitrate}` : `0:${stream.index}`);
+  return { video: named(video, 'v'), audio: audio ? named(audio, 'a') : null, height: video.height };
+}
+
+/**
+ * Record a live playlist into `file` with ffmpeg, until the stream ends or `seconds` have been
+ * recorded. Picture and sound are copied as they are.
+ *
+ * The picture and the sound are taken from the one playlist that names them both, as one
+ * input, so their times stay together. Given as two inputs (which is how the downloader does
+ * it) each starts from its own zero, and a sound that began one piece later than the picture
+ * would stay that much out for the whole recording.
+ *
+ * @param {{ manifest: string, agent?: string, file: string, seconds: number, onPicked?: (chosen: { height: number }) => void }} job
+ *   `onPicked` is told the height of the picture that was asked for, so the recording can be checked against it
+ */
+export async function recordLive({ manifest, agent, file, seconds, onPicked = () => {} }) {
+  // Only https, so a playlist cannot point ffmpeg at a file on this computer.
+  const input = ['-protocol_whitelist', 'https,tls,tcp,crypto', ...(agent ? ['-user_agent', agent] : []), '-i', manifest];
+  const { stdout } = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', ...input], { timeout: 3 * 60 * 1000 });
+  const chosen = pickLiveStreams(JSON.parse(stdout).streams);
+  onPicked({ height: chosen.height });
+  await run('ffmpeg', [
+    '-y', '-hide_banner', '-loglevel', 'error', ...input,
+    '-map', chosen.video, ...(chosen.audio === null ? [] : ['-map', chosen.audio]),
+    '-c', 'copy', '-t', String(seconds), '-f', 'mpegts', file,
+  ]);
+}
+
+/** Free bytes on the disk that holds `dir`, or null when it cannot be told. */
+const diskFree = (dir) => statfs(dir).then((disk) => disk.bavail * disk.bsize, () => null);
+
+const two = (n) => String(n).padStart(2, '0');
+/** `20261130-174656`, in this computer's own time: when a recording began, for its file's name. */
+const stamp = (at) => {
+  const d = new Date(at);
+  return `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+};
+
+/**
+ * The recordings of one dashboard: starting, stopping, listing and removing them.
+ *
+ * @param {object} options
+ * @param {string} options.dir                       the recordings folder
+ * @param {() => Promise<Source[]>} options.sources   the saved sources list, read when it is needed
+ * @param {import('./fetch.js').Downloader} [options.downloader]
+ * @param {typeof recordLive} [options.record]       replaced in tests
+ * @param {(dir: string) => Promise<number | null>} [options.freeSpace]   replaced in tests
+ * @param {number} [options.every]                   how often the running recordings are looked at, in milliseconds
+ * @param {number} [options.stalled]                 how long a file may stand still before its recording is taken as lost, in milliseconds
+ */
+export function createRecorder({ dir, sources, downloader = ytDlp(), record = recordLive, freeSpace = diskFree, every = 30_000, stalled = STALLED }) {
+  /** What is being recorded now: id -> its state and how to stop it. */
+  const live = new Map();
+  // One stream is asked about at a time, so six started together do not all ask YouTube at once.
+  let asking = Promise.resolve();
+  let watcher = null;
+
+  const fileOf = (id) => path.join(dir, `${id}.ts`);
+  const noteOf = (id) => path.join(dir, `${id}.json`);
+  const note = (entry) => writeFile(noteOf(entry.id), `${JSON.stringify(entry.facts, null, 2)}\n`).catch(() => {});
+
+  /** End a running recording for a reason of the tool's own. */
+  function end(entry, why) {
+    if (entry.why) return;
+    entry.why = why;
+    entry.stopper.abort();
+  }
+
+  async function watch() {
+    for (const entry of live.values()) {
+      const size = await stat(fileOf(entry.id)).then((file) => file.size, () => 0);
+      if (size > entry.size) {
+        entry.size = size;
+        entry.grewAt = Date.now();
+        // The picture that was asked for is the picture that is being recorded, or the recording
+        // is thrown away and started again: a small picture must never pass for the stream.
+        if (size >= CHECK_FROM && entry.height && !entry.checked) {
+          entry.checked = true;
+          const made = await probe(fileOf(entry.id)).catch(() => null);
+          if (made && made.height !== entry.height) {
+            end(entry, 'wrong-picture');
+            continue;
+          }
+        }
+      } else if (Date.now() - entry.grewAt > stalled) {
+        end(entry, 'failed');
+        continue;
+      }
+      const free = await freeSpace(dir);
+      if (free !== null && free < STOP_FREE) end(entry, 'disk');
+    }
+  }
+
+  /**
+   * Start recording a live stream.
+   *
+   * @param {{ url: string, restarts?: number }} ask
+   * @returns {Promise<Recording>}
+   */
+  async function start({ url, restarts = 0 }) {
+    const checked = videoLink(url);
+    if (checked.site !== 'youtube') throw new Error('Only a YouTube stream can be recorded.');
+    const taken = () => {
+      if ([...live.values()].some((entry) => entry.facts.videoId === checked.fileId)) throw new Error('This stream is already being recorded.');
+      if (live.size >= MAX_RECORDINGS) throw new Error(`At most ${MAX_RECORDINGS} streams are recorded at once. Stop one first.`);
+    };
+    taken();
+    if (!(await downloader.isInstalled())) throw new Error('The downloader is not installed. Run "npm run setup" to install it.');
+
+    const turn = asking.then(() => downloader.liveStream(checked.url));
+    asking = turn.catch(() => {});
+    const stream = await turn;
+    // The channel is read from the stream itself, so a link cannot claim to be someone else's.
+    const source = agreedSourceOf(await sources(), stream);
+    if (!source) {
+      throw new Error(`This stream is from "${stream.channel}", which is not in your sources list. Only a channel that has agreed, and that you have added there, can be recorded.`);
+    }
+    if (stream.live === 'is_upcoming') throw new Error('This stream has not started yet. Record it once it is live.');
+    if (stream.live !== 'is_live') {
+      throw Object.assign(new Error('This stream is not live, so there is nothing to record. A finished stream\'s parts are fetched the ordinary way.'), { notLive: true });
+    }
+    const manifest = checkLiveManifest(stream.manifest);
+    await mkdir(dir, { recursive: true });
+    const free = await freeSpace(dir);
+    if (free !== null && free < START_FREE) {
+      throw new Error(`There is too little free disk space to record: at least ${(START_FREE / 1e9).toFixed(0)} GB is needed.`);
+    }
+    taken(); // asked again: another request may have started the same stream meanwhile
+
+    const startedAt = Date.now();
+    const base = `${filePrefix(source.name)}_${checked.fileId}_rec-${stamp(startedAt)}`;
+    const names = await readdir(dir);
+    let id = base;
+    for (let n = 2; names.includes(`${id}.ts`) || names.includes(`${id}.json`); n++) id = `${base}_${n}`;
+    const entry = {
+      id, stopper: new AbortController(), why: null, size: 0, grewAt: startedAt, restarts, height: 0, checked: false,
+      facts: { url: checked.url, videoId: checked.fileId, channel: source.name, title: String(stream.title ?? '').slice(0, 200), startedAt, endedAt: null, status: 'recording', why: null },
+    };
+    live.set(id, entry);
+    await note(entry);
+    if (!watcher) {
+      watcher = setInterval(() => watch().catch(() => {}), every);
+      watcher.unref?.();
+    }
+
+    const onPicked = ({ height }) => {
+      entry.height = height;
+    };
+    withStop(entry.stopper.signal, () => record({ manifest, agent: stream.agent, file: fileOf(id), seconds: MAX_RECORD_SECONDS, onPicked }))
+      // ffmpeg ended by itself and without complaint: the stream ended, or the longest length was reached.
+      .then(() => (Date.now() - startedAt >= (MAX_RECORD_SECONDS - 30) * 1000 ? 'cap' : 'stream-ended'), () => 'failed')
+      .then(async (how) => {
+        const why = entry.why ?? how;
+        live.delete(id);
+        if (live.size === 0 && watcher) {
+          clearInterval(watcher);
+          watcher = null;
+        }
+        entry.facts = { ...entry.facts, endedAt: Date.now(), status: 'ended', why: why === 'wrong-picture' ? 'failed' : why };
+        await note(entry);
+        if (why === 'wrong-picture') {
+          // The tool's own file, begun a moment ago with the wrong picture: not kept, so no clip is ever cut from it.
+          await rm(fileOf(id), { force: true });
+          await rm(noteOf(id), { force: true });
+        }
+        // A recording that broke off is started again while the stream is still live. The new
+        // lookup says whether it is; when it is not, the recording simply ended with the stream.
+        if ((why === 'failed' || why === 'wrong-picture') && entry.restarts < MAX_RESTARTS) {
+          const again = await start({ url: checked.url, restarts: entry.restarts + 1 }).then(() => 'restarted', (error) => (error.notLive ? 'stream-ended' : null));
+          if (again && why === 'failed') {
+            entry.facts = { ...entry.facts, why: again };
+            await note(entry);
+          }
+        }
+      });
+    return (await list()).find((one) => one.id === id);
+  }
+
+  /**
+   * Stop a recording that is running. What was recorded is kept.
+   *
+   * @param {string} id
+   * @returns {boolean} false when no such recording is running
+   */
+  function stop(id) {
+    const entry = live.get(id);
+    if (!entry) return false;
+    end(entry, 'stopped');
+    return true;
+  }
+
+  /** Every recording in the folder, the newest first. */
+  async function list() {
+    const names = await readdir(dir).catch(() => []);
+    const all = [];
+    for (const name of names) {
+      const id = name.endsWith('.json') ? name.slice(0, -5) : '';
+      if (!isRecordingId(id)) continue;
+      const facts = live.get(id)?.facts ?? await readFile(noteOf(id), 'utf8').then(JSON.parse, () => null);
+      if (!facts || typeof facts.videoId !== 'string') continue;
+      const file = await stat(fileOf(id)).catch(() => null);
+      // Marked as recording but not running here: the dashboard was closed while it ran.
+      const closed = facts.status === 'recording' && !live.has(id);
+      all.push({
+        id, name: `${id}.ts`, url: String(facts.url ?? ''), videoId: facts.videoId, channel: String(facts.channel ?? ''), title: String(facts.title ?? ''),
+        startedAt: Number(facts.startedAt) || 0, endedAt: closed ? (file ? Math.round(file.mtimeMs) : null) : (facts.endedAt ?? null),
+        status: live.has(id) ? 'recording' : 'ended', why: closed ? 'closed' : (facts.why ?? null), bytes: file?.size ?? 0,
+      });
+    }
+    return all.sort((a, b) => b.startedAt - a.startedAt);
+  }
+
+  /**
+   * Remove a recording that is not running: its file and the note beside it.
+   *
+   * @param {string} id
+   */
+  async function remove(id) {
+    if (!isRecordingId(id)) throw new Error('No such recording.');
+    if (live.has(id)) throw new Error('This stream is still being recorded. Stop it first.');
+    if (!(await stat(noteOf(id)).catch(() => null))) throw new Error('No such recording.');
+    await rm(fileOf(id), { force: true });
+    await rm(noteOf(id), { force: true });
+  }
+
+  /**
+   * The recordings of one stream that have a file, the newest first, for cutting clips from.
+   *
+   * @param {string} videoId
+   * @returns {Promise<Array<{ id: string, file: string, channel: string, title: string, running: () => boolean }>>}
+   */
+  async function ofVideo(videoId) {
+    return (await list()).filter((one) => one.videoId === videoId && one.bytes > 0)
+      .map((one) => ({ id: one.id, file: fileOf(one.id), channel: one.channel, title: one.title, running: () => live.has(one.id) }));
+  }
+
+  /** End every running recording, when the dashboard is closing. Resolves once they have gone. */
+  async function stopAll() {
+    for (const entry of live.values()) end(entry, 'closed');
+    for (let waited = 0; live.size > 0 && waited < 6000; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  return { start, stop, list, remove, ofVideo, stopAll, count: () => live.size };
+}
+
+/**
+ * How long a recording is so far, in seconds. The file may still be growing.
+ *
+ * @param {string} file
+ */
+export async function recordedSeconds(file) {
+  const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { timeout: 60_000 });
+  const seconds = Number(stdout.trim().split('\n')[0]);
+  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('The recording could not be read yet.');
+  return seconds;
+}
+
+// How far before the asked start a keyframe is looked for: live streams have one every 2 s.
+const KEYFRAME_REACH = 10;
+
+/**
+ * Cut `start` to `end` (seconds into the recording) out of a recording, into an MP4. Picture
+ * and sound are copied, never encoded again.
+ *
+ * A cut that copies can only begin on a keyframe, and from a transport stream ffmpeg begins on
+ * the first one *after* the asked second: the sound then starts up to two seconds before the
+ * picture (measured on 2026-11-30: asked for second 21, the first picture was second 22). So
+ * the last keyframe at or before the start is found first and the cut is made from exactly
+ * there, which gives a file whose picture and sound begin together, a little early.
+ *
+ * @param {{ file: string, start: number, end: number, out: string }} job
+ * @returns {Promise<{ file: string, seconds: number, early: number }>}
+ *   `early`: how many seconds before the asked start the file begins
+ */
+export async function cutRecording({ file, start, end, out }) {
+  const { stdout: head } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=start_time', '-of', 'csv=p=0', file], { timeout: 60_000 });
+  // A transport stream's own clock does not begin at zero; ffprobe's intervals are on that clock.
+  const zero = Number(head.trim().split('\n')[0]) || 0;
+  const from = Math.max(0, start - KEYFRAME_REACH);
+  const { stdout } = await run('ffprobe', [
+    // From the file's first packet when the reach goes back to it: asked to go to its very first instant, ffprobe gave nothing.
+    '-v', 'error', '-select_streams', 'v:0', '-read_intervals', `${from > 0 ? (zero + from).toFixed(3) : ''}%+${(start - from + 0.5).toFixed(3)}`,
+    '-show_entries', 'packet=pts_time,flags', '-of', 'csv=p=0', file,
+  ], { timeout: 60_000 });
+  const keyframes = stdout.split('\n').map((line) => line.split(',')).filter(([time, flags]) => flags?.includes('K') && Number.isFinite(Number(time)))
+    .map(([time]) => Number(time) - zero);
+  // The last keyframe that is not after the start; with none in reach, the cut begins where ffmpeg puts it.
+  // (A picture's time is a frame or two after the sound's zero, so a keyframe "at" the start is a little past it.)
+  const at = keyframes.filter((time) => time <= start + 0.05).at(-1) ?? null;
+  const begin = at === null ? start : Math.max(0, at - 0.005);
+  const partial = `${out}.part`;
+  try {
+    await run('ffmpeg', [
+      '-y', '-hide_banner', '-loglevel', 'error',
+      // Before the input, as everywhere; the length is given again on the output, because on the
+      // input it let through up to a keyframe's worth more (8.5 s for 7 asked).
+      '-ss', begin.toFixed(3), '-t', (end - begin + 2).toFixed(3), '-i', file,
+      '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-t', (end - begin).toFixed(3), '-movflags', '+faststart', '-f', 'mp4', partial,
+    ], { timeout: 10 * 60 * 1000 });
+    await rename(partial, out);
+  } catch (error) {
+    await rm(partial, { force: true });
+    throw error;
+  }
+  // Nothing should be hidden at the start of a cut made on a keyframe; if something is, it is put right as for a fetch.
+  const hidden = await removeHiddenLeadIn(out).catch(async () => {
+    await rm(out, { force: true });
+    throw new Error('The clip could not be prepared, so it was not kept. Try again.');
+  });
+  const made = await probe(out);
+  return { file: out, seconds: made.duration, early: Math.max(0, start - begin) + hidden };
+}

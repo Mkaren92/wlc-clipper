@@ -15,13 +15,14 @@ const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 const port = Number(process.env.CLIPPER_PORT ?? 4517);
 const webDir = path.join(root, 'web', 'dist');
 
-const { app } = createApp({
+const { app, recorder } = createApp({
   inDir: path.join(root, 'in'),
   outDir: path.join(root, 'out'),
   briefsDir: path.join(root, 'briefs'),
   partsDir: path.join(root, 'parts'),
   soundsDir: path.join(root, 'sounds'),
   overlaysDir: path.join(root, 'overlays'),
+  recordingsDir: path.join(root, 'recordings'),
   dataDir: path.join(root, 'data'),
   webDir: existsSync(webDir) ? webDir : undefined,
   toolVersion: pkg.version,
@@ -43,3 +44,12 @@ app.listen(port, '127.0.0.1', (error) => {
   console.log(`WLC Clipper dashboard: http://127.0.0.1:${port}`);
   console.log('Press Ctrl+C to stop.');
 });
+
+// A live stream being recorded is a program of its own, and one left behind when the dashboard
+// goes would record on with nobody to stop it. So they are ended first.
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, async () => {
+    await recorder.stopAll().catch(() => {});
+    process.exit(0);
+  });
+}

@@ -259,17 +259,36 @@ The **Download** page (its own button in the left column) brings a part of a You
 - **Quick.** 20 minutes came down in about 16 seconds on a 100 Mbit/s line, and a whole video of about an hour and a half in about 20 seconds. The tool asks YouTube for the video in small slices, a few at a time, which YouTube sends at full speed; asked for in one go, YouTube sends it at little more than playback speed. The tool takes the plain video files YouTube offers rather than its playlists of small pieces, which cannot be sped up this way: on one past stream that made a 41-second part at 59:15 take 10 seconds instead of about 18 minutes. If that ever stops working, the tool falls back to the slow way by itself, and says so: the progress line reads "the slow way", and the page shows why when it is done.
 - **Up to 1080p, with the picture exactly as YouTube sends it.** A video can only be cut without loss at certain frames, so the part starts up to a few seconds before the time you gave; the tool says by how much. Set the exact start when you cut.
 - **Links to one video only**: a YouTube video, or a Twitch past broadcast (`https://www.twitch.tv/videos/...`). Playlists, channel links and Twitch clips are refused.
-- **Not from a stream that is still live.** A live stream can only be recorded as it happens; a part cannot be cut out of it. Wait until the stream has ended and plays as an ordinary video. A stream that has only just ended is refused too, until YouTube has finished preparing it.
+- **Not from a stream that is still live.** A live stream can only be recorded as it happens; a part cannot be cut out of it. Wait until the stream has ended and plays as an ordinary video, or record it while it is live: see "Recording live streams" below. A stream that has only just ended is refused too, until YouTube has finished preparing it.
 
 The file is named after the channel, the video and the range, such as `channel-name_<video id>_1h02m00s-1h05m00s.mp4`; a whole video is named from 0 to its length, such as `channel-name_<video id>_0m00s-1h31m10s.mp4`. It then works like any other video in `in/`. When you add it to a compilation, its credit is filled in with the channel's name, and `description.txt` lists that channel's link next to the credit.
 
 **Your own name for the file.** On the Download page, "Your own name for the file (optional)" puts a name of yours in front of that name, so you can tell your downloads apart wherever videos are listed: typing `barca first goal` gives `barca-first-goal channel-name_<video id>_1h02m00s-1h05m00s.mp4`. Letters and digits are kept (of any alphabet), anything else becomes a dash, and it is cut at 40 characters. The tool's own part of the name stays as it is, after one space, so the credit, the chat and the skipping of parts already downloaded still work. The link, the times and this name stay in their boxes after a download, until you leave the page.
 
+### Recording live streams
+
+For a match that is on now, when you want each streamer's clip of a goal minutes after it and not hours after the stream has ended. It is the "Record live streams" section of the Download page.
+
+1. Before kickoff, paste the links of the streams that are live, one on each line, and press "Record". "Add the channels live now" fills in the channels of your list that are broadcasting on YouTube.
+2. Each stream is recorded as it plays, onto this computer, into the folder `recordings/`. The list under the button shows each recording's state, how long it has run and how large it is.
+3. While they record, use "Clips at a match time" below with the same links ("Use the streams being recorded" fills them in): add each goal's time as it happens and press the button. The clips are cut out of the recordings.
+
+- **A recording ends by itself**: when the stream ends, when you press Stop, after 3 hours, or when less than 1.5 GB of disk is left. What was recorded is kept until you delete it.
+- **It holds only what was shown after it began.** Start before kickoff. A stream cannot be joined late and caught up (not built).
+- **About 2.5 GB for two hours** at 1080p (16 to 21 MB a minute on the two streams measured). At most 8 streams at once, and none is started with less than 4 GB free.
+- **It does not wait in the queue.** A recording is not a job: cuts, downloads and clips go on while it runs.
+- **Do not close or restart the dashboard while it records.** The recordings end with it. What they had is kept and can still be cut from; the list then says "the dashboard was closed".
+- **A recording that breaks off is started again**, into a new file, if YouTube can be asked at that moment and says the stream is still live (up to three times). If your own connection is down just then, it is not tried again: the row says "ended: it broke off", and you press Record for that stream once more. So look at the rows now and then during a match. Clips are looked for in every file of the stream.
+- **Only a YouTube stream that is live right now, from a channel in your list.** The same rule as a download: the channel is read from the stream itself. Twitch is not recorded.
+- **The file is a transport stream** (`.ts`), the one kind that can be read while it is still being written. It does not play in the browser and is not among your videos; it is there to cut clips from.
+
+First tried on 2026-11-30 on two streams of channels in the list, for a few minutes each: 1080p, no gaps in picture or sound, and a clip cut from a recording while it was still running in under a second. Three streams were also recorded at once from the page for a minute or two, by the owner. Not yet tried: two hours without a break, a connection that drops, and a match timer read from a real recording (no stream so far showed one). On a stream with no match timer, "Clips at a match time" looks for one in a dozen places before it gives up, which takes minutes.
+
 ### Clips at a match time
 
-The second section of the Download page is for a match that several of your channels watched: it gives you every streamer's reaction to every goal without your looking for any of them.
+The next section of the Download page is for a match that several of your channels watched: it gives you every streamer's reaction to every goal without your looking for any of them.
 
-1. Paste the links of the **finished streams**, one on each line (up to 12).
+1. Paste the links of the **finished streams**, or of streams you are **recording** (see above), one on each line (up to 12).
 2. For each goal, penalty, red card or second yellow, press "Add an action" and give its exact time on the match clock, such as `21:08`, and a text for the start of the files' names, such as the score after it (`10`).
 3. Press "Get the clips". Every stream gives one clip for every action, from 5 seconds before that time to 25 seconds after. Change the seconds under "Seconds before and after".
 
@@ -281,7 +300,8 @@ How the moment is found: a streamer watching a match shows a match timer on scre
 - **A stream with no timer the tool can find or read** gives nothing and says so; the other streams still give theirs. Download those parts by their times in the stream, with the form above.
 - **The names.** Your text goes in front of the name the tool makes, after it is made fit for a file name: `10 channel-name_<video id>_45m33s-46m03s.mp4`. So all the clips of one action start alike, and the credit in a compilation still finds the channel.
 - **What you type is kept** in your browser as you type it, until you press "Clear the form", so a reload during a match does not lose your links and times.
-- **The rules of a download hold for every clip**: only channels in your list, only finished streams.
+- **A stream that has a recording on this computer is cut from the recording**, not downloaded. Its clips are named by the match clock, `10 channel-name_<video id>_live-h1-21m08s.mp4` (first half, 21:08), because a recording does not know where in the stream it began. A clip that is already among your videos is not made again, so during a match you add the new goal and press the button again, and only the new clips are made. A clip whose last second is not recorded yet waits for it; it is never cut short.
+- **The rules of a download hold for every clip**: only channels in your list, and only finished streams unless the stream was recorded here.
 
 On the first three streams it was tried on (one match, 2026-11-29; timers black on red, black on white, and white on a see-through grey plate), all nine clips came out within a second of the moment found by hand, each with its timer checked, in three and a half minutes for the three streams (50 to 95 seconds a stream: most of it is finding the timer, which takes longer when the first place looked at is half-time). What it does not do yet: extra time, a timer that shows only minutes, and a timer it cannot find (there is no way yet to show it where the timer is).
 
@@ -691,7 +711,7 @@ To use a different Python than `.venv/bin/python`, set the `CLIPPER_PYTHON` envi
 npm test
 ```
 
-Some tests run the real `ffmpeg` on a small generated video, so `ffmpeg` and `ffprobe` must be installed, built with the `libx264`, `aac` and `libopus` encoders (check: `ffmpeg -encoders | grep -E "libx264|libopus"`). They do not need the transcriber or the downloader, and they never reach YouTube, Twitch or an AI service. Two tests read a timer off a generated video with Tesseract; without Tesseract they are skipped, and the rest still run.
+Some tests run the real `ffmpeg` on a small generated video, so `ffmpeg` and `ffprobe` must be installed, built with the `libx264`, `aac` and `libopus` encoders (check: `ffmpeg -encoders | grep -E "libx264|libopus"`). They do not need the transcriber or the downloader, and they never reach YouTube, Twitch or an AI service. Four tests read a timer off a generated video with Tesseract (two of them cut clips out of a generated recording by it); without Tesseract they are skipped, and the rest still run.
 
 The tests cover the engine and the dashboard's server. They do not cover the dashboard's pages; check those by opening them in a browser.
 
