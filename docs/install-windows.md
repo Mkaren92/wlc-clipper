@@ -185,8 +185,8 @@ This takes two to three minutes and uses every processor core.
 **It should end with** two lines like these, with no failed count:
 
 ```
- Test Files  27 passed (27)
-      Tests  647 passed (647)
+ Test Files  28 passed (28)
+      Tests  677 passed (677)
 ```
 
 The numbers grow as the project grows. What matters is that everything passed. If a test fails, see [Troubleshooting](#troubleshooting) before going on.
@@ -347,6 +347,10 @@ Suggested moments and caption fixes need an AI service. Everything else works wi
   Then restart the dashboard. The file `.env` is never sent to GitHub. Never put the key anywhere else.
 
 - **Claude, through Claude Code.** Install Claude Code inside Ubuntu (not in Windows) by following https://claude.com/claude-code, run `claude` once and log in. Nothing else is needed.
+
+## Optional: uploading to YouTube
+
+The Upload page sends a finished clip or compilation to one of your own YouTube channels. It needs a Google Cloud project of your own, set up once, and its two lines in `.env`: follow `docs/youtube-upload.md`. Open the dashboard in the Windows browser at `http://127.0.0.1:4517` when you connect a channel, since that is the address Google sends the browser back to. Not tried on Windows.
 
 ## Bringing your work from another computer
 

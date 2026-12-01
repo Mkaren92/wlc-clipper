@@ -11,7 +11,7 @@ Optionally, an AI service can suggest which moments to clip and fix caption mist
 
 The dashboard also has pages for building a longer video out of several pieces: [match cards and compilations](#match-cards-and-compilations), and [Combine](#combine-two-videos), which puts two videos side by side. A [My data](#my-data-moving-to-another-computer) page carries your channels, clubs, logos, sounds and briefs to another computer.
 
-It works on files on your disk and it does not post anything. The one way video comes in from outside is [`fetch`](#sources-and-fetching), which takes part of a YouTube video or a Twitch past broadcast, or a whole one up to 3 hours, from a channel in your sources list, where you add only channels that have agreed. The Sources page also looks up those channels' profile pictures and subscriber (on Twitch, follower) counts, and shows which of them are live.
+It works on files on your disk and it posts nothing by itself. The one thing it sends out is a video you choose, to one of your own YouTube channels, when you press Upload for it (see [Uploading to YouTube](#uploading-to-youtube)). The one way video comes in from outside is [`fetch`](#sources-and-fetching), which takes part of a YouTube video or a Twitch past broadcast, or a whole one up to 3 hours, from a channel in your sources list, where you add only channels that have agreed. The Sources page also looks up those channels' profile pictures and subscriber (on Twitch, follower) counts, and shows which of them are live.
 
 ## Requirements
 
@@ -72,6 +72,7 @@ Then open http://127.0.0.1:4517. Stop it with Ctrl+C.
 - **Deleting several at once:** every video, clip and part in the left column has a tick box, and each list has an "All" box above it. Tick what should go and press "Delete 3 videos" (the button counts them); it asks once for all of them, then deletes them one after another. If it is stopped part way, for example because a job is running, it says how many were deleted and leaves the rest ticked.
 - **Clip:** watch the result, download it, see each brief rule as passed or failed, copy the post text, and fix caption words by typing over them. "Save words and render again" rebuilds the clip.
 - **Download:** paste a YouTube or Twitch link from one of your channels and bring a part of the video, or the whole of it, into `in/`; or paste a finished live stream and get the moments its chat exploded as clips (see [Sources and fetching](#sources-and-fetching)).
+- **Upload:** send a finished clip or a generated compilation to one of your own YouTube channels: private, unlisted, public, or private until a time you set (see [Uploading to YouTube](#uploading-to-youtube)).
 - **My data:** keeps what you chose to carry the same on every computer through a private GitHub repository of yours, by itself (see [My data](#my-data-moving-to-another-computer)).
 - **Unsaved changes:** the card, combine, compilation and sources pages show "Changes not saved" until you save, and their Save button stays in view.
 
@@ -378,6 +379,25 @@ From then on the downloader uses it for video downloads, chat replays and commen
 cp "data/backups/sources/2026-11-20T18-22-45-123Z.json" data/sources.json
 ```
 
+## Uploading to YouTube
+
+The **Upload** page sends a finished clip or a generated compilation to one of your own YouTube channels. It is the one thing the tool posts anywhere, and it happens only when you press Upload for that one video.
+
+It needs a Google Cloud project of your own, set up once: [docs/youtube-upload.md](docs/youtube-upload.md) has the steps. Until its two lines are in `.env` (`YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`), the page shows those steps and nothing else.
+
+- **Channels:** "Connect a channel" opens Google's own sign-in page in a new tab. You choose the account and the channel there; Google's page asks for two things, to upload videos and to view the YouTube account; the tool uses the second only to read the channel's name, YouTube's lists of categories and languages, and how an uploaded video stands. Connect each channel once on each computer: the sign-in is kept on that computer only (`data/youtube-channels.json`, never in "My data"). "Disconnect" forgets it on this computer.
+- **The video:** choose a clip or a compilation that has been generated. A vertical video of up to 3 minutes becomes a Short on YouTube by itself; nothing has to be set for that.
+- **The text:** a clip goes up with its `post.txt`: the first line is the title, the rest the description, the hashtags at the end. You can change it on the page, which saves the same file the clip's own page shows. A compilation's title and description (chapters and credits included) are in two boxes that start as the compilation's own; what you change there goes to YouTube with that upload only, and the compilation keeps its text. Its tags come from the Compilations page. A clip made without any text gets a title and description typed on the Upload page.
+- **Who can see it:** private (the start value), unlisted or public. Or tick "Go public by itself at a time I set": the video is uploaded as private and YouTube makes it public at that time, given in your computer's own time.
+- **Thumbnail:** a compilation's [thumbnail](#compilations) is sent with it, unless you untick it. YouTube takes one only from a channel verified by phone; if it is refused, the video is still uploaded and the page says so.
+- **Language:** the "Language of the video" box starts on English and remembers your last choice. It tells YouTube both what the title and description are written in and what is spoken. "Not set" sends no language.
+- **Category and children:** the category list is YouTube's own. Every video is declared "not made for children" unless you tick the box.
+- **While it uploads:** it is shown under Activity with how much has been sent, and can be stopped there. It waits its turn behind a cut or a compilation being made. After a broken connection it goes on from where it was.
+- **The same video twice:** a file that already went to a channel is not sent there again unless you tick "Upload it again".
+- **Uploaded from this computer:** the list at the bottom has a link to each video and to its page in YouTube Studio. "Check" asks YouTube how the video stands now: an upload that arrived can still be turned down afterwards.
+
+Limits, as read from Google's pages on 2026-12-01: 100 uploads a day, a title of 100 characters, a description of 5000 bytes.
+
 ## My data: moving to another computer
 
 The public repository holds the code. What you have made or added stays on the computer it was made on, unless you carry it. The **My data** page carries the part you chose: **Sync with GitHub** keeps it the same on every computer by itself. (Until 2026-11-24 the page could also make one file to download and load by hand; that was removed once sync worked on both computers.)
@@ -390,7 +410,7 @@ The public repository holds the code. What you have made or added stays on the c
 - your overlay images (the logos in `overlays/`)
 - your briefs
 
-**What stays on the computer it was made on:** source videos, parts, clips, combinations, compilations, and matches with their cards. Your AI key and your YouTube sign-in are never carried; copy the file `.env` by hand if you use one.
+**What stays on the computer it was made on:** source videos, parts, clips, combinations, compilations, and matches with their cards. Your AI key, your YouTube sign-in, and the channels connected for uploading are never carried; copy the file `.env` by hand if you use one, and connect each channel again on the other computer.
 
 ### Sync with GitHub
 
@@ -711,7 +731,7 @@ To use a different Python than `.venv/bin/python`, set the `CLIPPER_PYTHON` envi
 npm test
 ```
 
-Some tests run the real `ffmpeg` on a small generated video, so `ffmpeg` and `ffprobe` must be installed, built with the `libx264`, `aac` and `libopus` encoders (check: `ffmpeg -encoders | grep -E "libx264|libopus"`). They do not need the transcriber or the downloader, and they never reach YouTube, Twitch or an AI service. Four tests read a timer off a generated video with Tesseract (two of them cut clips out of a generated recording by it); without Tesseract they are skipped, and the rest still run.
+Some tests run the real `ffmpeg` on a small generated video, so `ffmpeg` and `ffprobe` must be installed, built with the `libx264`, `aac` and `libopus` encoders (check: `ffmpeg -encoders | grep -E "libx264|libopus"`). They do not need the transcriber or the downloader, and they never reach YouTube, Twitch, Google or an AI service (uploading is tested against a stand-in for Google). Four tests read a timer off a generated video with Tesseract (two of them cut clips out of a generated recording by it); without Tesseract they are skipped, and the rest still run.
 
 The tests cover the engine and the dashboard's server. They do not cover the dashboard's pages; check those by opening them in a browser.
 
@@ -720,7 +740,7 @@ To work on the pages with live reload, run the dashboard in one terminal and `np
 ## What it does not do
 
 - Download a video over 3 hours, or anything from a channel that is not in your sources list
-- Upload or post anywhere
+- Upload or post by itself: a video goes to your own YouTube channel only when you press Upload for it, and nowhere else
 - Cut a clip on its own: the AI only suggests moments, and you choose
 - Follow a moving speaker
 - Remove watermarks or logos

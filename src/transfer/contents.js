@@ -23,6 +23,10 @@
 //   .env            the AI key lives only there
 //   data/backups    copies of this machine's own lists
 //   data/youtube-cookies.txt   the YouTube sign-in, a password (acceptEntry refuses it)
+//   data/youtube-channels.json the channels' sign-ins for uploading, passwords too (refused the same way)
+//
+// data/youtube-uploads.json, the record of what was uploaded from this machine, stays local
+// until the owner says whether it travels.
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { isSoundFileName } from '../compilation/sounds.js';

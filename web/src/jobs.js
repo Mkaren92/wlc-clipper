@@ -20,6 +20,8 @@ const STEP_NAMES = {
   thinking: 'waiting for the AI service',
   listening: 'measuring where the voice gets loud',
   timer: 'finding the match timer on the screen',
+  uploading: 'sending the video to YouTube',
+  thumbnail: 'setting the thumbnail',
 };
 
 export const jobs = reactive({
@@ -110,12 +112,15 @@ export function describe(job) {
     'chat-check': `Checking the chat moments of ${job.label}`,
     'chat-clips': `Getting ${job.label}`,
     'timer-clips': `Getting ${job.label}`,
+    upload: `Uploading ${job.label} to YouTube`,
   }[job.kind] ?? job.label;
   if (job.status === 'queued') return `${what}: waiting for the job before it`;
   if (job.status === 'running') {
     const seconds = Math.max(0, Math.round((jobs.now - (job.startedAt ?? job.createdAt)) / 1000));
     // A job that makes several parts says which one it is on.
-    const which = job.detail?.total ? `downloading clip ${Math.min(job.detail.done + 1, job.detail.total)} of ${job.detail.total}` : null;
+    // An upload says how much of the file has gone.
+    const sent = job.step === 'uploading' && job.detail?.size ? `${Math.floor((job.detail.sent / job.detail.size) * 100)}% sent` : null;
+    const which = sent ?? (job.detail?.total ? `downloading clip ${Math.min(job.detail.done + 1, job.detail.total)} of ${job.detail.total}` : null);
     // One that goes through several streams says which stream too.
     const where = job.detail?.streams > 1 ? ` (stream ${job.detail.stream} of ${job.detail.streams})` : '';
     return `${what}: ${which ?? STEP_NAMES[job.step] ?? (job.kind === 'part' || job.kind === 'combine' ? 'encoding' : 'starting')}${where}… ${seconds} s`;
@@ -137,6 +142,7 @@ export function describe(job) {
     chat: `The chat of ${job.label} is in: ${job.result?.messages ?? 0} messages.`,
     'chat-clips': `${job.result?.clips?.filter((clip) => clip.name).length ?? 0} clips are in your videos${job.result?.words?.length ? `, ${job.result.matched} with your words` : ''}.`,
     'chat-check': job.result?.error ? `The chat check for ${job.label} did not work: ${job.result.error}` : `The chat moments of ${job.label} are checked.`,
+    upload: `${job.label} is on YouTube, on ${job.result?.channelTitle}${job.result?.publishAt ? ', private until its publish time' : ` (${job.result?.privacy})`}.${job.result?.thumbnail === 'refused' ? ` Its thumbnail was not taken: ${job.result.thumbnailError}` : ''}`,
     'timer-clips': `${job.result?.made ?? 0} of ${job.result?.asked ?? 0} clips at match times are in your videos.${job.result?.skipped ? ` ${job.result.skipped} ${job.result.skipped === 1 ? 'stream was' : 'streams were'} skipped as not ready yet: ask again for ${job.result.skipped === 1 ? 'it' : 'them'} later on the Download page.` : ''}`,
   }[job.kind];
 }

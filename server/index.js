@@ -26,6 +26,9 @@ const { app, recorder } = createApp({
   dataDir: path.join(root, 'data'),
   webDir: existsSync(webDir) ? webDir : undefined,
   toolVersion: pkg.version,
+  // The owner's own Google client, for uploading to their YouTube channels. Read here and
+  // nowhere else, like the AI key; without the two lines in .env the Upload page says so.
+  youtube: { clientId: process.env.YOUTUBE_CLIENT_ID ?? '', clientSecret: process.env.YOUTUBE_CLIENT_SECRET ?? '' },
   // Once connected to a data repository, look every minute whether anything needs syncing.
   syncEvery: 60_000,
 });

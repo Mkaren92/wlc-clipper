@@ -161,7 +161,23 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
 
   const fileOf = (id) => path.join(dir, `${id}.ts`);
   const noteOf = (id) => path.join(dir, `${id}.json`);
-  const note = (entry) => writeFile(noteOf(entry.id), `${JSON.stringify(entry.facts, null, 2)}\n`).catch(() => {});
+  // Written under another name first and then renamed, so the list never reads half a note.
+  const note = async (entry) => {
+    const partial = `${noteOf(entry.id)}.writing`;
+    try {
+      await writeFile(partial, `${JSON.stringify(entry.facts, null, 2)}\n`);
+      await rename(partial, noteOf(entry.id));
+    } catch {
+      await rm(partial, { force: true }).catch(() => {});
+    }
+  };
+  /**
+   * The facts of recordings that ended while this dashboard ran, by id. The list reads them
+   * from here and not from the note: between a recording's end and its note being written the
+   * note still says "recording", and the list would call it left behind by a closed dashboard
+   * (seen on 2026-12-01, with the PC busy).
+   */
+  const ended = new Map();
 
   /** End a running recording for a reason of the tool's own. */
   function end(entry, why) {
@@ -255,17 +271,19 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
       .then(() => (Date.now() - startedAt >= (MAX_RECORD_SECONDS - 30) * 1000 ? 'cap' : 'stream-ended'), () => 'failed')
       .then(async (how) => {
         const why = entry.why ?? how;
+        entry.facts = { ...entry.facts, endedAt: Date.now(), status: 'ended', why: why === 'wrong-picture' ? 'failed' : why };
+        ended.set(id, entry.facts);
         live.delete(id);
         if (live.size === 0 && watcher) {
           clearInterval(watcher);
           watcher = null;
         }
-        entry.facts = { ...entry.facts, endedAt: Date.now(), status: 'ended', why: why === 'wrong-picture' ? 'failed' : why };
         await note(entry);
         if (why === 'wrong-picture') {
           // The tool's own file, begun a moment ago with the wrong picture: not kept, so no clip is ever cut from it.
           await rm(fileOf(id), { force: true });
           await rm(noteOf(id), { force: true });
+          ended.delete(id);
         }
         // A recording that broke off is started again while the stream is still live. The new
         // lookup says whether it is; when it is not, the recording simply ended with the stream.
@@ -273,6 +291,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
           const again = await start({ url: checked.url, restarts: entry.restarts + 1 }).then(() => 'restarted', (error) => (error.notLive ? 'stream-ended' : null));
           if (again && why === 'failed') {
             entry.facts = { ...entry.facts, why: again };
+            ended.set(id, entry.facts);
             await note(entry);
           }
         }
@@ -300,7 +319,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
     for (const name of names) {
       const id = name.endsWith('.json') ? name.slice(0, -5) : '';
       if (!isRecordingId(id)) continue;
-      const facts = live.get(id)?.facts ?? await readFile(noteOf(id), 'utf8').then(JSON.parse, () => null);
+      const facts = live.get(id)?.facts ?? ended.get(id) ?? await readFile(noteOf(id), 'utf8').then(JSON.parse).catch(() => null);
       if (!facts || typeof facts.videoId !== 'string') continue;
       const file = await stat(fileOf(id)).catch(() => null);
       // Marked as recording but not running here: the dashboard was closed while it ran.
@@ -325,6 +344,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
     if (!(await stat(noteOf(id)).catch(() => null))) throw new Error('No such recording.');
     await rm(fileOf(id), { force: true });
     await rm(noteOf(id), { force: true });
+    ended.delete(id);
   }
 
   /**

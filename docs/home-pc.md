@@ -1,6 +1,6 @@
 # Home PC: what to do
 
-What to do on the home PC so it has the same code and the same channels, clubs, logos, sounds and briefs as the office PC. Last updated 2026-11-30.
+What to do on the home PC so it has the same code and the same channels, clubs, logos, sounds and briefs as the office PC. Last updated 2026-12-01.
 
 The data lives in the private repository https://github.com/Mkaren92/wlc-clipper-data. The code lives in the public one, https://github.com/Mkaren92/wlc-clipper.
 
@@ -32,9 +32,59 @@ If the project is in another folder, `cd` there instead. Then open http://127.0.
 
   Without it everything else works, and that section of the Download page says what is missing. If the sudo password is forgotten, set a new one from a Windows PowerShell window with `wsl -d Ubuntu -u root passwd <your Ubuntu user name>`; it does not ask for the old one.
 
+## Uploading to YouTube (since 2026-12-01): do this once at home
+
+The new **Upload** page sends a clip or a generated compilation to one of your own YouTube channels. On the work PC it is set up and the first upload worked on 2026-12-01 (a compilation, private, with its thumbnail). The Google Cloud project is already made and serves both PCs. Nothing new to install. At home, three steps, once:
+
+**1. Get the code and test it** (before starting the dashboard, as always):
+
+```bash
+cd ~/wlc-clipper
+git pull
+npm install
+npm test
+```
+
+It should end with `Tests  677 passed`.
+
+**2. Put the two Google lines in the home PC's `.env`.** They are the same two lines as in the work PC's `.env`: `YOUTUBE_CLIENT_ID=...` and `YOUTUBE_CLIENT_SECRET=...`. `.env` does not sync and is never on GitHub, so carry the two lines yourself (a USB stick, or your password manager). Do not send them by chat or email: the secret is a password. If you no longer have the secret, Google Cloud does not show an old one again: open the client there (APIs & Services, Clients) and add a new secret.
+
+```bash
+cd ~/wlc-clipper
+printf 'YOUTUBE_CLIENT_ID=%s\n' 'paste-the-client-id-here' >> .env
+printf 'YOUTUBE_CLIENT_SECRET=%s\n' 'paste-the-client-secret-here' >> .env
+chmod 600 .env
+```
+
+Mind the two arrows (`>>`): they add a line. One arrow would replace the whole file. Check that both are there, without showing them (each prints `1`):
+
+```bash
+cd ~/wlc-clipper
+grep -c '^YOUTUBE_CLIENT_ID=' .env
+grep -c '^YOUTUBE_CLIENT_SECRET=' .env
+```
+
+**3. Start the dashboard and connect the channels.**
+
+```bash
+cd ~/wlc-clipper
+npm run dashboard
+```
+
+Open http://127.0.0.1:4517 (this exact address, not `localhost`: Google sends the browser back to it), go to **Upload**, and press **Connect a channel** once for each channel. Google warns that the app is not verified: it is your own, so choose "Advanced" and go on, and leave both boxes ticked. A channel connected at work is not connected at home: the sign-in stays on the PC it was made on. Nothing has to be changed at Google: the home PC uses the same address as the work PC.
+
+Then upload one video as **private** first, to see that it arrives from the home PC too.
+
+Good to know:
+
+- If the Upload page shows "Set up once: your own Google project", the two lines are not in `.env`, or the dashboard was not started again after adding them.
+- What was uploaded from one PC is listed on that PC only. A video uploaded at work is not marked "uploaded" at home, so mind not to send the same one twice.
+- An upload uses the same queue as cuts: while a big compilation uploads, a cut or clips at a match time wait.
+- The whole of it, and what to do when something fails, is in `docs/youtube-upload.md`.
+
 ## Recording a match live (since 2026-11-30)
 
-Nothing new to install: it uses ffmpeg, the downloader and Tesseract, which the home PC has. After `git pull`, run `npm test` once (see the count under "Do these once"); it should end with `Tests  647 passed`.
+Nothing new to install: it uses ffmpeg, the downloader and Tesseract, which the home PC has. After `git pull`, run `npm test` once (see the count under "Do these once"); it should end with `Tests  677 passed`.
 
 On match day, on the **Download** page:
 
@@ -61,7 +111,7 @@ This pull changes the cards, removes the intro and adds the thumbnail, the title
    npm test
    ```
 
-   It should end with `Tests  647 passed` (607 when this was written; the number grows). If anything fails, open Claude Code in that folder and write: **"npm test fails after the pull of 2026-11-25. Show me what fails and fix it."**
+   It should end with `Tests  677 passed` (607 when this was written; the number grows). If anything fails, open Claude Code in that folder and write: **"npm test fails after the pull of 2026-11-25. Show me what fails and fix it."**
 2. **Save every match once.** Open **Cards**, choose a match, press **Save match and cards**; do it for each match. This redraws its cards in the new look and saves the two extra pictures the leaning logo needs. A match that had an intro card opens without it. Until a match is saved, its cards in a compilation are the old pictures and its logos stand still.
 3. **Look through each compilation's timeline.**
    - An item that was an **intro card** now says its card was deleted from the match. Remove that item.

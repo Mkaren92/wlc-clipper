@@ -11,6 +11,7 @@ import CompilationBuilder from './pages/CompilationBuilder.vue';
 import Download from './pages/Download.vue';
 import MyData from './pages/MyData.vue';
 import Sources from './pages/Sources.vue';
+import Upload from './pages/Upload.vue';
 import { clock, fileSize } from './format.js';
 import { describe, isActive, jobs, refresh as refreshJobs, visibleJobs } from './jobs.js';
 import { liveCount, stopWatchingLive, watchLive } from './live.js';
@@ -30,6 +31,7 @@ const PAGES = [
   { id: 'combine', name: 'Combine', icon: 'split', title: 'Combine two videos', about: 'Put a reaction and the thing reacted to side by side, line them up by eye, and make one video of the two to use in a compilation.' },
   { id: 'compilations', name: 'Compilations', icon: 'layers', title: 'Compilations', about: 'Put videos and cards in order and make one video out of them, with credits and a description file.' },
   { id: 'download', name: 'Download', icon: 'download', title: 'Download', about: 'Bring part of a YouTube video, a whole one, every streamer\'s clip of a goal by its time on the match clock, or the moments a finished stream\'s chat exploded into your videos, from a channel that has agreed.' },
+  { id: 'upload', name: 'Upload', icon: 'up', title: 'Upload to YouTube', about: 'Send a finished clip or a generated compilation to one of your own YouTube channels: private, unlisted or public, or private until a time you set.' },
   { id: 'sources', name: 'Sources', icon: 'link', title: 'Sources', about: 'The channels that have agreed to let you use their videos.' },
   { id: 'data', name: 'My data', icon: 'box', title: 'My data', about: 'Your channels, clubs, logos, sounds and briefs, kept the same on every computer through your private GitHub repository.' },
 ];
@@ -211,6 +213,7 @@ function openJob(job) {
   jobs.dismissed.push(job.id);
   if (job.kind === 'compile') return go('compilations');
   if (job.kind === 'combine') return go('combine');
+  if (job.kind === 'upload') return go('upload');
   if (job.kind === 'pictures' || job.kind === 'channel') return go('sources');
   if (job.kind === 'fetch') return openVideo(job.result.name);
   go('clips');
@@ -400,6 +403,7 @@ onMounted(async () => {
       <Combiner v-else-if="page === 'combine'" />
       <CompilationBuilder v-else-if="page === 'compilations'" />
       <Download v-else-if="page === 'download'" @open="openVideo" />
+      <Upload v-else-if="page === 'upload'" />
       <Sources v-else-if="page === 'sources'" />
       <MyData v-else-if="page === 'data'" />
       <template v-else>

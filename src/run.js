@@ -28,6 +28,16 @@ export function withStop(signal, work) {
   return stopSignal.run(signal, work);
 }
 
+/**
+ * The stop signal of the work this is called from, if it has one. For work that is not a
+ * program: a request sent over the network is ended by handing it this (an upload to YouTube).
+ *
+ * @returns {AbortSignal | undefined}
+ */
+export function stopSignalHere() {
+  return stopSignal.getStore();
+}
+
 /** Whether the work this is called from has been told to stop. */
 export function isStopped() {
   return stopSignal.getStore()?.aborted === true;

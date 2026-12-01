@@ -182,7 +182,8 @@ describe('recording live streams', () => {
     streams[A].live = 'post_live';
     const second = again.find((one) => one.status === 'recording');
     (await until(() => state.ends.get(second.id))).fail();
-    expect(await until(async () => (await recorder.list()).find((one) => one.id === second.id && one.status === 'ended'))).toMatchObject({ why: 'stream-ended' });
+    // A recording that broke off says so until YouTube has been asked whether the stream goes on.
+    expect(await until(async () => (await recorder.list()).find((one) => one.id === second.id && one.status === 'ended' && one.why !== 'failed'))).toMatchObject({ why: 'stream-ended' });
     expect(recorder.count()).toBe(0);
     expect(await recorder.list()).toHaveLength(2);
   });

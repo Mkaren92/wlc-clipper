@@ -28,6 +28,8 @@ import { readSources } from '../src/sources.js';
 import { addRecordingRoutes } from './recordings.js';
 import { addSourceRoutes } from './sources.js';
 import { addSyncRoutes } from './sync.js';
+import { createGoogle } from '../src/youtube/google.js';
+import { addYoutubeRoutes } from './youtube.js';
 
 const VIDEO_TYPES = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v', '.avi']);
 // A clip's folder name: its hook turned into a slug, or clip-NNN. Letters,
@@ -137,11 +139,14 @@ const suggestRequest = z.strictObject({
  * @param {import('../src/fetch.js').Downloader} [options.downloader]   replaced in tests
  * @param {(address: string) => Promise<Buffer>} [options.pictureDownload]   replaced in tests
  * @param {import('../src/timer/read.js').TimerReader} [options.timerReader]   replaced in tests
+ * @param {{ clientId?: string, clientSecret?: string, fetch?: typeof fetch, pause?: (ms: number) => Promise<void> }} [options.youtube]
+ *   the owner's Google client for uploads, from .env; without it uploading says it is not set up.
+ *   Tests give a stand-in `fetch`, so they never reach Google.
  * @param {number} [options.syncEvery]   how often to look whether the owner's data needs syncing, in
  *   milliseconds. 0, the default, never looks by itself: the real dashboard passes a minute.
  * @param {boolean} [options.syncAnyAddress]   for tests, which sync with a folder and not with GitHub
  */
-export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), recordingsDir = path.join(dataDir, '..', 'recordings'), liveRecord, webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, timerReader, syncEvery = 0, syncAnyAddress = false }) {
+export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), recordingsDir = path.join(dataDir, '..', 'recordings'), liveRecord, webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, timerReader, youtube = {}, syncEvery = 0, syncAnyAddress = false }) {
   const app = express();
   const jobs = createJobs();
 
@@ -491,6 +496,10 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
   addRecordingRoutes(app, { recorder, jobs });
   addSourceRoutes(app, { dataDir, inDir, jobs, downloader, pictureDownload, timerReader, recorder, cacheDir: path.join(outDir, '.cache'), transcriber: () => transcriber ?? getTranscriber() });
   addChatRoutes(app, { dataDir, outDir, inDir, jobs, videoPath, ai, ...(downloader ? { downloader } : {}) });
+
+  // --- Uploading to the owner's YouTube channels (server/youtube.js) -------------
+
+  addYoutubeRoutes(app, { dataDir, jobs, google: createGoogle(youtube), clipPath, pause: youtube.pause });
 
   // --- The owner's data that travels between machines (src/transfer/contents.js) ---
 

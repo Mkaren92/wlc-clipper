@@ -7,6 +7,7 @@ import { buildDescription, chapterProblem, chaptersOf, countHashtags, creditsOf,
 import { madeName } from '../../../src/fetchLink.js';
 import { api } from '../api.js';
 import { cardPng, download, loadCardFont } from '../cardPng.js';
+import { creditedStreamers, facePicture, thumbnailMatch } from '../thumbnail.js';
 import { clock } from '../format.js';
 import Icon from '../components/Icon.vue';
 import TrashButton from '../components/TrashButton.vue';
@@ -309,41 +310,17 @@ async function save() {
 // The picture for the video's page on YouTube. It is drawn from what the timeline already
 // holds: the match of its first card, and the streamers credited on its videos, in order,
 // each once. Nothing about it is saved, and it is not part of the video.
-const thumbMatch = computed(() => {
-  for (const item of current.value?.items ?? []) {
-    const found = item.kind === 'card' ? matches.value.find((m) => m.id === item.matchId) : null;
-    if (found) return found;
-  }
-  return null;
-});
+const thumbMatch = computed(() => thumbnailMatch(current.value?.items, matches.value));
 // A channel's picture as text, by channel and the number that changes with its picture. A
 // picture drawn from SVG cannot load one from an address, so it is written into the SVG.
 const faces = reactive({});
-const credited = computed(() => {
-  const seen = new Set();
-  const list = [];
-  for (const item of current.value?.items ?? []) {
-    const name = item.kind === 'video' ? (item.credit ?? '').trim() : '';
-    if (!name || seen.has(name.toLowerCase())) continue;
-    seen.add(name.toLowerCase());
-    const source = creditSource(name);
-    const version = source ? pictures.value[source.id] : null;
-    list.push({ name: source?.name ?? name, id: source?.id, version, face: source && version ? `${source.id}:${version}` : '' });
-  }
-  return list;
-});
+const credited = computed(() => creditedStreamers(current.value?.items, sources.value, pictures.value));
 watch(credited, async (list) => {
   for (const { id, version, face } of list) {
     if (!face || face in faces) continue;
     faces[face] = ''; // asked for; filled in when it arrives
     try {
-      const blob = await (await fetch(api.sourcePictureUrl(id, version))).blob();
-      faces[face] = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      });
+      faces[face] = await facePicture(id, version);
     } catch {
       // Without its picture the streamer is listed by name alone.
     }

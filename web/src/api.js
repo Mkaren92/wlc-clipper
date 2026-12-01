@@ -91,6 +91,15 @@ export const api = {
   sourcePictureUrl: (id, version) => `/media/source-pictures/${enc(id)}?v=${version}`,
   fetchVideo: (options) => request('/api/fetch', { method: 'POST', body: options }),
   // Live streams being recorded, and those that were.
+  // Uploading to the owner's YouTube channels (the Upload page).
+  youtube: () => request('/api/youtube'),
+  // A link, not a call: the browser opens Google's sign-in page from it, in a tab of its own.
+  youtubeConnectUrl: '/api/youtube/connect',
+  youtubeDisconnect: (id) => request(`/api/youtube/channels/${enc(id)}`, { method: 'DELETE' }),
+  youtubeCategories: (channel) => request(`/api/youtube/categories?channel=${enc(channel)}`),
+  youtubeLanguages: (channel) => request(`/api/youtube/languages?channel=${enc(channel)}`),
+  youtubeUpload: (options) => request('/api/youtube/upload', { method: 'POST', body: options }),
+  youtubeCheck: (videoId) => request(`/api/youtube/uploads/${enc(videoId)}/check`, { method: 'POST' }),
   recordings: () => request('/api/recordings'),
   startRecording: (url) => request('/api/recordings', { method: 'POST', body: { url } }),
   stopRecording: (id) => request(`/api/recordings/${enc(id)}/stop`, { method: 'POST' }),
