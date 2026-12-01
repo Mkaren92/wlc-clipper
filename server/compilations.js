@@ -5,7 +5,10 @@ import { mkdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/pr
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { buildCompilation } from '../src/compilation/build.js';
-import { buildDescription } from '../src/compilation/description.js';
+import { z } from 'zod';
+import { suggestTitles } from '../src/ai/suggestTitle.js';
+import { isId, readMatch } from '../src/cards/match.js';
+import { buildDescription, fansIn } from '../src/compilation/description.js';
 import { automaticSounds, isSoundFileName, listSoundFiles, soundSeconds } from '../src/compilation/sounds.js';
 import { compilationDir, deleteCompilation, listCompilations, newCompilationId, readTimeline, saveTimeline } from '../src/compilation/timeline.js';
 import { probe } from '../src/probe.js';
@@ -24,7 +27,7 @@ import { HttpError } from './http.js';
  *   turns a video's folder and name into a path, or throws a 404
  * @param {(name: string) => boolean} options.isVideoName
  */
-export function addCompilationRoutes(app, { dataDir, inDir, soundsDir, jobs, resolveVideo, isVideoName }) {
+export function addCompilationRoutes(app, { dataDir, inDir, soundsDir, jobs, resolveVideo, isVideoName, ai }) {
   const asHttp = (error) => {
     throw new HttpError(/^No such/.test(error.message) ? 404 : 400, error.message);
   };
@@ -113,6 +116,27 @@ export function addCompilationRoutes(app, { dataDir, inDir, soundsDir, jobs, res
       });
       return { compilation: timeline.id, seconds: built.seconds, items: built.items };
     });
+    res.status(202).json(job);
+  });
+
+  // Title ideas from the AI service, for the match of a compilation. The page names the match
+  // and the streamers credited on its timeline; the facts are read here, from the saved match
+  // and the saved channels list, and only the match's facts and counts of the streamers' clubs
+  // go out, never a streamer's name. Proposals only: nothing is saved.
+  const titlesRequest = z.strictObject({
+    matchId: z.string().refine(isId, 'this is not a match'),
+    credits: z.array(z.string().trim().min(1).max(80)).max(60).default([]),
+  });
+  app.post('/api/title-ideas', async (req, res) => {
+    const parsed = titlesRequest.safeParse(req.body);
+    if (!parsed.success) throw new HttpError(400, z.prettifyError(parsed.error));
+    const match = await readMatch(dataDir, parsed.data.matchId).catch(asHttp);
+    if (!ai.isConfigured()) throw new HttpError(400, ai.help);
+    const sources = await readSources(dataDir);
+    const clubsOf = (credit) => sources.find((source) => source.name.toLowerCase() === credit.toLowerCase())?.clubs ?? [];
+    const credits = [...new Map(parsed.data.credits.map((credit) => [credit.toLowerCase(), credit])).values()];
+    const fans = fansIn(match, credits.map(clubsOf));
+    const job = jobs.add('titles', `${match.home} v ${match.away}`, (onStep) => suggestTitles({ match, fans, ai, onStep }));
     res.status(202).json(job);
   });
 

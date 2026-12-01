@@ -239,44 +239,245 @@ export function tagsLength(text) {
   return tags.reduce((sum, tag) => sum + tag.length + (tag.includes(' ') ? 2 : 0), 0) + Math.max(0, tags.length - 1);
 }
 
+/** The match's score: its full-time card's, else its last goal's, else none yet. */
+function finalScore(match) {
+  const cards = match.cards ?? [];
+  // Without a full-time card, the goal with the most goals on it is the last one, whatever order the cards are in.
+  const goals = cards.filter((card) => card.type === 'goal' && !goalType(card.goalType).missed);
+  const total = (card) => (card.homeScore ?? 0) + (card.awayScore ?? 0);
+  const last = cards.findLast((card) => card.type === 'fulltime') ?? goals.reduce((most, card) => (most && total(most) >= total(card) ? most : card), null);
+  return last ? { home: last.homeScore ?? 0, away: last.awayScore ?? 0 } : null;
+}
+
+/** From this minute on, a goal that decides the result is a late one. */
+export const LATE_MINUTE = 85;
+
 /**
- * Ideas for the video's title, worked out from the match and true to its score: nobody is
- * "humiliated" by a draw or a one-goal game. They are starting points in the shape such videos
- * often have (who reacts, to what, the score, then what kind of video it is); the owner picks
- * one and makes it theirs. Nothing is sent anywhere to make them.
+ * What happened in a match, worked out from its cards, so that a title claims only what the
+ * cards say. What needs every goal (who came from behind, a late winner, who scored twice) is
+ * said only when the match has a goal card for every goal of its score (`complete`): with one
+ * missing, the order of the goals is not known, and nothing is guessed.
+ *
+ * @param {{ home: string, away: string, cards?: object[] }} match
+ * @param {{ home: number, away: number } | null} [score]   the match's score, when the caller has it
+ * @returns {{
+ *   score: { home: number, away: number } | null, winner: 'home' | 'away' | null, margin: number, total: number, complete: boolean,
+ *   goals: { side: 'home' | 'away', scorer: string, minute: string, kind: string, home: number, away: number }[],
+ *   comeback: { side: 'home' | 'away', down: number } | null,
+ *   levelled: { side: 'home' | 'away', down: number } | null,
+ *   late: { side: 'home' | 'away', scorer: string, minute: string, kind: 'winner' | 'equaliser' } | null,
+ *   scoredMore: { side: 'home' | 'away', scorer: string, goals: number }[],
+ *   equalisers: number, penalties: number,
+ *   ownGoals: { side: 'home' | 'away', scorer: string }[], missed: { side: 'home' | 'away', scorer: string }[],
+ *   reds: { side: 'home' | 'away', player: string, minute: string }[],
+ * }}
+ *   `comeback`: the winner was behind, by `down` goals at most; `levelled`: in a draw, the side that
+ *   scored last, and how far behind it had been; `scoredMore`: who scored two or more.
+ */
+export function matchStory(match, score = finalScore(match)) {
+  const cards = match.cards ?? [];
+  const story = {
+    score, winner: null, margin: 0, total: 0, complete: false, goals: [], comeback: null, levelled: null, late: null,
+    scoredMore: [], equalisers: 0, penalties: 0, ownGoals: [], missed: [],
+    reds: cards.filter((card) => card.type === 'red').map((card) => ({ side: card.team, player: card.player ?? '', minute: minuteLabel(card.minute, card.added) })),
+  };
+  story.missed = cards.filter((card) => card.type === 'goal' && goalType(card.goalType).missed).map((card) => ({ side: card.team, scorer: card.scorer ?? '' }));
+  if (!score) return story;
+  story.winner = score.home > score.away ? 'home' : score.away > score.home ? 'away' : null;
+  story.margin = Math.abs(score.home - score.away);
+  story.total = score.home + score.away;
+
+  // Each goal card carries the score after it, which is what puts the goals in order.
+  const scored = cards
+    .filter((card) => card.type === 'goal' && !goalType(card.goalType).missed)
+    .map((card) => ({ card, home: card.homeScore ?? 0, away: card.awayScore ?? 0 }))
+    .sort((a, b) => (a.home + a.away) - (b.home + b.away));
+  // Every goal is there when the scores go up one at a time, to the right team, to the final score.
+  const inStep = scored.every(({ card, home, away }, i) => {
+    const before = i === 0 ? { home: 0, away: 0 } : scored[i - 1];
+    return home === before.home + (card.team === 'home' ? 1 : 0) && away === before.away + (card.team === 'away' ? 1 : 0);
+  });
+  const last = scored.at(-1);
+  story.complete = inStep && (last ? last.home === score.home && last.away === score.away : story.total === 0);
+  if (!story.complete) return story;
+
+  const other = (side) => (side === 'home' ? 'away' : 'home');
+  story.goals = scored.map(({ card, home, away }) => ({ side: card.team, scorer: card.scorer ?? '', minute: minuteLabel(card.minute, card.added), kind: card.goalType, home, away }));
+  story.equalisers = story.goals.filter((goal) => goal.home === goal.away).length;
+  story.penalties = story.goals.filter((goal) => goal.kind === 'penalty').length;
+  story.ownGoals = story.goals.filter((goal) => goal.kind === 'own-goal').map(({ side, scorer }) => ({ side, scorer }));
+  // How far behind a side was at its worst.
+  const down = (side) => Math.max(0, ...story.goals.map((goal) => goal[other(side)] - goal[side]));
+  if (story.winner && down(story.winner) > 0) story.comeback = { side: story.winner, down: down(story.winner) };
+  if (!story.winner && last) story.levelled = { side: last.card.team, down: down(last.card.team) };
+
+  const counts = new Map();
+  for (const goal of story.goals) {
+    // An own goal is nobody's brace.
+    if (goal.kind === 'own-goal' || !goal.scorer) continue;
+    const key = `${goal.side}\n${goal.scorer.toLowerCase()}`;
+    counts.set(key, { side: goal.side, scorer: goal.scorer, goals: (counts.get(key)?.goals ?? 0) + 1 });
+  }
+  story.scoredMore = [...counts.values()].filter((one) => one.goals >= 2).sort((a, b) => b.goals - a.goals);
+
+  // A late goal counts only when it decided the result: the winner by one goal, or the equaliser.
+  const decided = last && (last.card.minute ?? 0) >= LATE_MINUTE && (story.winner ? story.margin === 1 && last.card.team === story.winner : true);
+  if (decided) story.late = { side: last.card.team, scorer: last.card.scorer ?? '', minute: minuteLabel(last.card.minute, last.card.added), kind: story.winner ? 'winner' : 'equaliser' };
+  return story;
+}
+
+/**
+ * Whose fans are in a video: each credited streamer counted by the club marked for them on the
+ * Sources page. A club is matched to a team of the match by its name, capitals aside, and never
+ * by a guess: a streamer with no club is `unknown`, and one whose club is not playing is listed
+ * under that club's name.
  *
  * @param {{ home: string, away: string }} match
+ * @param {string[][]} streamers   for each streamer credited in the video, the clubs marked for them ([] for none)
+ * @returns {{ home: number, away: number, others: { club: string, count: number }[], unknown: number, known: boolean }}
+ *   `known`: at least one streamer has a club, so the counts say something
+ */
+export function fansIn(match, streamers = []) {
+  const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase() && String(a ?? '').trim() !== '';
+  const fans = { home: 0, away: 0, others: [], unknown: 0, known: false };
+  for (const clubs of streamers) {
+    const marked = (clubs ?? []).map((club) => String(club ?? '').trim()).filter(Boolean);
+    if (marked.length === 0) fans.unknown += 1;
+    else if (marked.some((club) => same(club, match.home))) fans.home += 1;
+    else if (marked.some((club) => same(club, match.away))) fans.away += 1;
+    else {
+      const found = fans.others.find((one) => same(one.club, marked[0]));
+      if (found) found.count += 1;
+      else fans.others.push({ club: marked[0], count: 1 });
+    }
+  }
+  fans.known = fans.home + fans.away + fans.others.length > 0;
+  return fans;
+}
+
+// How fans feel, by what happened to their club. Plain words with a face each; which one a
+// match gets follows from the match (`chosen`), so two videos do not read the same.
+const FEEL = {
+  lostBig: ['HUMILIATED 😳', 'IN MELTDOWN 🤬', 'DEVASTATED 😭', 'SPEECHLESS 😶', 'IN AGONY 😱'],
+  lostTwo: ['FUMING 🤬', 'FURIOUS 😡', 'MISERABLE 😖', 'STUNNED 😧'],
+  lostOne: ['GUTTED 💔', 'HEARTBROKEN 💔', 'DEJECTED 😔', 'CRUSHED 😩'],
+  wonBig: ['IN DREAMLAND 🤩', 'GO WILD 🔥', 'ECSTATIC 😍', 'BUZZING 🤩'],
+  wonTwo: ['BUZZING 😎', 'GO WILD 🎉', 'DELIGHTED 😁', 'ALL SMILES 😁'],
+  wonOne: ['RELIEVED 😅', 'ERUPT 🔥', 'OVER THE MOON 🌙', 'CELEBRATE 🎉'],
+  levelled: ['RELIEVED 😅', 'ERUPT 🔥', 'CAN\'T BELIEVE IT 😳'],
+  pegged: ['FUMING 🤬', 'STUNNED 😧', 'GUTTED 💔'],
+  drew: ['FRUSTRATED 😤', 'SALTY 🧂', 'CAN\'T BELIEVE IT 😳'],
+  goalless: ['BORED 😴', 'FRUSTRATED 😤'],
+  watching: ['CAN\'T BELIEVE IT 😳', 'STUNNED 😲', 'SPEECHLESS 😶'],
+};
+// What a win is called by its size, and the word that joins it to the loser ("rout of", "win over").
+const RESULT = { big: ['THRASHING OF', 'ROUT OF', 'DEMOLITION OF'], two: ['WIN OVER'], one: ['NARROW WIN OVER', 'WIN OVER'] };
+
+/** A number that follows from a text, so a choice among words is the same every time for the same match. */
+function seedOf(text) {
+  let seed = 7;
+  for (const letter of text) seed = (seed * 31 + letter.codePointAt(0)) % 1_000_003;
+  return seed;
+}
+
+/** How many title ideas are offered at most. */
+export const MAX_TITLE_IDEAS = 10;
+
+/**
+ * Ideas for the video's title, worked out from the match and true to it: nobody is
+ * "humiliated" by a draw or a one-goal game, a comeback is one only when the goals say so, and
+ * a club's fans are named only when the video has a streamer marked as one of them. They are
+ * starting points in the shapes such videos often have (whose fans feel what, or what happened,
+ * then the score and what kind of video it is); the owner picks one and makes it theirs.
+ * Nothing is sent anywhere to make them.
+ *
+ * @param {{ home: string, away: string, competition?: string, cards?: object[] }} match
  * @param {{ home: number, away: number } | null} score  the match's score, or null when it has none yet
+ * @param {ReturnType<typeof fansIn> | null} [fans]   whose fans are in the video; without it no club's fans are named
  * @returns {string[]}
  */
-export function titleIdeas(match, score) {
-  const home = (match.home || 'Home').toUpperCase();
-  const away = (match.away || 'Away').toUpperCase();
-  if (!score) return [`${home} v ${away} 🔥 FANS REACT LIVE | MATCH REACTIONS`, `${home} vs ${away}: EVERY FAN REACTION | WATCHALONG REACTIONS`];
-  const line = `${match.home || 'Home'} ${score.home}-${score.away} ${match.away || 'Away'}`;
-  if (score.home === score.away) {
-    const goals = score.home > 0;
-    return [
-      `${goals ? 'WHAT A GAME' : 'NOTHING BETWEEN THEM'} 😱 FANS REACT TO ${home} ${score.home}-${score.away} ${away} | MATCH REACTIONS`,
-      `${home} AND ${away} FANS CAN'T BELIEVE IT 😳 ${line} | FAN REACTIONS`,
-      `POINTS SHARED! ${home} & ${away} FANS REACT | ${line}`,
-      `${line}: EVERY FAN REACTION${goals ? ' TO EVERY GOAL' : ''} | WATCHALONG REACTIONS`,
-    ];
-  }
-  const [winner, loser, won, lost] = score.home > score.away ? [home, away, score.home, score.away] : [away, home, score.away, score.home];
-  const margin = won - lost;
+export function titleIdeas(match, score, fans = null) {
+  const name = { home: match.home || 'Home', away: match.away || 'Away' };
+  const NAME = { home: name.home.toUpperCase(), away: name.away.toUpperCase() };
+  if (!score) return [`${NAME.home} v ${NAME.away} 🔥 FANS REACT LIVE | MATCH REACTIONS`, `${NAME.home} vs ${NAME.away}: EVERY FAN REACTION | WATCHALONG REACTIONS`];
+
+  const story = matchStory(match, score);
+  const line = `${name.home} ${score.home}-${score.away} ${name.away}`;
+  const competition = String(match.competition ?? '').trim().toUpperCase();
+  const seed = seedOf(`${line}|${competition}`);
+  let turn = 0;
+  // Each choice takes the next word of its list, starting where this match starts.
+  const chosen = (list) => list[(seed + (turn += 1)) % list.length];
+  const has = (side) => Boolean(fans?.known) && fans[side] > 0;
+  const others = fans?.known ? fans.others : [];
+  const other = (side) => (side === 'home' ? 'away' : 'home');
+  // What kind of video it is, with the competition when it fits in the title.
+  const ending = (start) => {
+    const full = `${start} | ${competition} FAN REACTIONS`;
+    return competition && full.length <= MAX_TITLE ? full : `${start} | FAN REACTIONS`;
+  };
   const ideas = [];
-  if (margin >= 3) {
-    ideas.push(`${loser} FANS SHOCKED 😮 FANS REACT TO ${won}-${lost} THRASHING BY ${winner} | MATCH REACTIONS`);
-    ideas.push(`${winner} DESTROY ${loser} ${won}-${lost} 🔥 FANS LOSE THEIR HEADS | FAN REACTIONS`);
-  } else if (margin === 1) {
-    ideas.push(`${winner} EDGE IT ${won}-${lost} 😱 ${loser} FANS HEARTBROKEN | MATCH REACTIONS`);
-    ideas.push(`${loser} FANS GUTTED 💔 FANS REACT TO ${line} | FAN REACTIONS`);
-  } else {
-    ideas.push(`${winner} FANS GO WILD 🔥 FANS REACT TO ${won}-${lost} WIN OVER ${loser} | MATCH REACTIONS`);
-    ideas.push(`${loser} FANS FURIOUS 😡 FANS REACT TO ${line} | FAN REACTIONS`);
+  const add = (idea) => {
+    if (idea.length <= MAX_TITLE && !ideas.includes(idea)) ideas.push(idea);
+  };
+
+  const { winner, margin } = story;
+  const loser = winner ? other(winner) : null;
+  const [won, lost] = [Math.max(score.home, score.away), Math.min(score.home, score.away)];
+  const size = margin >= 3 ? 'Big' : margin === 2 ? 'Two' : 'One';
+  const [result, over] = winner ? chosen(RESULT[size.toLowerCase()]).split(/ (?=\S+$)/) : ['', ''];
+  /** How a side's fans feel about this result. */
+  const feeling = (side) => {
+    if (winner) return chosen(FEEL[`${side === winner ? 'won' : 'lost'}${size}`]);
+    if (story.total === 0) return chosen(FEEL.goalless);
+    if (story.levelled) return chosen(story.levelled.side === side ? FEEL.levelled : FEEL.pegged);
+    return chosen(FEEL.drew);
+  };
+  const scorer = (one) => one.scorer.toUpperCase();
+
+  // 1. Whose fans feel what: the losing side first, which is the louder video.
+  for (const side of winner ? [loser, winner] : ['home', 'away']) {
+    if (has(side)) add(ending(`${NAME[side]} FANS ${feeling(side)} REACTIONS TO ${line}`));
   }
-  ideas.push(`${winner} FANS vs ${loser} FANS 😂 EVERY REACTION | ${line}`);
-  ideas.push(`${line}: EVERY FAN REACTION TO EVERY GOAL | WATCHALONG REACTIONS`);
-  return ideas;
+  if (has('home') && has('away')) {
+    const [first, second] = winner ? [loser, winner] : ['home', 'away'];
+    const after = winner ? `${won}-${lost} ${result}` : `${score.home}-${score.away} DRAW`;
+    add(`${NAME[first]} FANS ${feeling(first)} ${NAME[second]} FANS ${feeling(second)} AFTER ${after} | REACTIONS`);
+  }
+  // Fans of a club that is not playing: said to be watching, and no more than that.
+  for (const { club } of others) {
+    const what = winner ? `${NAME[winner]}'S ${won}-${lost} ${result}` : line;
+    add(ending(`${club.toUpperCase()} FANS ${chosen(FEEL.watching)} WATCHING ${what}`));
+  }
+
+  // 2. What happened, when the goals say so.
+  const fansOf = (side) => (side && has(side) ? `${NAME[side]} FANS` : 'FANS');
+  if (story.comeback) {
+    const { side, down } = story.comeback;
+    add(`${NAME[side]} COME BACK FROM ${down} DOWN TO WIN ${won}-${lost} 😱 ${fansOf(other(side))} ${has(other(side)) ? feeling(other(side)) : 'CAN\'T BELIEVE IT'} | REACTIONS`);
+  }
+  if (story.late) {
+    const { side, minute, kind } = story.late;
+    const who = story.late.scorer && !story.ownGoals.some((own) => own.scorer === story.late.scorer) ? `${scorer(story.late)} ` : '';
+    add(`${minute} ${kind.toUpperCase()}! 😱 ${who}SENDS ${fansOf(side)} WILD | ${line} REACTIONS`);
+  }
+  const most = story.scoredMore[0];
+  if (most) {
+    const feat = most.goals >= 3 ? 'HAT-TRICK' : 'BRACE';
+    add(`${scorer(most)} ${feat}! 🔥 ${fansOf(most.side)} REACT TO ${line} | FAN REACTIONS`);
+  }
+  const red = story.reds[0];
+  if (red) add(`RED CARD${red.player ? ` FOR ${red.player.toUpperCase()}` : ''}! 🟥 ${fansOf(red.side)} REACT TO ${line} | FAN REACTIONS`);
+  const own = story.ownGoals[0];
+  if (own) add(`${own.scorer ? `${scorer(own)} ` : ''}OWN GOAL 😬 FANS REACT TO ${line} | FAN REACTIONS`);
+  const miss = story.missed[0];
+  if (miss) add(`${miss.scorer ? `${scorer(miss)} MISSES A PENALTY` : 'PENALTY MISSED'} 😱 ${fansOf(miss.side)} REACT TO ${line} | FAN REACTIONS`);
+
+  // 3. The result alone, which is true whoever is in the video.
+  if (winner) add(ending(`FANS REACT TO ${NAME[winner]}'S ${won}-${lost} ${result} ${over} ${NAME[loser]} ${margin >= 3 ? '🔥' : '😱'}`));
+  else add(ending(`${story.total > 0 ? 'WHAT A GAME' : 'NOTHING BETWEEN THEM'} 😱 FANS REACT TO ${line}`));
+  if (story.total >= 5 && margin <= 1) add(`${story.total}-GOAL THRILLER 🤯 FANS REACT TO ${line} | FAN REACTIONS`);
+  add(`${line}: EVERY FAN REACTION${story.total > 0 ? ' TO EVERY GOAL' : ''} | WATCHALONG REACTIONS`);
+  add(`${line} | FAN REACTIONS`);
+  return ideas.slice(0, MAX_TITLE_IDEAS);
 }

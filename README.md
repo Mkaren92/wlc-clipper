@@ -176,9 +176,9 @@ The description has these parts, in this order, with a line of dashes between th
 The description is counted in bytes, as YouTube counts it (5000 at most; an emoji or a letter outside the Latin alphabet is more than one).
 
 - **The chapter times need a generate.** Before the video is first made the description has none, and the page says so. When you change the timeline afterwards, the page says the times may be wrong until you generate again; generating again reuses every segment that did not change.
-- **YouTube shows chapters only** when the first is at 00:00, there are at least three, and each lasts at least 10 seconds. The page tells you when your list would not qualify (a full-time card at the very end makes a last chapter of a few seconds).
+- **YouTube shows chapters only** when the first is at 00:00, there are at least three, and each lasts at least 10 seconds. The page tells you when your list would not qualify (a full-time card at the very end makes a last chapter of a few seconds). The channel must also have "Advanced features" in YouTube Studio (Settings, Channel, Feature eligibility), which a new channel does not have yet.
 - **Short team names.** For chapters like `BAR 1-0 RMA`, type a short name for each team on the Cards page, under the team names. Left empty, the full names are used; the tool never guesses one.
-- **Title.** YouTube takes up to 100 characters, and the page counts them. "Title ideas" lists a few starting points worked out from the match and its score on your computer (nothing is sent anywhere): a heavy defeat, a narrow win and a draw each get their own wording. Click one, then make it yours.
+- **Title.** YouTube takes up to 100 characters, and the page counts them. "Title ideas" lists up to ten starting points worked out on your computer from the match's cards (nothing is sent anywhere): how big the result was, a comeback, a late winner or equaliser, a brace or hat-trick, a red card. A club's fans are named only when a streamer in the video has that club marked on the Sources page, so mark each streamer's club there; the page says who it counted. **Ask the AI for more** sends the AI service the match as its cards tell it (clubs, competition, score, each goal's minute and scorer, red cards) and how many fans of which club are in the video, never a streamer's name, and lists up to eight titles. Each one is checked against the match first, and one that names a score, minute or event the match does not hold is left out. A player's name or a nickname is not checked, so read a title before you use it. Click one, then make it yours.
 - **Hashtags.** YouTube shows up to three of them by the title and ignores all of them when a video has more than 60; the page counts them.
 - **Tags, for the upload form.** A box of its own, not part of the description: YouTube's upload form has a "Tags" box under "Show more". "Add from the match" adds tags worked out from the match, the score and the streamers credited (the fixture both ways round, each club with "fans" and "reaction", the competition, a few general ones), as many as fit in the 500 characters YouTube takes, and "Copy" puts them on the clipboard. YouTube itself says tags matter little and help most for names people often misspell; the title, the thumbnail and the description matter more.
 - **The sentences that are the same under every video** (the two sentences, the call to action, the keywords line, the music credit) are typed once: a new compilation starts with those of the compilation that is open. They are kept with the compilation, on this computer; compilations do not travel.
@@ -383,7 +383,7 @@ cp "data/backups/sources/2026-11-20T18-22-45-123Z.json" data/sources.json
 
 The **Upload** page sends a finished clip or a generated compilation to one of your own YouTube channels. It is the one thing the tool posts anywhere, and it happens only when you press Upload for that one video.
 
-It needs a Google Cloud project of your own, set up once: [docs/youtube-upload.md](docs/youtube-upload.md) has the steps. Until its two lines are in `.env` (`YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`), the page shows those steps and nothing else.
+It needs a Google Cloud project of your own, set up once: [docs/youtube-upload.md](docs/youtube-upload.md) has the steps. Until its two lines are in `.env` (`YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`; the file `.env.example` shows them), the page shows those steps and nothing else.
 
 - **Channels:** "Connect a channel" opens Google's own sign-in page in a new tab. You choose the account and the channel there; Google's page asks for two things, to upload videos and to view the YouTube account; the tool uses the second only to read the channel's name, YouTube's lists of categories and languages, and how an uploaded video stands. Connect each channel once on each computer: the sign-in is kept on that computer only (`data/youtube-channels.json`, never in "My data"). "Disconnect" forgets it on this computer.
 - **The video:** choose a clip or a compilation that has been generated. A vertical video of up to 3 minutes becomes a Short on YouTube by itself; nothing has to be set for that.
@@ -433,13 +433,14 @@ From then on nothing needs pressing. The dashboard syncs when it starts and with
 
 ## AI help
 
-Two optional features use an AI service. Everything else works without them.
+A few optional features use an AI service. Everything else works without them.
 
 - **Suggested moments:** proposes ranges worth clipping, each with a reason, a hook, a title and a description. They can also come from a finished stream's chat, found on your computer (see [Moments from the chat](#moments-from-the-chat)).
 - **Caption fixes:** proposes corrections for words the transcriber misheard, such as names.
 - **Hooks:** "Suggest" beside the hook box on the cutting screen proposes three hooks for the clip you are setting up, written the way a viewer reacts to it or teases it ("no way that jump just worked"), each about something that happens in this clip, not a report of what the streamer did. It is given the words spoken in the range, the streamer's name (from the sources list, or the channel tag), where the voice is much louder than usual (measured on your computer; only times and decibels are sent, never the sound), and, if you tick "Let Suggest use chat's reactions", how many chat messages of each kind (laughing, shock, hype, fail) reacted to the range (never the messages or who wrote them). Click one to put it in the box; change it as you like. It uses the whole-video transcript if one was already made, and otherwise transcribes only the range (a few seconds, on the graphics card where there is one). With a brief, a hook that breaks one of its rules (a word the screen must show, a forbidden word) is marked.
+- **Titles for a compilation:** "Ask the AI for more" under "Title ideas" on the Compilations page proposes up to eight titles from the facts of the match, each checked against the match before it is shown (see [The YouTube title and description](#the-youtube-title-and-description)).
 
-Both only propose. Nothing is cut, saved or rendered until you press the button yourself.
+All of them only propose. Nothing is cut, saved or rendered until you press the button yourself.
 
 ### Setting it up
 
@@ -470,7 +471,7 @@ or `CLIPPER_AI=claude`. Restart the dashboard after changing `.env`.
 
 ### What is sent
 
-Only text: the video's transcript, or a clip's caption words, plus the brief's rules and your event words and guidance. With the AI check of chat moments ticked, also the chat messages' words and times. For suggested moments with "Use where the streamer gets loud" ticked, also the times of the video's loudest stretches, how many loud bursts each has and how many decibels louder than usual. For hook suggestions, also the streamer's name, the times and loudness (in decibels) of stretches where the voice is much louder than usual, and, if ticked, how many chat messages of each kind reacted. Never who wrote a chat message. The video, the audio and file names stay on your computer. Speech is still turned into text locally by Whisper.
+Only text: the video's transcript, or a clip's caption words, plus the brief's rules and your event words and guidance. With the AI check of chat moments ticked, also the chat messages' words and times. For suggested moments with "Use where the streamer gets loud" ticked, also the times of the video's loudest stretches, how many loud bursts each has and how many decibels louder than usual. For hook suggestions, also the streamer's name, the times and loudness (in decibels) of stretches where the voice is much louder than usual, and, if ticked, how many chat messages of each kind reacted. For titles of a compilation, the match as its cards tell it (the two clubs, the competition, the score, each goal's minute, scorer and kind, the red cards) and how many streamers in the video support which club, never a streamer's name. Never who wrote a chat message. The video, the audio and file names stay on your computer. Speech is still turned into text locally by Whisper.
 
 In testing, suggestions for a 10-minute video took about 6 seconds either way once the transcript existed. With OpenAI it used about 5,300 tokens in and 550 out, around two cents.
 

@@ -11,6 +11,8 @@ import { proposeWordFixes, tidyFixes } from '../src/ai/fixWords.js';
 import { keptTranscript, prepareTranscript, readKeptResult, suggestMoments, tidyMoments, transcriptLines } from '../src/ai/suggest.js';
 import { parseBrief } from '../src/brief/schema.js';
 import { suggestHooks, tidyHooks } from '../src/ai/suggestHook.js';
+import { suggestTitles, tidyTitles, TITLE_COUNT, titleFacts, titleProblem } from '../src/ai/suggestTitle.js';
+import { fansIn } from '../src/compilation/description.js';
 import { parseTermGroups } from '../src/chat/terms.js';
 import { run } from '../src/run.js';
 
@@ -471,5 +473,129 @@ describe('word fixes', () => {
     expect(asked[0].system).toContain('Barça');
     expect((await proposeWordFixes({ words: [], ai })).fixes).toEqual([]);
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe('titles from the AI', () => {
+  const goal = (team, scorer, minute, homeScore, awayScore, goalType = 'open-play') =>
+    ({ id: `g${homeScore}${awayScore}`, type: 'goal', team, scorer, assist: '', minute, added: null, goalType, homeScore, awayScore });
+  const match = {
+    home: 'Northfield', away: 'Rivermouth 04', competition: 'Cup Final',
+    cards: [goal('away', 'Ana Lima', 31, 0, 1), goal('away', 'Ana Lima', 51, 0, 2), goal('away', 'Bo Park', 55, 0, 3), goal('away', 'Cy Roe', 60, 0, 4), goal('home', 'Di Voss', 63, 1, 4)],
+  };
+  // Three streamers credited in the video: two support a club that did not play, one the winner.
+  const fans = fansIn(match, [['Eastbank'], ['Eastbank'], ['Rivermouth 04']]);
+
+  it('sends the match as its cards tell it and counts of the fans, and never a streamer', async () => {
+    const asked = [];
+    const ai = {
+      service: 'Fake', model: 'fake-1', help: 'Set it up.', isConfigured: () => true,
+      ask: async (request) => {
+        asked.push(request);
+        return { data: { titles: ['RIVERMOUTH 04 FANS IN DREAMLAND 🤩 4-1 ROUT OF NORTHFIELD', 'NORTHFIELD FANS IN TEARS 😭 Northfield 1-4 Rivermouth 04', 'Northfield 2-4 Rivermouth 04 😱'] }, usage: { input: 10, output: 5 } };
+      },
+    };
+    const steps = [];
+    const result = await suggestTitles({ match, fans, ai, onStep: (step) => steps.push(step) });
+    // One of the three names fans who are not in the video, one a score the match never had.
+    expect(result).toEqual({ titles: ['RIVERMOUTH 04 FANS IN DREAMLAND 🤩 4-1 ROUT OF NORTHFIELD'], dropped: 2, model: 'fake-1', usage: { input: 10, output: 5 } });
+    expect(steps).toEqual(['thinking']);
+    expect(asked).toHaveLength(1);
+    expect(asked[0].schemaName).toBe('titles');
+    expect(asked[0].user.split('\n')).toEqual([
+      'Match: Northfield 1-4 Rivermouth 04',
+      'Competition: Cup Final',
+      'Result: Rivermouth 04 won by 3 goals.',
+      'Goals, in order (minute, scorer, the club the goal counted for, the score after it):',
+      "31' Ana Lima (Rivermouth 04) 0-1",
+      "51' Ana Lima (Rivermouth 04) 0-2",
+      "55' Bo Park (Rivermouth 04) 0-3",
+      "60' Cy Roe (Rivermouth 04) 0-4",
+      "63' Di Voss (Northfield) 1-4",
+      'True of this match: Ana Lima scored 2 (a brace); a thrashing (a win by three goals or more).',
+      'Not true of this match, so never say it: a comeback; a late goal that decided the result; a hat-trick; a red card; an own goal; a penalty; an equaliser.',
+      'The fans reacting in the video: 0 fans of Northfield, 1 fan of Rivermouth 04, 2 fans of Eastbank (a club that did not play).',
+    ]);
+    // The instructions hold the rules and nothing of this match.
+    expect(asked[0].system).toMatch(/Every fact must be in the description below/);
+    expect(asked[0].system).not.toMatch(/Northfield|Rivermouth|Ana Lima/);
+
+    // With nobody's club known the model is told so, and a title naming a club's fans is dropped.
+    expect(titleFacts(match).at(-1)).toMatch(/not known: write "fans"/);
+    expect(titleFacts(match, fansIn(match, [[]])).at(-1)).toMatch(/not known/);
+    // A match with a goal card missing sends no goals, and says they are not all known.
+    const partial = { ...match, cards: [match.cards[0], { id: 'ft', type: 'fulltime', homeScore: 1, awayScore: 4, homeScorers: [], awayScorers: [] }] };
+    expect(titleFacts(partial).join('\n')).toMatch(/The goals are not all known/);
+    expect(titleFacts(partial).join('\n')).not.toMatch(/Ana Lima/);
+    // Nothing is asked without a score, or of a service that is not set up.
+    await expect(suggestTitles({ match: { home: 'A', away: 'B' }, ai })).rejects.toThrow(/no score yet/);
+    await expect(suggestTitles({ match, ai: { ...ai, isConfigured: () => false } })).rejects.toThrow('Set it up.');
+    expect(asked).toHaveLength(1);
+  });
+
+  it('drops a title that says something the match does not hold', () => {
+    const fine = [
+      'RIVERMOUTH 04 FANS IN DREAMLAND 🤩 4-1 ROUT OF NORTHFIELD | CUP FINAL REACTIONS',
+      'EASTBANK FANS FORCED TO WATCH RIVERMOUTH 04 WIN 4-1 😭',
+      'RIVALS SILENCED 😂 ANA LIMA BRACE IN Northfield 1-4 Rivermouth 04',
+      "ANA LIMA 31' AND 51' 🔥 RIVERMOUTH 04 FANS GO WILD 4-1",
+      '4 GOALS! RIVERMOUTH 04 FANS BUZZING 😎 Northfield 1-4 Rivermouth 04',
+      'Rivermouth 04 fans at 0-3: it is over 😂 Northfield 1-4 Rivermouth 04',
+    ];
+    for (const title of fine) expect(titleProblem(title, match, fans), title).toBe('');
+    const wrong = {
+      'NORTHFIELD FANS HUMILIATED 😳 Northfield 1-4 Rivermouth 04': /Northfield fans, and none is in the video/,
+      'LATE DRAMA! Rivermouth 04 4-1': /a late goal/,
+      'WHAT A COMEBACK 😱 Northfield 1-4 Rivermouth 04': /a comeback/,
+      'Rivermouth 04 5-1 Northfield': /a score the match never had \(5-1\)/,
+      'BO PARK HAT-TRICK! RIVERMOUTH 04 4-1': /a hat-trick/,
+      'RED CARD CHAOS 🟥 Northfield 1-4 Rivermouth 04': /a red card/,
+      'PENALTY DRAMA Northfield 1-4 Rivermouth 04': /a penalty/,
+      "89' WINNER FOR RIVERMOUTH 04 4-1": /a minute the match does not hold \(89\)/,
+      'RIVERMOUTH 04 SCORE 4 IN 30 MINUTES 🔥': /a minute the match does not hold \(30\)/,
+      'RIVERMOUTH 04 WIN 7 IN A ROW 4-1': /something the match does not say/,
+      'TOP 10 REACTIONS Northfield 1-4 Rivermouth 04': /a number the match does not hold \(10\)/,
+      'AWAY DAY JOY FOR RIVERMOUTH 04 FANS 4-1': /where it was played/,
+      'POINTS SHARED Northfield 1-4 Rivermouth 04': /a draw/,
+      'FANS LOSE IT 😂 WHAT A GAME 4-1': /neither club is named/,
+      'Northfield 1-4 Rivermouth 04 #reactions': /a character a title cannot hold/,
+      'Northfield 1-4 Rivermouth 04 <b>': /a character a title cannot hold/,
+      [`Northfield 1-4 Rivermouth 04 ${'x'.repeat(80)}`]: /too long/,
+      'RIVERMOUTH 04 FANS GO F***ING WILD 4-1': /a swear word/,
+      '': /empty/,
+    };
+    for (const [title, why] of Object.entries(wrong)) expect(titleProblem(title, match, fans), title).toMatch(why);
+    // Rivals are named only when a fan of a club that did not play is in the video, and a club's fans only when known.
+    const onlyWinners = fansIn(match, [['Rivermouth 04']]);
+    expect(titleProblem(fine[2], match, onlyWinners)).toMatch(/rivals, and none is in the video/);
+    expect(titleProblem(fine[0], match, null)).toMatch(/Rivermouth 04 fans, and none is in the video/);
+    // The competition's own name is not read as a claim, though "final" alone is one.
+    expect(titleProblem('CUP FINAL MADNESS 🔥 Northfield 1-4 Rivermouth 04', match, fans)).toBe('');
+    expect(titleProblem('WHAT A FINAL 🔥 Northfield 1-4 Rivermouth 04', { ...match, competition: 'League' }, fans)).toMatch(/something the match does not say/);
+
+    // The list is made one line each, without the quotes a model adds, each once, and no longer than what is shown.
+    expect(tidyTitles([`"${fine[0]}"`, fine[0].toLowerCase(), ' Northfield  1-4\nRivermouth 04 ', 42, null, 'Rivermouth 04 5-1 Northfield'], match, fans))
+      .toEqual([fine[0], 'Northfield 1-4 Rivermouth 04']);
+    expect(tidyTitles('nonsense', match, fans)).toEqual([]);
+    const many = Array.from({ length: 30 }, (_, i) => `Northfield 1-4 Rivermouth 04 ${'!'.repeat(i + 1)}`);
+    expect(tidyTitles(many, match, fans)).toHaveLength(TITLE_COUNT);
+
+    // A club may go by the short name the owner gave it for the match, and its fans are checked under that name too.
+    const short = { ...match, short: { home: 'NOR', away: 'RIV' } };
+    expect(titleProblem('RIV FANS IN DREAMLAND 🤩 NOR 1-4 RIV', short, fans)).toBe('');
+    expect(titleProblem('NOR FANS IN TEARS 😭 NOR 1-4 RIV', short, fans)).toMatch(/Northfield fans, and none is in the video/);
+    expect(titleFacts(short, fans)[1]).toBe('Short names that may be used: NOR for Northfield, RIV for Rivermouth 04.');
+    // A name is matched as a whole word: "RIV" is not named by "RIVALS", nor "Northfield" by "NORTHFIELDS".
+    expect(titleProblem('RIVALS LAUGH 😂 1-4', short, fans)).toMatch(/neither club is named/);
+  });
+
+  it('counts as left out only the titles that said something untrue', async () => {
+    const good = Array.from({ length: 14 }, (_, i) => `Northfield 1-4 Rivermouth 04 ${'!'.repeat(i + 1)}`);
+    const ai = (titles) => ({ service: 'Fake', model: 'fake-1', help: '', isConfigured: () => true, ask: async () => ({ data: { titles }, usage: { input: 1, output: 1 } }) });
+    // Fourteen true titles: eight are shown, and none was left out for what it says.
+    expect(await suggestTitles({ match, fans, ai: ai(good) })).toMatchObject({ dropped: 0, titles: good.slice(0, TITLE_COUNT) });
+    // A repeat is not a refusal either; an untrue one is, wherever it stands in the list.
+    expect(await suggestTitles({ match, fans, ai: ai([good[0], good[0], 'Northfield 9-0 Rivermouth 04', ...good.slice(1), 'LATE DRAMA Northfield 1-4 Rivermouth 04'].slice(0, 14)) })).toMatchObject({ dropped: 1 });
+    expect(await suggestTitles({ match, fans, ai: ai(null) })).toMatchObject({ dropped: 0, titles: [] });
   });
 });

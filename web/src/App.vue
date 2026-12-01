@@ -211,7 +211,7 @@ async function stopJob(job) {
 // Where a finished job's notice leads.
 function openJob(job) {
   jobs.dismissed.push(job.id);
-  if (job.kind === 'compile') return go('compilations');
+  if (job.kind === 'compile' || job.kind === 'titles') return go('compilations');
   if (job.kind === 'combine') return go('combine');
   if (job.kind === 'upload') return go('upload');
   if (job.kind === 'pictures' || job.kind === 'channel') return go('sources');

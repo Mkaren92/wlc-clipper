@@ -483,7 +483,7 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
     throw new HttpError(404, 'No such folder of videos.');
   }
   const isVideoName = (name) => isPlainName(name) && VIDEO_TYPES.has(extension(name));
-  addCompilationRoutes(app, { dataDir, inDir, soundsDir, jobs, resolveVideo, isVideoName });
+  addCompilationRoutes(app, { dataDir, inDir, soundsDir, jobs, resolveVideo, isVideoName, ai });
 
   // --- Combinations (server/combinations.js) ---------------------------------
 

@@ -759,6 +759,27 @@ describe('AI suggestions', () => {
     await rm(path.join(dir, 'briefs', 'with-logo.json'));
   }, 60_000);
 
+  it('asks the AI for titles of a saved match as a background job', async () => {
+    const match = { home: 'Northfield', away: 'Rivermouth', competition: 'Cup', date: '', colours: { home: '#a50044', away: '#da291c' },
+      cards: [{ id: 'g1', type: 'goal', team: 'home', scorer: 'Ana Lima', assist: '', minute: 12, added: null, goalType: 'open-play', homeScore: 1, awayScore: 0 }] };
+    const made = await api('/api/matches', { method: 'POST', body: match });
+    expect(made.status).toBe(201);
+    try {
+      expect((await api('/api/title-ideas', { method: 'POST', body: { matchId: 'no-such-match' } })).status).toBe(404);
+      expect((await api('/api/title-ideas', { method: 'POST', body: { matchId: '../x' } })).status).toBe(400);
+      // The page names the match and the credits; it cannot send facts of its own.
+      expect((await api('/api/title-ideas', { method: 'POST', body: { matchId: made.data.id, facts: 'Northfield won 9-0' } })).status).toBe(400);
+      expect((await api('/api/title-ideas', { method: 'POST', body: { matchId: made.data.id }, headers: { Origin: 'https://example.com' } })).status).toBe(403);
+      const started = await api('/api/title-ideas', { method: 'POST', body: { matchId: made.data.id, credits: ['Somebody', 'somebody'] } });
+      expect(started.status).toBe(202);
+      expect(started.data).toMatchObject({ kind: 'titles', label: 'Northfield v Rivermouth' });
+      // The stand-in AI answers in the moments' shape, so no title comes back, and nothing breaks.
+      expect(await finished(started.data.id)).toMatchObject({ status: 'done', kind: 'titles', result: { titles: [], dropped: 0, model: 'fake-1' } });
+    } finally {
+      await api(`/api/matches/${made.data.id}`, { method: 'DELETE' });
+    }
+  }, 60_000);
+
   it('suggests hooks for a range as a background job, and refuses a range it cannot read', async () => {
     expect((await api('/api/suggest-hook', { method: 'POST', body: { video: 'game.mp4', start: 'x', end: 2 } })).status).toBe(400);
     expect((await api('/api/suggest-hook', { method: 'POST', body: { video: 'nope.mp4', start: 0, end: 2 } })).status).toBe(404);

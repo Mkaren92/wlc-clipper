@@ -61,6 +61,7 @@ export const api = {
     return sound.startsWith('file:') ? `/media/sounds/file/${enc(sound.slice(5))}` : null;
   },
   generate: (id) => request(`/api/compilations/${enc(id)}/generate`, { method: 'POST' }),
+  titleIdeas: (matchId, credits) => request('/api/title-ideas', { method: 'POST', body: { matchId, credits } }),
   finalUrl: (id, version) => `/media/compilations/${enc(id)}/final.mp4?v=${version}`,
   videoInfo: (library, name) => request(`/api/library/${library}/${enc(name)}`),
   // Copies a file chosen in the browser into the videos folder.

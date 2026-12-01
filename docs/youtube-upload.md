@@ -62,6 +62,17 @@ chmod 600 .env
 
 Mind the two arrows (`>>`): they add a line to the file. One arrow would replace the whole file, and an AI key already in it would be gone.
 
+The file `.env.example` in the project folder shows the two lines with nothing filled in. On a computer that has no `.env` yet you can start from it instead: copy it, then type the two values after each `=` in an editor.
+
+```bash
+cd ~/wlc-clipper
+cp -n .env.example .env
+nano .env
+chmod 600 .env
+```
+
+`-n` leaves an `.env` that is already there alone. Use one way or the other, not both, so each line is in the file once.
+
 Then stop the dashboard with Ctrl+C (not while something is being made or recorded) and start it again:
 
 ```bash
@@ -108,5 +119,6 @@ It asks for two permissions and nothing more. The first is uploading videos, whi
 
 - **"redirect_uri_mismatch" on Google's page.** The address in step 5 is not exactly the one the Upload page shows. Copy it from the page and add it to the client.
 - **"Google no longer accepts this channel's sign-in."** Connect the channel again. This happens every 7 days if step 4 was skipped, after six months without an upload, or when you took the permission away in your Google account.
+- **The video has no chapters on its timeline, though the description lists them.** YouTube shows chapters only for a channel that has "Advanced features" (YouTube Studio, Settings, Channel, Feature eligibility). A new channel gets them by verifying with an ID or a video where YouTube offers that, or by itself once the channel has enough history; YouTube's help page says an active channel usually has that within two months. Until then links in a description are not clickable either. The list must also qualify by itself: the first chapter at 00:00, at least three, each ten seconds or longer (the Compilations page says when it does not). Read from YouTube's help pages on 2026-12-01; found on the owner's new channel the same day.
 - **"Today's allowance of the YouTube API is used up."** It starts again at midnight, Pacific time.
 - **To take a permission away at Google:** your Google account, Security, "Third-party access" (or "Your connections to third-party apps and services"), then remove the app. "Disconnect" on the Upload page only forgets the channel on that computer.

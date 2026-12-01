@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { soundKindOf } from '../src/cards/config.js';
 import { saveCardPng, saveMatch } from '../src/cards/match.js';
 import { buildCompilation, creditLayout, creditSubtitles } from '../src/compilation/build.js';
-import { buildDescription, cardTitle, chapterProblem, chaptersOf, chapterTime, countHashtags, DEFAULT_POST, MAX_TAGS_LENGTH, suggestHashtags, suggestTags, tagsLength, tagsOf, titleIdeas } from '../src/compilation/description.js';
+import { buildDescription, cardTitle, chapterProblem, chaptersOf, chapterTime, countHashtags, DEFAULT_POST, fansIn, matchStory, MAX_TAGS_LENGTH, MAX_TITLE_IDEAS, suggestHashtags, suggestTags, tagsLength, tagsOf, titleIdeas } from '../src/compilation/description.js';
 import { automaticSounds, CARD_KINDS, isSoundChoice, listSoundFiles, resolveSound, soundSeconds } from '../src/compilation/sounds.js';
 import { deleteCompilation, listCompilations, newCompilationId, parseTimeline, readTimeline, saveTimeline } from '../src/compilation/timeline.js';
 import { probe } from '../src/probe.js';
@@ -771,27 +771,95 @@ describe('description', () => {
     expect(buildDescription([], {}, { callToAction: 'Like!', tags: 'one, two' })).toBe('Like!\n');
   });
 
+  const goalCard = (team, scorer, minute, homeScore, awayScore, goalType = 'open-play', added = null) =>
+    ({ id: `g${homeScore}${awayScore}`, type: 'goal', team, scorer, assist: '', minute, added, goalType, homeScore, awayScore });
+
   it('offers title ideas that are true to the score', () => {
     const game = { home: 'Barcelona', away: 'Real Madrid' };
-    const all = (score) => titleIdeas(game, score).join('\n');
+    const both = fansIn(game, [['Barcelona'], ['Real Madrid']]);
+    const all = (score, fans = both) => titleIdeas(game, score, fans).join('\n');
     for (const score of [{ home: 5, away: 0 }, { home: 2, away: 1 }, { home: 0, away: 2 }, { home: 1, away: 1 }, { home: 0, away: 0 }, null]) {
-      const ideas = titleIdeas(game, score);
-      expect(ideas.length).toBeGreaterThanOrEqual(2);
-      for (const idea of ideas) {
-        expect(idea.length, idea).toBeLessThanOrEqual(100);
-        expect(idea, idea).toMatch(/BARCELONA|Barcelona/);
-        // The score is in every idea, written home first or winner first.
-        if (score) expect(idea.includes(`${score.home}-${score.away}`) || idea.includes(`${Math.max(score.home, score.away)}-${Math.min(score.home, score.away)}`), idea).toBe(true);
+      for (const fans of [both, null]) {
+        const ideas = titleIdeas(game, score, fans);
+        expect(ideas.length).toBeGreaterThanOrEqual(2);
+        expect(ideas.length).toBeLessThanOrEqual(MAX_TITLE_IDEAS);
+        expect(new Set(ideas).size).toBe(ideas.length);
+        for (const idea of ideas) {
+          expect(idea.length, idea).toBeLessThanOrEqual(100);
+          expect(idea, idea).toMatch(/BARCELONA|Barcelona/);
+          // The score is in every idea, written home first or winner first.
+          if (score) expect(idea.includes(`${score.home}-${score.away}`) || idea.includes(`${Math.max(score.home, score.away)}-${Math.min(score.home, score.away)}`), idea).toBe(true);
+        }
       }
     }
     // Only a heavy defeat is a thrashing; a draw has no winner, loser, or anybody destroyed.
-    expect(all({ home: 5, away: 0 })).toMatch(/REAL MADRID FANS SHOCKED .* 5-0 THRASHING BY BARCELONA/);
-    expect(all({ home: 0, away: 4 })).toMatch(/BARCELONA FANS SHOCKED .* 4-0 THRASHING BY REAL MADRID/);
-    for (const score of [{ home: 2, away: 1 }, { home: 3, away: 1 }, { home: 1, away: 1 }, { home: 0, away: 0 }]) expect(all(score)).not.toMatch(/THRASHING|DESTROY|HUMILIAT/);
-    for (const score of [{ home: 1, away: 1 }, { home: 0, away: 0 }]) expect(all(score)).not.toMatch(/GUTTED|HEARTBROKEN|FURIOUS|WIN OVER|EDGE IT/);
+    expect(all({ home: 5, away: 0 })).toMatch(/REAL MADRID FANS (HUMILIATED|IN MELTDOWN|DEVASTATED|SPEECHLESS|IN AGONY)/);
+    expect(all({ home: 5, away: 0 })).toMatch(/BARCELONA'S 5-0 (THRASHING|ROUT|DEMOLITION) OF REAL MADRID/);
+    expect(all({ home: 0, away: 4 })).toMatch(/BARCELONA FANS (HUMILIATED|IN MELTDOWN|DEVASTATED|SPEECHLESS|IN AGONY)/);
+    for (const score of [{ home: 2, away: 1 }, { home: 3, away: 1 }, { home: 1, away: 1 }, { home: 0, away: 0 }]) expect(all(score)).not.toMatch(/THRASHING|ROUT|DEMOLITION|HUMILIAT|MELTDOWN/);
+    for (const score of [{ home: 1, away: 1 }, { home: 0, away: 0 }]) expect(all(score)).not.toMatch(/HEARTBROKEN|FURIOUS|WIN OVER|CRUSHED|DREAMLAND/);
     expect(all({ home: 0, away: 0 })).not.toMatch(/GOAL/);
     // With no score yet, none is written.
     expect(all(null)).not.toMatch(/\d-\d/);
+    // The same match gives the same ideas every time.
+    expect(all({ home: 2, away: 1 })).toBe(all({ home: 2, away: 1 }));
+  });
+
+  it('names a club\'s fans in a title only when one of them is in the video', () => {
+    const game = { home: 'Sabah', away: 'Barcelona', competition: 'Champions League' };
+    const score = { home: 1, away: 4 };
+    // Streamers are counted by the club marked for them, matched by name whatever its capitals.
+    const fans = fansIn(game, [['Real Madrid'], ['real madrid'], ['BARCELONA'], [], ['Juventus', 'Barcelona']]);
+    expect(fans).toEqual({ home: 0, away: 2, others: [{ club: 'Real Madrid', count: 2 }], unknown: 1, known: true });
+    const ideas = titleIdeas(game, score, fans).join('\n');
+    expect(ideas).toMatch(/BARCELONA FANS /);
+    expect(ideas).toMatch(/REAL MADRID FANS .* WATCHING BARCELONA'S 4-1/);
+    expect(ideas).not.toMatch(/SABAH FANS/);
+    expect(ideas).toMatch(/CHAMPIONS LEAGUE FAN REACTIONS/);
+    // With nobody's club known, no club's fans are named at all.
+    for (const unknown of [null, fansIn(game, []), fansIn(game, [[], []])]) {
+      expect(unknown?.known ?? false).toBe(false);
+      const neutral = titleIdeas(game, score, unknown);
+      expect(neutral.length).toBeGreaterThanOrEqual(3);
+      expect(neutral.join('\n')).not.toMatch(/(SABAH|BARCELONA|MADRID) FANS/);
+    }
+    // A club name is never matched by a part of it.
+    expect(fansIn(game, [['FC Barcelona']])).toMatchObject({ away: 0, others: [{ club: 'FC Barcelona', count: 1 }] });
+  });
+
+  it('reads what happened in a match from its cards, and claims nothing when a goal is missing', () => {
+    const cards = [
+      goalCard('away', 'A One', 10, 0, 1), goalCard('away', 'A One', 30, 0, 2), goalCard('home', 'B Two', 50, 1, 2), goalCard('home', 'B Two', 70, 2, 2),
+      goalCard('home', 'B Two', 90, 3, 2, 'penalty', 4),
+      { id: 'r1', type: 'red', team: 'away', player: 'C Three', minute: 60, added: null, redType: 'straight' },
+      { ...goalCard('away', 'D Four', 80, 2, 2, 'penalty-miss'), id: 'm1' },
+    ];
+    const game = { home: 'Arsenal', away: 'Chelsea', cards };
+    const story = matchStory(game);
+    expect(story).toMatchObject({
+      score: { home: 3, away: 2 }, winner: 'home', margin: 1, total: 5, complete: true,
+      comeback: { side: 'home', down: 2 }, levelled: null, late: { side: 'home', scorer: 'B Two', minute: "90+4'", kind: 'winner' },
+      equalisers: 1, penalties: 1, ownGoals: [], missed: [{ side: 'away', scorer: 'D Four' }], reds: [{ side: 'away', player: 'C Three', minute: "60'" }],
+    });
+    expect(story.scoredMore).toEqual([{ side: 'home', scorer: 'B Two', goals: 3 }, { side: 'away', scorer: 'A One', goals: 2 }]);
+    const ideas = titleIdeas(game, story.score, fansIn(game, [['Arsenal'], ['Chelsea']])).join('\n');
+    expect(ideas).toMatch(/ARSENAL COME BACK FROM 2 DOWN TO WIN 3-2/);
+    expect(ideas).toMatch(/90\+4' WINNER! .* B TWO SENDS ARSENAL FANS WILD/);
+    expect(ideas).toMatch(/B TWO HAT-TRICK!/);
+    // The cards are put in order by the score each carries, whatever order they were made in.
+    expect(matchStory({ ...game, cards: [...cards].reverse() })).toEqual(story);
+
+    // A draw: the side that scored last levelled it; a late goal counts only when it decided the result.
+    const draw = matchStory({ home: 'A', away: 'B', cards: [goalCard('home', 'X', 10, 1, 0), goalCard('away', 'Y', 88, 1, 1)] });
+    expect(draw).toMatchObject({ winner: null, comeback: null, levelled: { side: 'away', down: 1 }, late: { kind: 'equaliser', minute: "88'" }, equalisers: 1 });
+    const easy = matchStory({ home: 'A', away: 'B', cards: [goalCard('home', 'X', 10, 1, 0), goalCard('home', 'X', 20, 2, 0), goalCard('home', 'Z', 90, 3, 0, 'own-goal')] });
+    expect(easy).toMatchObject({ late: null, comeback: null, scoredMore: [{ scorer: 'X', goals: 2 }], ownGoals: [{ side: 'home', scorer: 'Z' }] });
+
+    // One goal card missing: the score stands, and nothing is said about the order of the goals.
+    const partial = { ...game, cards: [cards[0], cards[2], cards[4], { id: 'ft', type: 'fulltime', homeScore: 3, awayScore: 2, homeScorers: [], awayScorers: [] }] };
+    expect(matchStory(partial)).toMatchObject({ score: { home: 3, away: 2 }, winner: 'home', complete: false, goals: [], comeback: null, late: null, scoredMore: [] });
+    expect(titleIdeas(partial, { home: 3, away: 2 }).join('\n')).not.toMatch(/COME BACK|WINNER!|HAT-TRICK|BRACE/);
+    expect(matchStory({ home: 'A', away: 'B' })).toMatchObject({ score: null, complete: false });
   });
 });
 

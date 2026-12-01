@@ -3,7 +3,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { goalType, minuteLabel, soundKindOf, THUMBNAIL_SIZE } from '../../../src/cards/config.js';
 import { matchScore, thumbnail } from '../../../src/cards/templates.js';
-import { buildDescription, chapterProblem, chaptersOf, countHashtags, creditsOf, MAX_DESCRIPTION_BYTES, MAX_HASHTAGS, MAX_TAGS_LENGTH, MAX_TITLE, STANDING_POST, suggestHashtags, suggestTags, tagsLength, tagsOf, titleIdeas } from '../../../src/compilation/description.js';
+import { buildDescription, chapterProblem, chaptersOf, countHashtags, creditsOf, fansIn, MAX_DESCRIPTION_BYTES, MAX_HASHTAGS, MAX_TAGS_LENGTH, MAX_TITLE, STANDING_POST, suggestHashtags, suggestTags, tagsLength, tagsOf, titleIdeas } from '../../../src/compilation/description.js';
 import { madeName } from '../../../src/fetchLink.js';
 import { api } from '../api.js';
 import { cardPng, download, loadCardFont } from '../cardPng.js';
@@ -357,8 +357,50 @@ const description = computed(() => (current.value
 const descriptionBytes = computed(() => new TextEncoder().encode(description.value).length);
 const chapterNote = computed(() => (made.value ? chapterProblem(chaptersOf(made.value.items)) : ''));
 const hashtagCount = computed(() => countHashtags(current.value?.post.hashtags));
-const ideas = computed(() => (thumbMatch.value ? titleIdeas(thumbMatch.value, matchScore(thumbMatch.value)) : []));
+// Whose fans are in the video: each credited streamer's club, as marked on the Sources page.
+// A title names a club's fans only when one of them is in the video.
+const fans = computed(() => (thumbMatch.value
+  ? fansIn(thumbMatch.value, credited.value.map(({ id }) => sources.value.find((source) => source.id === id)?.clubs ?? []))
+  : null));
+const fansNote = computed(() => {
+  const count = fans.value;
+  if (!count) return '';
+  if (!count.known) return 'No streamer in this video has a club marked on the Sources page, so the ideas do not say whose fans react.';
+  const say = (n, club) => `${n} ${club} ${n === 1 ? 'fan' : 'fans'}`;
+  const parts = [[count.home, thumbMatch.value.home], [count.away, thumbMatch.value.away], ...count.others.map((one) => [one.count, one.club])]
+    .filter(([n]) => n > 0).map(([n, club]) => say(n, club));
+  return `In this video, by the clubs marked on the Sources page: ${parts.join(', ')}${count.unknown > 0 ? `, and ${count.unknown} with no club marked` : ''}.`;
+});
+const ideas = computed(() => (thumbMatch.value ? titleIdeas(thumbMatch.value, matchScore(thumbMatch.value), fans.value) : []));
 const showIdeas = ref(false);
+
+// Titles from the AI service: asked for with a button, shown under the others, clicked into the box.
+const ai = ref(null); // { configured, service, model }
+api.ai().then((answer) => (ai.value = answer), () => {});
+const aiTitles = ref([]);
+const aiTitlesFor = ref(''); // the match the titles were written for
+const aiNote = ref('');
+const aiError = ref('');
+const titlesJob = computed(() => jobs.list.find((job) => job.kind === 'titles' && isActive(job)));
+const shownAiTitles = computed(() => (aiTitlesFor.value === thumbMatch.value?.id ? aiTitles.value : []));
+async function askAiTitles() {
+  const match = thumbMatch.value;
+  aiError.value = '';
+  aiNote.value = '';
+  aiTitles.value = [];
+  try {
+    const started = await api.titleIdeas(match.id, credited.value.map((one) => one.name));
+    // The answer is shown here, under the box; the side column need not announce it as well.
+    jobs.dismissed.push(started.id);
+    const result = await track(started);
+    aiTitles.value = result.titles;
+    aiTitlesFor.value = match.id;
+    if (result.titles.length === 0) aiError.value = 'No title came back that is true to the match. Try again.';
+    else if (result.dropped > 0) aiNote.value = `${result.dropped} more ${result.dropped === 1 ? 'was' : 'were'} left out for saying something the match does not hold.`;
+  } catch (e) {
+    aiError.value = e.message;
+  }
+}
 
 /** Hashtags worked out from the match: put in an empty box, or added to what is there, never over it. */
 function addHashtags() {
@@ -663,10 +705,32 @@ async function generate() {
         </p>
         <div v-if="showIdeas && ideas.length > 0" class="ideas">
           <p class="hint first">
-            Starting points worked out from the match and its score, on this computer. Click one to put it in the box, then
-            make it yours.
+            Starting points worked out from the match's cards, on this computer. Click one to put it in the box, then
+            make it yours. {{ fansNote }}
           </p>
           <button v-for="idea in ideas" :key="idea" class="idea" @click="current.post.title = idea">{{ idea }}</button>
+
+          <div class="row ask">
+            <button :disabled="!ai?.configured || Boolean(titlesJob)" @click="askAiTitles">
+              <Icon name="spark" /> {{ titlesJob ? 'Writing…' : shownAiTitles.length > 0 ? 'Ask the AI again' : 'Ask the AI for more' }}
+            </button>
+            <p class="hint">
+              <template v-if="ai && !ai.configured">The AI service is not set up, so only the ideas above are offered.</template>
+              <template v-else>
+                Sends {{ ai?.service ?? 'the AI service' }} the match as its cards tell it (clubs, competition, score, each goal's
+                minute and scorer, red cards) and how many fans of which club are in the video. No streamer's name is sent.
+              </template>
+            </p>
+          </div>
+          <p v-if="aiError" class="hint over">{{ aiError }}</p>
+          <template v-if="shownAiTitles.length > 0">
+            <p class="hint">
+              Written by the AI and checked against the match: its scores, minutes and events are the cards' own. A
+              player's name, a nickname, or fans called by a nickname are not checked, so read each one before you use it,
+              and whose fans it names. {{ aiNote }}
+            </p>
+            <button v-for="idea in shownAiTitles" :key="idea" class="idea" @click="current.post.title = idea">{{ idea }}</button>
+          </template>
         </div>
 
         <div class="row second">
@@ -829,6 +893,8 @@ a.button:hover { background: var(--accent-hover); }
 .post .over { color: var(--bad); }
 .ideas { display: grid; gap: 6px; margin: 8px 0 4px; padding: 10px; border: 1px dashed var(--line); border-radius: var(--radius); }
 .idea { text-align: left; white-space: normal; }
+.ideas .ask { align-items: center; margin-top: 6px; }
+.ideas .ask .hint { margin: 0; flex: 1; }
 pre {
   margin: 8px 0 0; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px;
   white-space: pre-wrap; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace;
