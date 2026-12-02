@@ -7,7 +7,7 @@ import { readLibrary, removeClub, removeLeague, saveClub, saveLeague, startingLi
 import { GOAL_TYPES, isIcon, minuteLabel, THUMBNAIL_SIZE } from '../src/cards/config.js';
 import { deleteMatch, listMatches, newMatchId, parseMatch, readMatch, saveCardPng, saveMatch, scorersFromGoals } from '../src/cards/match.js';
 import { fitSize, textWidth } from '../src/cards/measure.js';
-import { matchScore, movingLogo, movingLogoPicture, renderCard, thumbnail, THUMBNAIL_STREAMERS } from '../src/cards/templates.js';
+import { matchScore, movingLogo, movingLogoPicture, renderCard, thumbnail, THUMBNAIL_LABEL, THUMBNAIL_STREAMERS } from '../src/cards/templates.js';
 import { run } from '../src/run.js';
 
 const match = {
@@ -256,7 +256,11 @@ describe('card templates', () => {
     expect(svg).toMatch(/^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" viewBox="0 0 1920 1080" width="1920" height="1080"/);
     expect(1920 / 1080).toBeCloseTo(THUMBNAIL_SIZE.width / THUMBNAIL_SIZE.height, 5);
     // Like the full-time card without its title and its scorers.
-    expect(texts(svg)).toEqual(['FC BARCELONA', 'MANCHESTER UNITED', '3 – 1']);
+    // And, above the score, what kind of video it is (2026-12-02).
+    expect(THUMBNAIL_LABEL).toBe('FAN REACTIONS');
+    expect(texts(svg)).toEqual(['FC BARCELONA', 'MANCHESTER UNITED', 'FAN REACTIONS', '3 – 1']);
+    expect(texts(thumbnail({ match: { ...withIcons, cards: [goal, fullTime] }, label: '' }))).toEqual(['FC BARCELONA', 'MANCHESTER UNITED', '3 – 1']);
+    expect(texts(thumbnail({ match: { ...withIcons, cards: [goal, fullTime] }, label: ' fans <react> ' }))).toContain('FANS &lt;REACT&gt;');
     // Two halves, each a picture of its own that shows only what falls inside it: home on the left,
     // in the club's colour, with its logo faint in it.
     const halves = [...svg.matchAll(/<svg x="([\d.]+)" y="0" width="960" height="1080" viewBox="0 0 960 1080"><rect [^>]*fill="(#[0-9a-f]{6})"><\/rect><image href="([^"]*)" x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)" preserveAspectRatio="xMidYMid meet" opacity="0\.4" filter="url\(#thumbnail-blur\)"\/><\/svg>/g)];
@@ -268,8 +272,9 @@ describe('card templates', () => {
     }
     expect(svg).toContain('<filter id="thumbnail-blur"');
     expect(svg).toContain('<feGaussianBlur stdDeviation="45"/>');
-    // Nothing dims the halves: the only see-through things are the logo inside each and the plate behind the score.
-    expect((svg.match(/fill-opacity/g) ?? []).length).toBe(1);
+    // Nothing dims the halves: the only see-through things are the logo inside each and the plates behind the score and behind the words above it.
+    expect((svg.match(/fill-opacity/g) ?? []).length).toBe(2);
+    expect((thumbnail({ match: { ...withIcons, cards: [goal, fullTime] }, label: '' }).match(/fill-opacity/g) ?? []).length).toBe(1);
     // In front, sharp: both logos, the same icons, drawn after the halves.
     const front = pictures(svg.slice(svg.lastIndexOf('</svg>', svg.length - 7)));
     expect(front.map((picture) => picture.href)).toEqual([ICON, AWAY_ICON]);
@@ -285,7 +290,7 @@ describe('card templates', () => {
     // colour, on a disc of what reads on it. On a light club's half the name is dark.
     const plain = thumbnail({ match: { ...match, colours: { home: '#a50044', away: '#ffe600' }, cards: [goal] } });
     expect(plain).not.toContain('<image');
-    expect(texts(plain)).toEqual(['F', 'FC BARCELONA', 'M', 'MANCHESTER UNITED', '1 – 0']);
+    expect(texts(plain)).toEqual(['F', 'FC BARCELONA', 'M', 'MANCHESTER UNITED', 'FAN REACTIONS', '1 – 0']);
     expect((plain.match(/<svg x=/g) ?? []).length).toBe(2);
     expect(plain).toMatch(/<circle [^>]*fill="#ffffff"\/><text [^>]*fill="#a50044">F</);
     expect(plain).toMatch(/<circle [^>]*fill="#0a1a14"\/><text [^>]*fill="#ffe600">M</);
@@ -366,6 +371,17 @@ describe('card templates', () => {
       expect(x + r).toBeLessThanOrEqual(1920);
       expect(y - r).toBeGreaterThanOrEqual(0);
       for (const logo of clubs(crowd)) expect(y + r).toBeLessThan(logo.y);
+    }
+    // The words above the score are drawn like the score (white on a see-through dark plate), in the middle, between the streamers and the
+    // score's plate, whether one line of streamers is above them or as many as fit.
+    for (const picture of [thumbnail({ match: game }), three, crowd]) {
+      const tag = /<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="52" fill="#0a1a14" fill-opacity="0.45"/.exec(picture).slice(1).map(Number);
+      const plate = /<rect x="[\d.]+" y="([\d.]+)" width="560" height="300"/.exec(picture).slice(1).map(Number);
+      expect(tag[0] + tag[2] / 2).toBeCloseTo(960, 0);
+      expect(tag[1] + tag[3]).toBeLessThan(plate[0]);
+      for (const [, y, r] of rings(picture)) expect(y + r).toBeLessThan(tag[1]);
+      expect(picture).toMatch(/paint-order="stroke" fill="#ffffff">FAN REACTIONS<\/text>/);
+      expect(picture).not.toMatch(/<rect[^>]*fill="#c6ff3d"/);
     }
     // A streamer with no name is not shown, and with none at all the thumbnail is as without.
     expect(thumbnail({ match: game, streamers: [{ name: '  ' }, { picture: ICON }] })).toBe(bare);

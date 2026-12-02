@@ -85,6 +85,11 @@ const SCORE_PLATE = 0.45;
 // The dark of a credit's plate in a compilation: here the thin edge round a streamer's picture,
 // and the disc of one who has no picture.
 const PLATE = '#141414';
+/**
+ * What the thumbnail says above the score (asked for on 2026-12-02), so a viewer sees at once
+ * that the video is fans reacting and not the match itself.
+ */
+export const THUMBNAIL_LABEL = 'FAN REACTIONS';
 /** How many streamers the thumbnail lists at most. They take as many lines as they need. */
 export const THUMBNAIL_STREAMERS = 40;
 
@@ -95,16 +100,18 @@ export const THUMBNAIL_STREAMERS = 40;
  * is the away club's. In front are both logos, the names and the score, which is the match's
  * own (`matchScore`), or "V" while the match has none. Across the top stand the streamers of
  * the video: each one's round picture in a white ring, without the name (the name stays on the
- * credit in the video itself).
+ * credit in the video itself). Between them and the score stands `label` ("FAN REACTIONS"), drawn
+ * like the score: white words with a thin dark edge on a see-through dark plate, so it reads on
+ * any club's colour; with an empty `label` the picture is exactly as it was before the label existed.
  *
  * It is drawn on the wide card's 1920 by 1080 and exported smaller (`THUMBNAIL_SIZE`). It is
  * never part of a compilation, so it is not a kind of card.
  *
- * @param {{ match: object, streamers?: { name: string, picture?: string }[] }} options
+ * @param {{ match: object, streamers?: { name: string, picture?: string }[], label?: string }} options
  *   a streamer's `picture` is a small PNG written as text, like a club's icon, or nothing
  * @returns {string} SVG
  */
-export function thumbnail({ match, streamers = [] }) {
+export function thumbnail({ match, streamers = [], label: words = THUMBNAIL_LABEL }) {
   const c = canvas('landscape');
   const { u, w, h } = c;
   const half = w / 2;
@@ -152,6 +159,19 @@ export function thumbnail({ match, streamers = [] }) {
   const label = score ? `${score.home} – ${score.away}` : 'V';
   const plate = { width: 560 * u, height: 300 * u };
   const size = fitSize(label, 250 * u, plate.width - 100 * u);
+  // The words above the score, drawn like the score (the owner found a block of the lime ugly,
+  // 2026-12-02): white with a thin dark edge on a see-through dark plate, on the line between
+  // the halves, a little above the score's plate. The streamers end above it.
+  const said = String(words ?? '').trim().toUpperCase();
+  // As tall as leaves two lines of streamers their usual size above it.
+  const tag = { height: 104 * u, size: said ? fitSize(said, 76 * u, w - 2 * c.margin - 120 * u) : 0 };
+  tag.width = said ? textWidth(said, tag.size) + 110 * u : 0;
+  tag.y = logoY - plate.height / 2 - 16 * u - tag.height;
+  const tagged = said ? [
+    `<rect x="${round(w / 2 - tag.width / 2)}" y="${round(tag.y)}" width="${round(tag.width)}" height="${round(tag.height)}" rx="${round(tag.height / 2)}" fill="${BACKGROUND}" fill-opacity="${SCORE_PLATE}"></rect>`,
+    `<text x="${round(w / 2)}" y="${round(tag.y + tag.height / 2 + 0.36 * tag.size)}" font-size="${round(tag.size)}" text-anchor="middle" stroke="${BACKGROUND}" stroke-width="${round(tag.size * 0.07)}" stroke-linejoin="round" paint-order="stroke" fill="${TEXT}">${escapeXml(said)}</text>`,
+  ] : [];
+  const streamersEnd = said ? Math.min(logoY - logoSize / 2, tag.y) : logoY - logoSize / 2;
   return [
     opening(w, h),
     `<defs><filter id="${BLUR}" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="${round(45 * u)}"/></filter></defs>`,
@@ -159,9 +179,10 @@ export function thumbnail({ match, streamers = [] }) {
     ...halves,
     box(w / 2 - 5 * u, 0, 10 * u, h, BACKGROUND),
     ...clubs,
+    ...tagged,
     `<rect x="${round(w / 2 - plate.width / 2)}" y="${round(logoY - plate.height / 2)}" width="${round(plate.width)}" height="${round(plate.height)}" rx="${round(40 * u)}" fill="${BACKGROUND}" fill-opacity="${SCORE_PLATE}"></rect>`,
     `<text x="${round(w / 2)}" y="${round(logoY + 0.36 * size)}" font-size="${round(size)}" text-anchor="middle" stroke="${BACKGROUND}" stroke-width="${round(size * 0.05)}" stroke-linejoin="round" paint-order="stroke" fill="${score ? TEXT : ACCENT}">${escapeXml(label)}</text>`,
-    streamerRows(c, listed, logoY - logoSize / 2),
+    streamerRows(c, listed, streamersEnd),
     '</svg>',
   ].join('');
 }

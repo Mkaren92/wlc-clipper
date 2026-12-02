@@ -667,6 +667,15 @@ On 2026-11-25 the owner changed how a video opens: "video will not start with in
 - **Looked at:** four made-up cases in a hidden Chrome (both icons, none, one, long names and 10 – 12, a match with no cards; three streamers, nine, one and none), then in the dashboard a throwaway compilation with a card of the owner's match and three channels from the owner's list, and the file it downloaded: bright halves, the real logos, the three channels' pictures and a fourth name without one. The throwaway compilation was deleted. The owner's match opened without its intro card and with "Everything is saved"; it was not saved by Claude.
 - **Not done:** no compilation was generated after the removal, beyond the tests' own.
 
+## "FAN REACTIONS" on the thumbnail
+
+Asked for on 2026-12-02: something like "fan reactions" on the thumbnail, "to make sure users understand that it is not a game video but reactions", under the streamers' pictures or above the score.
+
+- **Where.** In the middle, on the line between the halves, 16 units above the score's plate; the streamers' lines end above it (`streamersEnd`). Its plate is 104 units tall because that is the most that leaves two lines of streamers their usual size, which a test holds; a taller one (108) made fifteen streamers smaller.
+- **How it looks.** It was first dark words on a block of the cards' lime with a dark edge. The owner: "the yellow is ugly, make it smooth, like score". It is now drawn as the score is: white, a thin dark edge round the letters, on a see-through plate of the dark green.
+- **The words are fixed** (`THUMBNAIL_LABEL`), the same on every thumbnail, and nothing about the thumbnail is saved, as before. A box to type them was offered and not asked for. `thumbnail` takes a `label`, and with an empty one draws exactly the old picture, which a test compares.
+- **Looked at:** sample pictures with no streamers, 5, 20 and 40, made with ImageMagick, which draws neither the halves nor a see-through plate nor the letters' edge as a browser does. So only the label's place and size were judged; the look is the owner's to judge on the page.
+
 ## The owner's own name on a fetched file
 
 Asked for on 2026-11-25: "I want to be able to add some manual name in front of generated name ... we can just append some name in front of random generated one so I can diff them, also in dashboard videos". The same day the owner asked that the link stay in its box on the Download page after a download, as the times do.

@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated 2026-12-01. Update this file when something here changes.
+Last updated 2026-12-02. Update this file when something here changes.
 
 ## Built
 
@@ -19,6 +19,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Goal, red and full-time cards with both clubs' icons and the score between them (2026-11-25). Six layouts with a chooser were built that day; the owner looked at them all and kept this one, and the rest was removed
 - A YouTube title, description and tags for a compilation (2026-11-25): chapters and fan channels worked out, the owner's own text typed once and kept, title ideas and tags worked out from the match on this machine; short team names on a match for the chapter list. Since 2026-12-01 the title ideas read more of the match (comeback, late goal, brace, red card), name only the fans who are in the video, and "Ask the AI for more" proposes titles checked against the match
 - Tick boxes to delete several videos, clips or parts with one question (2026-11-27)
+- "FAN REACTIONS" on the thumbnail (2026-12-02): above the score and under the streamers' pictures, drawn like the score, so a viewer sees the video is reactions and not the match
 - A VAR reaction card (2026-12-01): a fourth kind of card with the owner's words for the decision, the minute and the score, on the cards' lime; a file named `var` in `sounds/` is its sound on "Automatic"
 - Several videos added to a compilation at once (2026-12-01): one list with tabs for videos, parts, clips and combined videos, a tick box on each, added to the timeline in the order ticked
 - Favourite channels (2026-11-27): a star on a row of the Sources page lists that channel first, whatever its count
@@ -59,7 +60,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-684 tests pass (on the work PC on 2026-12-01, Linux, ffmpeg 4.4.2, Tesseract 4.1.1). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in). Four of them read a timer off a generated video with Tesseract and are skipped on a PC without it.
+684 tests pass (on the work PC on 2026-12-02, Linux, ffmpeg 4.4.2, Tesseract 4.1.1). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in). Four of them read a timer off a generated video with Tesseract and are skipped on a PC without it.
 
 ## Waiting on the owner
 
@@ -97,6 +98,7 @@ Found in a review on 2026-11-22. They are in the pages, which need driving in a 
 
 ## Not verified
 
+- The look of "FAN REACTIONS" on the thumbnail (2026-12-02). Its place and size were looked at in sample pictures made with a tool that does not draw the thumbnail as a browser does; the owner's eye on the Compilations page is the check.
 - The VAR reaction card in a finished compilation, and the tick list's look (2026-12-01). The card was saved and looked at in both sizes on a scratch dashboard, but no compilation was generated with one. The tick list was driven there too (ticked, added in order, saved), but the browser would not take a picture of the page, so nobody has seen it yet.
 - Uploading to YouTube beyond the first try. On 2026-12-01, on the work PC, the owner connected two channels and uploaded one compilation as private, and its thumbnail was taken; Google also gave the real lists of languages (83) and categories (15). So the sign-in, the kept token, the upload and the thumbnail work against Google itself. Nobody here saw the video on YouTube: whether its title, description, tags and language arrived as sent is the owner's to say. A clip (a Short), a publish time, unlisted and public, and "Check" were tried only against a stand-in for Google, and the page was driven in Chrome on a scratch copy of the dashboard with that stand-in (a clip, and a compilation with a publish time and a thumbnail). The Google Cloud steps in `docs/youtube-upload.md` were written from Google's documentation and not run. Not tried at all: a large file on the home line, a broken connection in the middle, an upload stopped half way (whether YouTube keeps anything of it), and whether a video uploaded as a Short takes a thumbnail.
 - Recording live streams at a match. Two streams of channels in the list were recorded for a few minutes each (one with the downloader, one through the dashboard), and clips by the match clock were cut only out of made-up recordings with a drawn timer. Not tried: a match timer on a real recording (HLS at about 2 to 4.5 Mbit/s, where the finished streams measured before were other files), more than three streams at once (the owner ran three from the page for a minute or two), two hours, a stream that drops, the restart after a break (it is tried once, and only if YouTube answers at that moment), the recordings being ended when the dashboard is stopped, a recording ended by the 3-hour limit or a full disk on real files, and the page's Stop and Delete pressed by hand (the routes were called). The page was looked at in a browser: links checked, the live channels offered, a stream that had ended refused.
