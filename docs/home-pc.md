@@ -1,6 +1,6 @@
 # Home PC: what to do
 
-What to do on the home PC so it has the same code and the same channels, clubs, logos, sounds and briefs as the office PC. Last updated 2026-12-01.
+What to do on the home PC so it has the same code and the same channels, clubs, logos, sounds and briefs as the office PC. Last updated 2026-12-03.
 
 The data lives in the private repository https://github.com/Mkaren92/wlc-clipper-data. The code lives in the public one, https://github.com/Mkaren92/wlc-clipper.
 
@@ -45,7 +45,7 @@ npm install
 npm test
 ```
 
-It should end with `Tests  684 passed`.
+It should end with `Tests  685 passed`.
 
 **2. Put the two Google lines in the home PC's `.env`.** They are the same two lines as in the work PC's `.env`: `YOUTUBE_CLIENT_ID=...` and `YOUTUBE_CLIENT_SECRET=...`. `.env` does not sync and is never on GitHub, so carry the two lines yourself (a USB stick, or your password manager). Do not send them by chat or email: the secret is a password. If you no longer have the secret, Google Cloud does not show an old one again: open the client there (APIs & Services, Clients) and add a new secret.
 
@@ -86,7 +86,7 @@ Good to know:
 
 ## Recording a match live (since 2026-11-30)
 
-Nothing new to install: it uses ffmpeg, the downloader and Tesseract, which the home PC has. After `git pull`, run `npm test` once (see the count under "Do these once"); it should end with `Tests  684 passed`.
+Nothing new to install: it uses ffmpeg, the downloader and Tesseract, which the home PC has. After `git pull`, run `npm test` once (see the count under "Do these once"); it should end with `Tests  685 passed`.
 
 On match day, on the **Download** page:
 
@@ -96,7 +96,7 @@ On match day, on the **Download** page:
 4. **Do not close or restart the dashboard, and do not let the PC sleep, until the match is over.** The recordings end with the dashboard.
 5. After the match, press Stop on each recording that is still running (they also stop when the stream ends, or after 3 hours). Delete the recordings when the clips are made: they are large.
 
-This is new and was tried only for a few minutes on one stream at a time. Look at the rows now and then during the match. A recording that breaks off is started again by itself if YouTube answers at that moment; the old row then says "it broke off and was started again" and a new row is recording, and clips are looked for in both files. If a row says only "ended: it broke off" and no new row is recording (your connection was down just then), paste that stream's link and press Record again. If something else goes wrong, open Claude Code in the project folder and say what the page showed.
+It was used for a whole match for the first time on 2026-12-02 (eight streams; see `docs/roadmap.md` for what went wrong with one of them). Look at the rows now and then during the match. A recording that breaks off is started again by itself if YouTube answers at that moment; the old row then says "it broke off and was started again" and a new row is recording, and clips are looked for in both files. If a row says only "ended: it broke off" and no new row is recording (your connection was down just then), paste that stream's link and press Record again. If something else goes wrong, open Claude Code in the project folder and say what the page showed.
 
 ## Pull before starting the dashboard: it matters more now
 
@@ -113,7 +113,7 @@ This pull changes the cards, removes the intro and adds the thumbnail, the title
    npm test
    ```
 
-   It should end with `Tests  684 passed` (607 when this was written; the number grows). If anything fails, open Claude Code in that folder and write: **"npm test fails after the pull of 2026-11-25. Show me what fails and fix it."**
+   It should end with `Tests  685 passed` (607 when this was written; the number grows). If anything fails, open Claude Code in that folder and write: **"npm test fails after the pull of 2026-11-25. Show me what fails and fix it."**
 2. **Save every match once.** Open **Cards**, choose a match, press **Save match and cards**; do it for each match. This redraws its cards in the new look and saves the two extra pictures the leaning logo needs. A match that had an intro card opens without it. Until a match is saved, its cards in a compilation are the old pictures and its logos stand still.
 3. **Look through each compilation's timeline.**
    - An item that was an **intro card** now says its card was deleted from the match. Remove that item.

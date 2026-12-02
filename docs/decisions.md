@@ -834,6 +834,17 @@ Asked for on 2026-12-01: "add one more card option 'VAR reaction'".
 - **A cancelled goal still counts.** With a goal card 1-0 and then a VAR card 0-0, the thumbnail and the title ideas say 1-0 until a full-time card gives the real score, and "Fill from the goal cards" lists that scorer. That is how goal cards worked before; the owner was asked whether a goal card should get a "cancelled by VAR" mark.
 - **Checked:** on a scratch dashboard the card was added, saved and looked at in both sizes. The fingerprint of the three older cards is unchanged. **Not checked:** no compilation was generated with a VAR card.
 
+## A penalty won card
+
+Asked for on 2026-12-03, on the home PC, "very quickly": "new card type for player earning penalty".
+
+- **A kind of card, not a goal type**, for the same reason as the VAR card: a goal type would count in the score, the match's story and the full-time scorers. The penalty that follows is its own goal card, scored or "Penalty missed".
+- **Drawn like a goal, because it belongs to one team.** "PENALTY WON" and the minute on the colour of the team given the penalty, the player where a goal has its scorer, the team's name in the line under him (a red card does the same), and both clubs with the score, that team's name lit. Its logo leans in a compilation, as on a goal: `movingLogo` names `penalty`, and nothing else had to change for it, since the card maker, the server's check of the saved pieces and `planSwing` all read the place from `movingLogo`.
+- **The score is the one before the kick.** The page fills it from the latest card, as the VAR card does, and says so under the boxes.
+- **Chosen here, not by the owner:** the words "PENALTY WON" (not "PENALTY EARNED" or "PENALTY"), the score always shown, and the leaning logo. Told to the owner.
+- **Sound.** `penalty` is one more kind in `CARD_KINDS`; without a file of that name it is silent for 3 seconds.
+- **Checked:** its own test (both sizes, the escaped name, the team's colour, two icons, a leaning logo and a still card without it, the strict save, nothing changed in the score or the scorers), the chapter title, the sound lists; the cards and compilation test files whole; the pages build; a landscape card drawn from the owner's Real Sociedad–Real Madrid match and looked at (Real Madrid's white strip, its name lit). **Not checked:** the Cards page in a browser, the tall card by eye, and a compilation generated with one.
+
 ## Adding several videos to a compilation at once
 
 Asked for on 2026-12-01: "instead of selecting videos or clips one by one give option for multiple select". The four pick lists, each with its own Add button, became one list with four tabs (Videos, Parts, Clips, Combined), a box that narrows it by name, a tick box on each row and one button that adds everything ticked.

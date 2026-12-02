@@ -287,6 +287,7 @@ function cardLabel(card) {
   if (card.type === 'goal') return `${goalType(card.goalType).missed ? 'Penalty missed' : 'Goal'}: ${minuteLabel(card.minute, card.added)} ${card.scorer}`.trim();
   if (card.type === 'red') return `Red card: ${minuteLabel(card.minute, card.added)} ${card.player}`.trim();
   if (card.type === 'var') return `VAR reaction: ${minuteLabel(card.minute, card.added)} ${card.decision}`.replace(/\s+/g, ' ').trim();
+  if (card.type === 'penalty') return `Penalty won: ${minuteLabel(card.minute, card.added)} ${card.player}`.replace(/\s+/g, ' ').trim();
   return `Full time ${card.homeScore}–${card.awayScore}`;
 }
 function title(item) {

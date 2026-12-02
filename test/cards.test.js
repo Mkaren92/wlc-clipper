@@ -196,6 +196,28 @@ describe('card templates', () => {
     expect(scorersFromGoals({ cards: [goal, check] })).toMatchObject({ homeScorers: ["Robert Lewandowski 45+2'"], homeScore: 1, awayScore: 0 });
   });
 
+  it('draws a penalty won card: on its team\'s colour with that team lit, the player, both clubs with the score, and that team\'s logo leaning', () => {
+    const won = { id: 'p1', type: 'penalty', team: 'away', player: 'Bruno <Fernandes>', minute: 70, added: null, homeScore: 1, awayScore: 0 };
+    for (const [size, width, height] of SIZES) {
+      const svg = renderCard({ match: { ...match, icons: { home: ICON, away: ICON } }, card: won, size });
+      expect(svg).toContain(`viewBox="0 0 ${width} ${height}"`);
+      expect(texts(svg)).toEqual(expect.arrayContaining(['PENALTY WON', "70&#39;", 'Bruno &lt;Fernandes&gt;', 'Manchester United', '1 – 0']));
+      expect(svg).toContain(`fill="${match.colours.away}"`);
+      expect((svg.match(/<image /g) ?? []).length).toBe(2);
+      expect(svg).not.toMatch(/<defs|<clipPath|Gradient| id="/);
+      // The logo of the team given the penalty leans, as on a goal; the still card leaves it out.
+      expect(movingLogo({ card: won, size })).toMatchObject({ team: 'away' });
+      expect(movingLogoPicture({ match, card: won, size })).toContain('<svg');
+      expect(renderCard({ match, card: won, size, still: true })).not.toBe(renderCard({ match, card: won, size }));
+    }
+    // It is saved with a match, strictly, and counts for nothing in the score or the scorers.
+    const saved = parseMatch({ ...match, cards: [goal, { id: 'p1', type: 'penalty', team: 'home', minute: 50 }, fullTime] });
+    expect(saved.cards[1]).toEqual({ id: 'p1', type: 'penalty', team: 'home', player: '', minute: 50, added: null, homeScore: 0, awayScore: 0 });
+    expect(() => parseMatch({ ...match, cards: [{ id: 'p1', type: 'penalty', minute: 50, team: 'home', scorer: 'x' }] })).toThrow(/not valid/);
+    expect(matchScore({ cards: [goal, { ...won, homeScore: 0, awayScore: 3 }] })).toEqual({ home: 1, away: 0 });
+    expect(scorersFromGoals({ cards: [goal, won] })).toMatchObject({ homeScorers: ["Robert Lewandowski 45+2'"], homeScore: 1, awayScore: 0 });
+  });
+
   it('uses the colours of the owner\'s channel: its dark green behind every card, its lime for what belongs to neither team', () => {
     for (const card of [goal, red, fullTime]) {
       expect(renderCard({ match, card, size: 'landscape' })).toContain('<rect width="1920" height="1080" fill="#0a1a14"/>');

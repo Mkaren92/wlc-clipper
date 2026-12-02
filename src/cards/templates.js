@@ -33,7 +33,7 @@ const STRIPE_WIDTH = 120;
  * @returns {string} SVG
  */
 export function renderCard({ match, card, size, still = false }) {
-  const draw = { goal: goalCard, red: redCard, var: varCard, fulltime: fullTimeCard }[card.type];
+  const draw = { goal: goalCard, red: redCard, var: varCard, penalty: penaltyCard, fulltime: fullTimeCard }[card.type];
   if (!draw) throw new Error(`Unknown kind of card: ${card.type}`);
   return draw({ match, card, size, still });
 }
@@ -49,7 +49,7 @@ export function renderCard({ match, card, size, still = false }) {
  *   null for a card where no logo moves: full time and a VAR check, which belong to both clubs.
  */
 export function movingLogo({ card, size }) {
-  if (card.type !== 'goal' && card.type !== 'red') return null;
+  if (card.type !== 'goal' && card.type !== 'red' && card.type !== 'penalty') return null;
   const c = canvas(size);
   const team = card.team === 'away' ? 'away' : 'home';
   const alone = card.type === 'red' && !card.showScore;
@@ -283,6 +283,22 @@ export function varCard({ match, card, size }) {
     pill(c, { colour: ACCENT, title: 'VAR REACTION', minute: minuteLabel(card.minute, card.added) }),
     line(c, card.decision, { y: c.nameY, size: c.nameSize, fill: TEXT }),
     scoreboard(c, match, { home: card.homeScore, away: card.awayScore }, { y: c.clubsY, iconSize: c.clubIcon, nameSize: c.clubNameSize, scoreY: c.scoreY }),
+  ]);
+}
+
+/**
+ * A penalty won (asked for on 2026-12-03): drawn like a goal, on the colour of the team given
+ * the penalty with its name lit, the player who earned it where a goal has its scorer, and the
+ * score the match stands at. That team's logo leans in a compilation, as on a goal.
+ */
+export function penaltyCard({ match, card, size, still = false }) {
+  const c = canvas(size);
+  return frame(c, [
+    header(c, match),
+    pill(c, { colour: safeColour(match.colours[card.team]), title: 'PENALTY WON', minute: minuteLabel(card.minute, card.added) }),
+    line(c, card.player, { y: c.nameY, size: c.nameSize, fill: TEXT }),
+    line(c, teamName(match, card.team), { y: c.detailY, size: c.detailSize, fill: MUTED }),
+    scoreboard(c, match, { home: card.homeScore, away: card.awayScore, lit: card.team }, { y: c.clubsY, iconSize: c.clubIcon, nameSize: c.clubNameSize, scoreY: c.scoreY, without: still ? movingLogo({ card, size }).team : null }),
   ]);
 }
 

@@ -71,6 +71,10 @@ export function cardTitle(match, card) {
     const minute = minuteLabel(card.minute, card.added);
     return `RED CARD ${card.player || 'Unknown'} (${teamShort(match, card.team)}${minute ? `, ${minute}` : ''}, ${redType(card.redType).label.toLowerCase()})`;
   }
+  if (card.type === 'penalty') {
+    const minute = minuteLabel(card.minute, card.added);
+    return `PENALTY WON ${card.player || 'Unknown'} (${teamShort(match, card.team)}${minute ? `, ${minute}` : ''}), ${score}`;
+  }
   if (card.type === 'var') {
     const minute = minuteLabel(card.minute, card.added);
     return `VAR REACTION${card.decision ? ` ${card.decision}` : ''}${minute ? ` (${minute})` : ''}, ${score}`;

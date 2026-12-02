@@ -18,7 +18,7 @@ import path from 'node:path';
 import { run } from '../run.js';
 
 /** The kinds of card. A file in the sounds folder named after one is that kind's sound when the choice is "auto". */
-export const CARD_KINDS = ['goal', 'red', 'var', 'fulltime'];
+export const CARD_KINDS = ['goal', 'red', 'var', 'penalty', 'fulltime'];
 
 const SOUND_TYPES = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac']);
 // The endings a card's sound could have while a video could play behind a card.

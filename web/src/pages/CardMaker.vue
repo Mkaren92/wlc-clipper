@@ -33,7 +33,7 @@ const unsaved = computed(() => match.value !== null && JSON.stringify(match.valu
 const card = computed(() => match.value?.cards.find((c) => c.id === cardId.value) ?? null);
 const svg = computed(() => (card.value ? renderCard({ match: match.value, card: card.value, size: size.value }) : ''));
 const frame = computed(() => CARD_SIZES[size.value]);
-const CARD_NAMES = { goal: 'Goal', red: 'Red card', var: 'VAR reaction', fulltime: 'Full time' };
+const CARD_NAMES = { goal: 'Goal', red: 'Red card', var: 'VAR reaction', penalty: 'Penalty won', fulltime: 'Full time' };
 
 async function load() {
   try {
@@ -115,6 +115,7 @@ function addCard(type) {
     goal: { id, type, team: 'home', scorer: '', assist: '', minute: null, added: null, goalType: 'open-play', ...latestScore() },
     red: { id, type, team: 'home', player: '', minute: null, added: null, redType: 'straight', showScore: false, ...latestScore() },
     var: { id, type, decision: '', minute: null, added: null, ...latestScore() },
+    penalty: { id, type, team: 'home', player: '', minute: null, added: null, ...latestScore() },
     fulltime: { id, type, ...scorers() },
   }[type];
   match.value.cards.push(fresh);
@@ -187,6 +188,7 @@ function label(c) {
   if (c.type === 'goal') return `${minuteLabel(c.minute, c.added)} ${c.scorer || 'Goal'}`.trim();
   if (c.type === 'red') return `${minuteLabel(c.minute, c.added)} ${c.player || 'Red card'}`.trim();
   if (c.type === 'var') return `${minuteLabel(c.minute, c.added)} VAR ${c.decision || ''}`.replace(/\s+/g, ' ').trim();
+  if (c.type === 'penalty') return `${minuteLabel(c.minute, c.added)} ${c.player || ''} (penalty won)`.replace(/\s+/g, ' ').trim();
   return `Full time ${c.homeScore}–${c.awayScore}`;
 }
 
@@ -351,9 +353,10 @@ async function exportPng(name) {
           <button class="fixed" @click="addCard('goal')"><Icon name="plus" /> Goal</button>
           <button class="fixed" @click="addCard('red')"><Icon name="plus" /> Red card</button>
           <button class="fixed" @click="addCard('var')"><Icon name="plus" /> VAR reaction</button>
+          <button class="fixed" @click="addCard('penalty')"><Icon name="plus" /> Penalty won</button>
           <button class="fixed" @click="addCard('fulltime')"><Icon name="plus" /> Full time</button>
         </div>
-        <p v-if="match.cards.length === 0" class="empty">No cards yet. Add a goal, a red card, a VAR reaction or the full-time score.</p>
+        <p v-if="match.cards.length === 0" class="empty">No cards yet. Add a goal, a red card, a VAR reaction, a penalty won or the full-time score.</p>
         <div v-for="c in match.cards" :key="c.id" class="entry" :class="{ current: c.id === cardId }">
           <button class="open" @click="cardId = c.id">
             <strong>{{ label(c) }}</strong>
@@ -440,6 +443,26 @@ async function exportPng(name) {
             <div class="narrow"><label for="away-score">{{ match.away || 'Away' }} score</label><input id="away-score" v-model.number="card.awayScore" type="number" min="0" /></div>
           </div>
           <p class="hint">The score is the one the match stands at after the decision. It does not change the final score or the scorers.</p>
+        </template>
+
+        <template v-else-if="card.type === 'penalty'">
+          <div class="row">
+            <div><label for="player">Player who won it</label><input id="player" v-model="card.player" type="text" autocomplete="off" /></div>
+            <div>
+              <label for="team">Penalty for</label>
+              <select id="team" v-model="card.team">
+                <option value="home">{{ match.home || 'Home' }}</option>
+                <option value="away">{{ match.away || 'Away' }}</option>
+              </select>
+            </div>
+          </div>
+          <div class="row second">
+            <div class="narrow"><label for="minute">Minute</label><input id="minute" v-model="minute" type="number" min="0" /></div>
+            <div class="narrow"><label for="added">Added time (optional)</label><input id="added" v-model="added" type="number" min="0" /></div>
+            <div class="narrow"><label for="home-score">{{ match.home || 'Home' }} score</label><input id="home-score" v-model.number="card.homeScore" type="number" min="0" /></div>
+            <div class="narrow"><label for="away-score">{{ match.away || 'Away' }} score</label><input id="away-score" v-model.number="card.awayScore" type="number" min="0" /></div>
+          </div>
+          <p class="hint">The score is the one before the penalty is taken. It does not change the final score or the scorers.</p>
         </template>
 
         <template v-else>
