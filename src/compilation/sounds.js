@@ -2,7 +2,7 @@
 //
 // A card's sound is one of:
 //   "auto"            the owner's file named after the kind of card (goal, red,
-//                     fulltime) if the sounds folder has one, else silence
+//                     var, fulltime) if the sounds folder has one, else silence
 //   "none"            silence
 //   "file:<name>"     a sound file the owner put in the sounds folder
 //
@@ -18,7 +18,7 @@ import path from 'node:path';
 import { run } from '../run.js';
 
 /** The kinds of card. A file in the sounds folder named after one is that kind's sound when the choice is "auto". */
-export const CARD_KINDS = ['goal', 'red', 'fulltime'];
+export const CARD_KINDS = ['goal', 'red', 'var', 'fulltime'];
 
 const SOUND_TYPES = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac']);
 // The endings a card's sound could have while a video could play behind a card.
@@ -53,7 +53,7 @@ export async function listSoundFiles(soundsDir) {
 
 /**
  * What "auto" stands for on each kind of card: the owner's file named after
- * the kind (goal.mp3, red.wav, fulltime.m4a and so on) when there is one,
+ * the kind (goal.mp3, red.wav, var.mp3, fulltime.m4a and so on) when there is one,
  * else silence. So dropping a file into the sounds folder gives every card of
  * that kind its sound, with nothing to set.
  *
@@ -91,7 +91,7 @@ export async function soundSeconds(file) {
  *
  * @param {object} options
  * @param {string} options.choice      "auto", "none" or "file:<name>"
- * @param {string} options.cardType    "goal", "red" or "fulltime"
+ * @param {string} options.cardType    "goal", "red", "var" or "fulltime"
  * @param {string} [options.soundsDir] the owner's sounds folder
  * @returns {Promise<{ file: string, seconds: number, quieter: number, recipe: unknown[] } | null>}
  *   `seconds` is how long it plays. `recipe` changes whenever it would

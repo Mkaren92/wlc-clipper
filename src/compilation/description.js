@@ -54,7 +54,8 @@ export function teamShort(match, side) {
 
 /**
  * The chapter title for a card: "GER 1-0 NED" for a goal, with the teams' short names when the
- * match has them, and the taker, team and minute before the score for a missed penalty.
+ * match has them, and the taker, team and minute before the score for a missed penalty. A VAR
+ * check is "VAR REACTION", what was decided and the minute, before the score.
  *
  * @param {{ home: string, away: string, short?: { home: string, away: string } }} match
  * @param {object} card
@@ -69,6 +70,10 @@ export function cardTitle(match, card) {
   if (card.type === 'red') {
     const minute = minuteLabel(card.minute, card.added);
     return `RED CARD ${card.player || 'Unknown'} (${teamShort(match, card.team)}${minute ? `, ${minute}` : ''}, ${redType(card.redType).label.toLowerCase()})`;
+  }
+  if (card.type === 'var') {
+    const minute = minuteLabel(card.minute, card.added);
+    return `VAR REACTION${card.decision ? ` ${card.decision}` : ''}${minute ? ` (${minute})` : ''}, ${score}`;
   }
   return `FULL TIME ${score}`;
 }

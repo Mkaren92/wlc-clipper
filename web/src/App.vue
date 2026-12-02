@@ -27,7 +27,7 @@ const loaded = ref(false);
 // Which page is open. Kept in the address after #, so a reload stays on it.
 const PAGES = [
   { id: 'clips', name: 'Clips', icon: 'scissors' },
-  { id: 'cards', name: 'Cards', icon: 'card', title: 'Match cards', about: 'Still cards shown between reaction clips: a goal, a red card, the final score. Saved per match, and used on the Compilations page.' },
+  { id: 'cards', name: 'Cards', icon: 'card', title: 'Match cards', about: 'Still cards shown between reaction clips: a goal, a red card, a VAR reaction, the final score. Saved per match, and used on the Compilations page.' },
   { id: 'combine', name: 'Combine', icon: 'split', title: 'Combine two videos', about: 'Put a reaction and the thing reacted to side by side, line them up by eye, and make one video of the two to use in a compilation.' },
   { id: 'compilations', name: 'Compilations', icon: 'layers', title: 'Compilations', about: 'Put videos and cards in order and make one video out of them, with credits and a description file.' },
   { id: 'download', name: 'Download', icon: 'download', title: 'Download', about: 'Bring part of a YouTube video, a whole one, every streamer\'s clip of a goal by its time on the match clock, or the moments a finished stream\'s chat exploded into your videos, from a channel that has agreed.' },

@@ -366,14 +366,14 @@ describe('compilations', () => {
     // The sounds folder is made beside the data folder, for the owner to put files in.
     const first = (await api('/api/sounds')).data;
     // The tool has no sounds of its own: with an empty folder every kind of card is silent.
-    expect(first).toEqual({ files: [], automatic: { goal: 'none', red: 'none', fulltime: 'none' }, lengths: {} });
+    expect(first).toEqual({ files: [], automatic: { goal: 'none', red: 'none', var: 'none', fulltime: 'none' }, lengths: {} });
     const soundsDir = path.join(dir, 'sounds');
     await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '0.3', path.join(soundsDir, 'horn.wav')]);
     await writeFile(path.join(soundsDir, 'notes.txt'), 'not a sound');
     expect((await api('/api/sounds')).data).toMatchObject({ files: ['horn.wav'], lengths: { 'file:horn.wav': expect.closeTo(0.3, 1) } });
     // A file named after a kind of card is that kind's sound. How long each plays is given too, for a card that lasts as long as its sound.
     await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=500', '-t', '0.4', path.join(soundsDir, 'goal.wav')]);
-    expect((await api('/api/sounds')).data.automatic).toEqual({ goal: 'file:goal.wav', red: 'none', fulltime: 'none' });
+    expect((await api('/api/sounds')).data.automatic).toEqual({ goal: 'file:goal.wav', red: 'none', var: 'none', fulltime: 'none' });
 
     const heard = async (address) => {
       const response = await fetch(`${base}${address}`);

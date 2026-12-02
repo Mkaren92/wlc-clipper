@@ -170,6 +170,32 @@ describe('card templates', () => {
     expect(renderCard({ match, card: goal, size: 'landscape', clear: true })).toBe(renderCard({ match, card: goal, size: 'landscape' }));
   });
 
+  it('draws a VAR reaction card: its title on the lime, what was decided, both clubs with the score, and no moving logo', () => {
+    const check = { id: 'v1', type: 'var', decision: 'Goal <disallowed> & "offside"', minute: 90, added: 3, homeScore: 1, awayScore: 0 };
+    for (const [size, width, height] of SIZES) {
+      const svg = renderCard({ match: { ...match, icons: { home: ICON, away: ICON } }, card: check, size });
+      expect(svg).toContain(`viewBox="0 0 ${width} ${height}"`);
+      expect(texts(svg)).toEqual(expect.arrayContaining(['VAR REACTION', "90+3&#39;", 'Goal &lt;disallowed&gt; &amp; &quot;offside&quot;', '1 – 0', 'FC BARCELONA', 'MANCHESTER UNITED']));
+      // The title stands on the lime, which belongs to neither team, and both clubs are drawn.
+      expect(svg).toMatch(/<rect[^>]*fill="#c6ff3d"/);
+      expect((svg.match(/<image /g) ?? []).length).toBe(2);
+      expect(svg).not.toMatch(/<defs|<clipPath|Gradient| id="/);
+      // No logo moves, so the card without it is the card, and there is no logo picture.
+      expect(movingLogo({ card: check, size })).toBeNull();
+      expect(movingLogoPicture({ match, card: check, size })).toBeNull();
+      expect(renderCard({ match, card: check, size, still: true })).toBe(renderCard({ match, card: check, size }));
+      // With nothing typed and no minute, the title stands alone in the middle.
+      const bare = renderCard({ match, card: { id: 'v2', type: 'var', decision: '', minute: null, added: null, homeScore: 0, awayScore: 0 }, size });
+      expect(texts(bare)).toEqual(expect.arrayContaining(['VAR REACTION', '0 – 0']));
+    }
+    // It is saved with a match, strictly, and counts for nothing in the score or the scorers.
+    const saved = parseMatch({ ...match, cards: [goal, { id: 'v1', type: 'var', minute: 50 }, fullTime] });
+    expect(saved.cards[1]).toEqual({ id: 'v1', type: 'var', decision: '', minute: 50, added: null, homeScore: 0, awayScore: 0 });
+    expect(() => parseMatch({ ...match, cards: [{ id: 'v1', type: 'var', minute: 50, team: 'home' }] })).toThrow(/not valid/);
+    expect(matchScore({ cards: [goal, { ...check, homeScore: 0 }] })).toEqual({ home: 1, away: 0 });
+    expect(scorersFromGoals({ cards: [goal, check] })).toMatchObject({ homeScorers: ["Robert Lewandowski 45+2'"], homeScore: 1, awayScore: 0 });
+  });
+
   it('uses the colours of the owner\'s channel: its dark green behind every card, its lime for what belongs to neither team', () => {
     for (const card of [goal, red, fullTime]) {
       expect(renderCard({ match, card, size: 'landscape' })).toContain('<rect width="1920" height="1080" fill="#0a1a14"/>');

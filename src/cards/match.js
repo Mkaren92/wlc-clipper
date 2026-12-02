@@ -34,6 +34,12 @@ const redCard = z.strictObject({
   redType: z.enum(RED_TYPES.map((type) => type.id)),
   showScore: z.boolean().default(false), homeScore: score.default(0), awayScore: score.default(0),
 });
+// A VAR check the fans react to (asked for on 2026-12-01): the minute, what was decided in the
+// owner's own words, and the score the match stands at.
+const varCard = z.strictObject({
+  id, type: z.literal('var'), decision: name.default(''), minute, added: added.default(null),
+  homeScore: score.default(0), awayScore: score.default(0),
+});
 const fullTimeCard = z.strictObject({
   id, type: z.literal('fulltime'), homeScore: score, awayScore: score,
   homeScorers: z.array(name).max(12).default([]), awayScorers: z.array(name).max(12).default([]),
@@ -51,7 +57,7 @@ export const matchSchema = z.strictObject({
   short: z.strictObject({ home: z.string().trim().max(12).default(''), away: z.string().trim().max(12).default('') }).default({ home: '', away: '' }),
   // Chosen by the owner from their own files. Matches saved before icons existed have none.
   icons: z.strictObject({ home: icon, away: icon }).default({ home: '', away: '' }),
-  cards: z.array(z.discriminatedUnion('type', [goalCard, redCard, fullTimeCard])).max(100).default([]),
+  cards: z.array(z.discriminatedUnion('type', [goalCard, redCard, varCard, fullTimeCard])).max(100).default([]),
 }).superRefine((match, ctx) => {
   const seen = new Set();
   for (const card of match.cards) {

@@ -319,15 +319,19 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
     for (const name of names) {
       const id = name.endsWith('.json') ? name.slice(0, -5) : '';
       if (!isRecordingId(id)) continue;
+      const file = await stat(fileOf(id)).catch(() => null);
+      // Whether it runs here and what is known of it are read together, with no wait between
+      // the two: read before the look at the file, a recording that ended during that look was
+      // still "recording" in its facts and no longer running, and was called "closed".
+      const running = live.has(id);
       const facts = live.get(id)?.facts ?? ended.get(id) ?? await readFile(noteOf(id), 'utf8').then(JSON.parse).catch(() => null);
       if (!facts || typeof facts.videoId !== 'string') continue;
-      const file = await stat(fileOf(id)).catch(() => null);
       // Marked as recording but not running here: the dashboard was closed while it ran.
-      const closed = facts.status === 'recording' && !live.has(id);
+      const closed = facts.status === 'recording' && !running;
       all.push({
         id, name: `${id}.ts`, url: String(facts.url ?? ''), videoId: facts.videoId, channel: String(facts.channel ?? ''), title: String(facts.title ?? ''),
         startedAt: Number(facts.startedAt) || 0, endedAt: closed ? (file ? Math.round(file.mtimeMs) : null) : (facts.endedAt ?? null),
-        status: live.has(id) ? 'recording' : 'ended', why: closed ? 'closed' : (facts.why ?? null), bytes: file?.size ?? 0,
+        status: running ? 'recording' : 'ended', why: closed ? 'closed' : (facts.why ?? null), bytes: file?.size ?? 0,
       });
     }
     return all.sort((a, b) => b.startedAt - a.startedAt);

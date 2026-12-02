@@ -26,7 +26,13 @@ const sources = ref([]); // for filling in the credit of a fetched video
 const prefixes = ref({}); // source id -> what its fetched files are named after
 const pictures = ref({}); // source id -> a number that changes with the channel's picture
 const library = reactive({ in: [], parts: [], clips: [], combined: [] });
-const pick = reactive({ in: '', parts: '', clips: '', combined: '', match: '', card: '' });
+const pick = reactive({ match: '', card: '' });
+// "Add videos" (asked for on 2026-12-01: several at once, not one by one): which folder's list
+// is open, what is typed to narrow it, and what is ticked, as "folder/name", in the order it
+// was ticked, which is the order the videos go into the timeline. Ticks in a folder stay when
+// another folder is opened.
+const adding = reactive({ folder: 'in', filter: '' });
+const ticked = ref([]);
 const combinedNames = reactive({}); // a combination's id -> the name the owner gave it
 /** What a video is called on the page: a combined video by its combination's name, anything else by its file name. */
 const shownName = (folder, name) => (folder === 'combined' ? combinedNames[name] ?? name : name);
@@ -79,6 +85,8 @@ async function load() {
     const combined = (await api.combinations()).filter((one) => one.result);
     library.combined = combined.map((one) => one.id);
     for (const one of combined) combinedNames[one.id] = one.name;
+    // A ticked box whose file is gone is unticked.
+    ticked.value = ticked.value.filter((value) => everyVideo.value.includes(value));
     error.value = '';
   } catch (e) {
     error.value = e.message;
@@ -175,9 +183,36 @@ function besideSeconds(item) {
 
 function addVideo(folder, name) {
   if (!name) return;
-  const item = { id: newId(), kind: 'video', library: folder, name, start: null, end: null, credit: creditFor(name), beside: null };
+  // Several are added in the same moment, and an id is made from the time: make sure it is free.
+  let id = newId();
+  while (current.value.items.some((item) => item.id === id)) id = newId();
+  const item = { id, kind: 'video', library: folder, name, start: null, end: null, credit: creditFor(name), beside: null };
   current.value.items.push(item);
   learnLength(item);
+}
+
+/** The open folder's videos whose name holds every word typed in the box. */
+const shownVideos = computed(() => {
+  const words = adding.filter.toLowerCase().split(/\s+/).filter(Boolean);
+  return library[adding.folder].filter((name) => words.every((word) => shownName(adding.folder, name).toLowerCase().includes(word)));
+});
+/** The videos the timeline already holds, as "folder/name", so the list can say so. */
+const inTimeline = computed(() => new Set((current.value?.items ?? []).filter((item) => item.kind === 'video').map(key)));
+const tickedIn = (folder) => ticked.value.filter((value) => value.startsWith(`${folder}/`)).length;
+const allShownTicked = computed(() => shownVideos.value.length > 0 && shownVideos.value.every((name) => ticked.value.includes(`${adding.folder}/${name}`)));
+/** Tick everything the list shows, after what is ticked already, or untick it. */
+function tickShown(on) {
+  const shown = shownVideos.value.map((name) => `${adding.folder}/${name}`);
+  ticked.value = on ? [...ticked.value, ...shown.filter((value) => !ticked.value.includes(value))] : ticked.value.filter((value) => !shown.includes(value));
+}
+/** Put every ticked video at the end of the timeline, in the order it was ticked. */
+function addTicked() {
+  for (const value of ticked.value) {
+    const at = value.indexOf('/');
+    const [folder, name] = [value.slice(0, at), value.slice(at + 1)];
+    if (library[folder]?.includes(name)) addVideo(folder, name);
+  }
+  ticked.value = [];
 }
 
 function addCard() {
@@ -251,6 +286,7 @@ const pickedMatch = computed(() => matches.value.find((m) => m.id === pick.match
 function cardLabel(card) {
   if (card.type === 'goal') return `${goalType(card.goalType).missed ? 'Penalty missed' : 'Goal'}: ${minuteLabel(card.minute, card.added)} ${card.scorer}`.trim();
   if (card.type === 'red') return `Red card: ${minuteLabel(card.minute, card.added)} ${card.player}`.trim();
+  if (card.type === 'var') return `VAR reaction: ${minuteLabel(card.minute, card.added)} ${card.decision}`.replace(/\s+/g, ' ').trim();
   return `Full time ${card.homeScore}–${card.awayScore}`;
 }
 function title(item) {
@@ -496,17 +532,38 @@ async function generate() {
 
       <section class="panel">
         <h2>Add videos</h2>
-        <p class="hint first">Videos already in the project are added as they are. Nothing is copied.</p>
-        <div v-for="(text, folder) in LIBRARIES" :key="folder" class="row adder">
-          <div>
-            <label :for="`pick-${folder}`">{{ text }}</label>
-            <select :id="`pick-${folder}`" v-model="pick[folder]">
-              <option value="">{{ library[folder].length > 0 ? 'Choose…' : 'None yet' }}</option>
-              <option v-for="name in library[folder]" :key="name" :value="name">{{ shownName(folder, name) }}</option>
-            </select>
+        <p class="hint first">
+          Tick as many as you want, then add them together. They go to the end of the timeline in the order you
+          ticked them (the number beside each). Videos already in the project are added as they are. Nothing is copied.
+        </p>
+        <div class="row middle adder">
+          <div class="choices fixed" role="group" aria-label="Which videos to list">
+            <button v-for="(text, folder) in LIBRARIES" :key="folder" :aria-pressed="adding.folder === folder" @click="adding.folder = folder">
+              {{ text }} ({{ library[folder].length }}){{ tickedIn(folder) > 0 ? ` · ${tickedIn(folder)} ticked` : '' }}
+            </button>
           </div>
-          <button class="fixed" :disabled="!pick[folder]" @click="addVideo(folder, pick[folder])"><Icon name="plus" /> Add</button>
+          <input v-model="adding.filter" type="text" placeholder="Narrow the list: type part of a name" aria-label="Narrow the list by name" autocomplete="off" />
         </div>
+        <p v-if="library[adding.folder].length === 0" class="empty">None yet.</p>
+        <template v-else>
+          <div class="ticks" role="group" :aria-label="`${LIBRARIES[adding.folder]} to add`">
+            <label v-for="name in shownVideos" :key="name" class="check tick">
+              <input v-model="ticked" type="checkbox" :value="`${adding.folder}/${name}`" />
+              <span class="name">{{ shownName(adding.folder, name) }}</span>
+              <span v-if="ticked.includes(`${adding.folder}/${name}`)" class="chip accent">{{ ticked.indexOf(`${adding.folder}/${name}`) + 1 }}</span>
+              <span v-if="inTimeline.has(`${adding.folder}/${name}`)" class="chip">in the timeline</span>
+            </label>
+            <p v-if="shownVideos.length === 0" class="hint">No name here has those words.</p>
+          </div>
+          <div class="row middle add-ticked">
+            <button class="fixed primary" :disabled="ticked.length === 0" @click="addTicked">
+              <Icon name="plus" /> {{ ticked.length === 0 ? 'Add to the timeline' : `Add ${ticked.length} to the timeline` }}
+            </button>
+            <button class="fixed small" :disabled="shownVideos.length === 0" @click="tickShown(!allShownTicked)">{{ allShownTicked ? 'Untick all shown' : 'Tick all shown' }}</button>
+            <button v-if="ticked.length > 0" class="fixed small" @click="ticked = []">Untick everything</button>
+            <span />
+          </div>
+        </template>
         <div
           class="drop" :class="{ over: dropping }"
           @dragover.prevent="dropping = true" @dragleave="dropping = false" @drop.prevent="onDrop"
@@ -523,7 +580,7 @@ async function generate() {
         <p class="hint first">
           A card plays a sound and is shown exactly as long as that sound. The sounds are your own: put audio files
           in the project's <code>sounds</code> folder and reload. A file named <code>goal</code>,
-          <code>red</code> or <code>fulltime</code> (for example <code>goal.mp3</code>) is used for every card of that
+          <code>red</code>, <code>var</code> or <code>fulltime</code> (for example <code>goal.mp3</code>) is used for every card of that
           kind without choosing anything. A card with no such file is silent and shown for 3 seconds.
         </p>
         <p v-if="matches.length === 0" class="empty">No saved cards yet. Make some on the Cards page first.</p>
@@ -849,6 +906,13 @@ async function generate() {
 .empty.wide { align-self: start; margin: 0; padding: 28px; }
 .first { margin: 0 0 10px; }
 .adder { margin-bottom: 8px; }
+/* The videos to tick: a list that scrolls inside its panel, however many there are. */
+.ticks { max-height: 300px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); padding: 4px; }
+.tick { display: flex; padding: 5px 8px; border-radius: var(--radius); }
+.tick:hover { background: var(--accent-tint); }
+.tick .name { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ticks .hint { margin: 8px; }
+.add-ticked { margin-top: 10px; }
 .drop { border: 2px dashed var(--line-strong); border-radius: var(--radius); padding: 14px; margin-top: 14px; background: var(--bg); }
 .drop.over { border-color: var(--accent); background: var(--accent-tint); }
 .drop label { display: flex; align-items: center; gap: 6px; color: var(--text); margin-bottom: 8px; }

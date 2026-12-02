@@ -799,6 +799,8 @@ Found on 2026-12-01, when the whole test suite ran on a busy PC (three and a hal
 
 The recording tests passed three times in a row afterwards, and the whole suite once (677), on the same busy PC. A real recording was not made again to check this.
 
+One more gap of the same kind was found the same evening, when the whole suite failed once on that test ("closed" where "stopped" was expected). The list read a recording's facts, then looked at its file, then asked whether it was still running: a recording that ended during the look at the file had facts that still said "recording" and was no longer running, so it was called "closed". The list now looks at the file first and reads whether it runs and its facts together, with no wait between the two. The test passed six times in a row afterwards. Nothing forces that moment in a test, so it is held only by the order of those lines in `list`.
+
 ## Title ideas: more of the match in them, and the AI on request
 
 Asked for on 2026-12-01: "we have some standard 4 options, and AI imagination is not that involved", with two successful channels of the same kind named as examples.
@@ -810,6 +812,27 @@ Asked for on 2026-12-01: "we have some standard 4 options, and AI imagination is
 - **The AI is asked only with a button**, in the way hooks are: a job, a stand-in in every test, proposals only. Fourteen titles are asked for and at most eight shown, because the checks drop some. The request holds the facts and a list of what is *not* true of the match, which kept a stand-in model's "late drama" and "comeback" out in the checks' tests.
 - **What the checks cannot do.** A made-up player or nickname in capitals looks like any other word, so it passes; the page tells the owner to read a title first. Words about where a match was played are refused outright, because a match here has no ground: its "home" is only the side written first.
 - **Not verified:** no real request was sent to the AI service by Claude. The page was driven on a scratch dashboard with a stand-in that answered six titles, three of them untrue; three were shown and the page said three were left out. Whether the real model's titles are good is the owner's to say.
+
+## A VAR reaction card
+
+Asked for on 2026-12-01: "add one more card option 'VAR reaction'".
+
+- **A kind of card, not a goal type.** A goal type would count as a goal wherever goals are read: the score, the match's story for title ideas, the full-time scorers. As its own kind (`var`) none of those change, and a test checks the score and the scorers with a VAR card in the match.
+- **What it holds and shows.** The owner's own words for the decision (optional), the minute, and the score the match stands at. "VAR REACTION" and the minute stand on the lime, which the cards keep for what belongs to neither team; the words stand where a goal has its scorer; both clubs and the score are under them. No team, so no logo leans. These three (the title's words, no team, the score always shown) were chosen here and told to the owner, who may want them otherwise.
+- **Sound.** `var` is one more kind in `CARD_KINDS`: a file named `var` in `sounds/` plays on "Automatic", and without one the card is silent for 3 seconds.
+- **The places that took "not a goal, not a red card" for full time** each got a branch: the chapter title (`cardTitle`), the label on the Cards page and on the Compilations page, and the Cards page's form.
+- **A long text is drawn small.** The words are fitted to the card's width like a scorer's name: 80 characters came out at 24 pixels on the tall card. The README says to keep it to a few words; a shorter limit was not set.
+- **A cancelled goal still counts.** With a goal card 1-0 and then a VAR card 0-0, the thumbnail and the title ideas say 1-0 until a full-time card gives the real score, and "Fill from the goal cards" lists that scorer. That is how goal cards worked before; the owner was asked whether a goal card should get a "cancelled by VAR" mark.
+- **Checked:** on a scratch dashboard the card was added, saved and looked at in both sizes. The fingerprint of the three older cards is unchanged. **Not checked:** no compilation was generated with a VAR card.
+
+## Adding several videos to a compilation at once
+
+Asked for on 2026-12-01: "instead of selecting videos or clips one by one give option for multiple select". The four pick lists, each with its own Add button, became one list with four tabs (Videos, Parts, Clips, Combined), a box that narrows it by name, a tick box on each row and one button that adds everything ticked.
+
+- **The order is the order ticked**, across the tabs, and each ticked row shows its number: the order of streamers in a video is the owner's choice, and the list's own order is by file name. They go to the end of the timeline, where they can still be dragged.
+- **A video already in the timeline is marked, not hidden**: the same video can be wanted twice.
+- **Ids.** An item's id is made from the time and a number up to 1296, so twenty added in the same millisecond would often have shared one; `addVideo` now takes another until it is free.
+- **Checked:** on a scratch dashboard, four test videos ticked across two tabs went into the timeline in that order, the filter and the save worked, and the console was clean. **Not seen:** the browser would not take a picture of that page, so the look was checked only by the measured places of its parts.
 
 ## Clip folder
 

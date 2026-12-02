@@ -272,16 +272,16 @@ describe('buildCompilation', () => {
     const soundsDir = path.join(dir, 'own-sounds');
     await mkdir(soundsDir, { recursive: true });
     // No card has a sound of its own until the owner supplies one.
-    expect(await automaticSounds(soundsDir)).toEqual({ goal: 'none', red: 'none', fulltime: 'none' });
+    expect(await automaticSounds(soundsDir)).toEqual({ goal: 'none', red: 'none', var: 'none', fulltime: 'none' });
     // A file named for the intro card, which is gone, is nobody's sound; nor is a video, which once went behind a card.
     await ff(['-f', 'lavfi', '-i', 'sine=frequency=400:sample_rate=48000', '-t', '0.5', path.join(soundsDir, 'intro.wav')]);
     await writeFile(path.join(soundsDir, 'red.mp4'), 'a video');
     await ff(['-f', 'lavfi', '-i', 'sine=frequency=700:sample_rate=48000', '-t', '0.8', path.join(soundsDir, 'GOAL.wav')]);
     await ff(['-f', 'lavfi', '-i', 'sine=frequency=300:sample_rate=48000', '-t', '0.6', path.join(soundsDir, 'fulltime.wav')]);
     await writeFile(path.join(soundsDir, 'goalkeeper.wav'), 'not the goal sound');
-    expect(await automaticSounds(soundsDir)).toEqual({ goal: 'file:GOAL.wav', red: 'none', fulltime: 'file:fulltime.wav' });
+    expect(await automaticSounds(soundsDir)).toEqual({ goal: 'file:GOAL.wav', red: 'none', var: 'none', fulltime: 'file:fulltime.wav' });
     expect(await listSoundFiles(soundsDir)).toEqual(['fulltime.wav', 'GOAL.wav', 'goalkeeper.wav', 'intro.wav']);
-    expect(await automaticSounds(undefined)).toEqual({ goal: 'none', red: 'none', fulltime: 'none' });
+    expect(await automaticSounds(undefined)).toEqual({ goal: 'none', red: 'none', var: 'none', fulltime: 'none' });
     // A missed penalty is a goal card, but "Automatic" is silent under it, though GOAL.wav is there.
     const miss = { type: 'goal', goalType: 'penalty-miss' };
     expect(soundKindOf(miss)).toBe('missed');
@@ -636,7 +636,7 @@ describe('buildCompilation', () => {
 
 describe('sounds', () => {
   it('has no sound of its own: every kind of card is silent until the owner gives it a file', async () => {
-    expect(CARD_KINDS).toEqual(['goal', 'red', 'fulltime']);
+    expect(CARD_KINDS).toEqual(['goal', 'red', 'var', 'fulltime']);
     for (const cardType of CARD_KINDS) {
       expect(await resolveSound({ choice: 'auto', cardType, soundsDir: path.join(dir, 'no-such-folder') })).toBeNull();
       expect(await resolveSound({ choice: 'none', cardType })).toBeNull();
@@ -716,6 +716,10 @@ describe('description', () => {
     expect(cardTitle(match, match.cards[1])).toBe('FULL TIME FC Barcelona 1-0 Manchester United');
     expect(cardTitle(match, { ...goal, goalType: 'penalty-miss', team: 'away', scorer: 'Fernandes', minute: 70, added: null }))
       .toBe("PENALTY MISSED Fernandes (Manchester United, 70'), FC Barcelona 1-0 Manchester United");
+    // A VAR check (2026-12-01): what was decided and the minute, then the score; never read as full time.
+    const check = { type: 'var', decision: 'Goal disallowed', minute: 90, added: 3, homeScore: 1, awayScore: 0 };
+    expect(cardTitle(match, check)).toBe("VAR REACTION Goal disallowed (90+3'), FC Barcelona 1-0 Manchester United");
+    expect(cardTitle(match, { ...check, decision: '', minute: null, added: null })).toBe('VAR REACTION, FC Barcelona 1-0 Manchester United');
     const short = { ...match, short: { home: 'BAR', away: ' ' } };
     expect(cardTitle(short, { ...goal, homeScore: 2, awayScore: 1 })).toBe('BAR 2-1 Manchester United');
     expect(cardTitle({ ...match, short: { home: 'BAR', away: 'MUN' } }, red)).toBe("RED CARD Martínez (MUN, 67', second yellow)");

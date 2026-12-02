@@ -33,7 +33,7 @@ const STRIPE_WIDTH = 120;
  * @returns {string} SVG
  */
 export function renderCard({ match, card, size, still = false }) {
-  const draw = { goal: goalCard, red: redCard, fulltime: fullTimeCard }[card.type];
+  const draw = { goal: goalCard, red: redCard, var: varCard, fulltime: fullTimeCard }[card.type];
   if (!draw) throw new Error(`Unknown kind of card: ${card.type}`);
   return draw({ match, card, size, still });
 }
@@ -46,7 +46,7 @@ export function renderCard({ match, card, size, still = false }) {
  *
  * @param {{ card: object, size: 'landscape' | 'portrait' }} options
  * @returns {{ team: 'home' | 'away', x: number, y: number, size: number, room: number } | null}
- *   null for a card where no logo moves: full time, which belongs to both clubs.
+ *   null for a card where no logo moves: full time and a VAR check, which belong to both clubs.
  */
 export function movingLogo({ card, size }) {
   if (card.type !== 'goal' && card.type !== 'red') return null;
@@ -247,6 +247,21 @@ export function redCard({ match, card, size, still = false }) {
     card.showScore
       ? scoreboard(c, match, { home: card.homeScore, away: card.awayScore }, { y: c.clubsY, iconSize: c.clubIcon, nameSize: c.clubNameSize, scoreY: c.scoreY, without: still ? movingLogo({ card, size }).team : null })
       : !still && icon(c, match, card.team === 'away' ? 'away' : 'home', { x: c.w / 2, y: c.loneIconY, size: c.loneIcon }),
+  ]);
+}
+
+/**
+ * A VAR check (asked for on 2026-12-01, as "VAR reaction"): the title and the minute on the
+ * cards' lime, since it belongs to neither team, what was decided in the owner's own words
+ * where a goal has its scorer, and both clubs with the score the match stands at.
+ */
+export function varCard({ match, card, size }) {
+  const c = canvas(size);
+  return frame(c, [
+    header(c, match),
+    pill(c, { colour: ACCENT, title: 'VAR REACTION', minute: minuteLabel(card.minute, card.added) }),
+    line(c, card.decision, { y: c.nameY, size: c.nameSize, fill: TEXT }),
+    scoreboard(c, match, { home: card.homeScore, away: card.awayScore }, { y: c.clubsY, iconSize: c.clubIcon, nameSize: c.clubNameSize, scoreY: c.scoreY }),
   ]);
 }
 
