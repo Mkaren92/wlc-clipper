@@ -408,7 +408,7 @@ onMounted(async () => {
       <MyData v-else-if="page === 'data'" />
       <template v-else>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
-        <NewClip v-if="view.kind === 'video'" :key="view.name" :video="view.name" :briefs="briefs" @done="openClip" />
+        <NewClip v-if="view.kind === 'video'" :key="view.name" :video="view.name" :briefs="briefs" />
         <ClipView v-else-if="view.kind === 'clip'" :key="view.name" :name="view.name" @changed="refresh" />
         <section v-else-if="view.kind === 'part'" :key="view.name" class="part">
           <header class="page-head">

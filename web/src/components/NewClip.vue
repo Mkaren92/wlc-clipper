@@ -15,7 +15,6 @@ const props = defineProps({
   video: { type: String, required: true },
   briefs: { type: Array, required: true },
 });
-const emit = defineEmits(['done']);
 
 const HOOK_LIMIT = 60;
 const TAG_LIMIT = 40;
@@ -121,7 +120,6 @@ const description = ref('');
 
 // Work in progress is kept in jobs.js, not here, so leaving this screen and
 // coming back shows it again.
-let onScreen = true;
 const cutError = ref('');
 const cutsOfThisVideo = computed(() =>
   jobs.list.filter((job) => ['cut', 'part'].includes(job.kind) && isActive(job) && job.label.startsWith(`${props.video} `)),
@@ -385,7 +383,6 @@ function onKey(event) {
 }
 onMounted(() => window.addEventListener('keydown', onKey));
 onUnmounted(() => {
-  onScreen = false;
   window.removeEventListener('keydown', onKey);
 });
 
@@ -419,13 +416,10 @@ async function cut() {
     });
     // Remember which suggestion this was, so the list shows it as done.
     if (usedNumber.value > 0) (jobs.cutMoments[props.video] ??= []).push(usedKey.value);
-    const result = await track(started);
-    // Open the new clip only if this screen is still the one being looked at,
-    // and then its "ready" notice is not needed. Otherwise the side column offers it.
-    if (onScreen) {
-      jobs.dismissed.push(started.id);
-      emit('done', result.clip);
-    }
+    // The screen stays on the video when the clip is ready (asked for on 2026-12-03: the owner
+    // watches on for the next part while a clip is cut, and being taken to the clip interrupted
+    // that). The side column says the clip is ready and offers to open it.
+    await track(started);
   } catch (error) {
     cutError.value = error.message;
   }

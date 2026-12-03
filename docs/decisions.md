@@ -854,6 +854,10 @@ Asked for on 2026-12-01: "instead of selecting videos or clips one by one give o
 - **Ids.** An item's id is made from the time and a number up to 1296, so twenty added in the same millisecond would often have shared one; `addVideo` now takes another until it is free.
 - **Checked:** on a scratch dashboard, four test videos ticked across two tabs went into the timeline in that order, the filter and the save worked, and the console was clean. **Not seen:** the browser would not take a picture of that page, so the look was checked only by the measured places of its parts.
 
+## A finished cut stays on the video
+
+Until 2026-12-03 the cutting screen opened the new clip the moment it was ready, if the owner was still on that screen. The owner: "during clipping I am watching the video to find new parts and it is interrupting me". Now nothing moves: the screen keeps the video, its place and the form, the side column says the clip is ready with "Open" and "Close", and the clip shows in the Clips list. Each finished cut leaves its own line there until one of the two is pressed; lines that go away by themselves were offered and not asked for. Driven once on a scratch dashboard with a test video and captions off.
+
 ## Clip folder
 
 - **A clip folder is named after its hook**, at the owner's request: numbers said nothing about what a clip was. The hook is lower-cased and everything that is not a letter or a digit becomes a dash, cut at a word to 50 characters; a taken name gets `-2`, `-3`. With no hook, or a hook with nothing usable in it, the folder is the next free `clip-NNN` as before. Older numbered folders keep working. The dashboard lists clips newest first by the folder's creation time, since the names no longer sort by age, and it accepts a clip name made only of letters, digits and dashes.

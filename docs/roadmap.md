@@ -6,6 +6,7 @@ Last updated 2026-12-03. Update this file when something here changes.
 
 Version 1 of the spec is complete: all three "evenings".
 
+- A finished cut leaves the screen on the video (2026-12-03): the clip is offered in the side column and no longer opened by itself
 - `probe`, and `cut` with the `center`, `blur` and `facecam` layouts; the facecam's webcam panel takes the webcam's shape (any shape, or 16:9, 4:3, 1:1), and its content is a box of its own
 - Transcription, word-timed captions, hook line; captions that keep time with a streamer shouting over game sound (2026-11-22)
 - `render` to rebuild a clip after editing its transcript
