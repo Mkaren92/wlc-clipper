@@ -303,6 +303,19 @@ describe('card templates', () => {
     for (const picture of front) expect(picture.width).toBeLessThanOrEqual(440);
     expect(front[0].x + front[0].width).toBeLessThan(960);
     expect(front[1].x).toBeGreaterThan(960);
+    // A logo the owner ticks is outlined in white by its own shape, over a soft dark shadow
+    // (2026-12-06: Liverpool's red bird vanished on Liverpool's red half). None is unless asked,
+    // and with none asked the picture is exactly as before.
+    expect(svg).not.toContain('thumbnail-edge');
+    expect(thumbnail({ match: { ...withIcons, cards: [goal, fullTime] }, outline: { home: false, away: false } })).toBe(svg);
+    const outlined = thumbnail({ match: { ...withIcons, cards: [goal, fullTime] }, outline: { away: true } });
+    expect(outlined).not.toContain('thumbnail-edge-home');
+    expect(outlined).toContain(`<image href="${ICON}"`);
+    expect(outlined).toContain(`<g filter="url(#thumbnail-edge-away)"><image href="${AWAY_ICON}"`);
+    expect(outlined).toMatch(/<filter id="thumbnail-edge-away"[^>]*><feMorphology in="SourceAlpha" operator="dilate" radius="9" result="grown"\/>.*?<feFlood flood-color="#ffffff"\/><feComposite in2="grown"/);
+    // A club with no logo has its letter on a disc: there is nothing to outline.
+    const lettered = thumbnail({ match: { ...withIcons, icons: { home: ICON, away: '' }, cards: [goal, fullTime] }, outline: { away: true } });
+    expect(lettered).not.toContain('thumbnail-edge');
     // The score stands on a see-through plate of the dark green, between the two logos: white figures with a thin dark edge.
     expect(svg).toMatch(/<rect x="680" y="[\d.]+" width="560" height="300" rx="40" fill="#0a1a14" fill-opacity="0\.45"><\/rect><text x="960" y="[\d.]+" font-size="[\d.]+" text-anchor="middle" stroke="#0a1a14" stroke-width="[\d.]+" stroke-linejoin="round" paint-order="stroke" fill="#ffffff">3 – 1<\/text>/);
     // Both clubs here are dark reds, so their names are white.

@@ -1,11 +1,12 @@
 # Roadmap
 
-Last updated 2026-12-03. Update this file when something here changes.
+Last updated 2026-12-06. Update this file when something here changes.
 
 ## Built
 
 Version 1 of the spec is complete: all three "evenings".
 
+- A white outline round a thumbnail's logo, ticked for each club (2026-12-06), for a logo that disappears into its own club's colour; saved with the compilation
 - A finished cut leaves the screen on the video (2026-12-03): the clip is offered in the side column and no longer opened by itself
 - `probe`, and `cut` with the `center`, `blur` and `facecam` layouts; the facecam's webcam panel takes the webcam's shape (any shape, or 16:9, 4:3, 1:1), and its content is a box of its own
 - Transcription, word-timed captions, hook line; captions that keep time with a streamer shouting over game sound (2026-11-22)
@@ -141,7 +142,7 @@ Found at the first match recorded live, on the home PC on 2026-12-02:
 - The sync button on the owner's real list. It was run on a test copy with one channel. "Update pictures and subscribers" was pressed on the real list when it had fourteen channels. The downloader also warned that it will stop supporting Python 3.10, which this machine has.
 - Which player showed the fetched part out of step. The file is now the same for every player, but the owner has not yet confirmed it plays in step.
 - A compilation saved with one of the removed tool-made sounds, opened in a browser: the page offers "A sound the tool made (removed): choose another"; that was built and not looked at, since none of the owner's compilations has one.
-- The thumbnail's look: how strong the blur is, how the bright halves sit with real crests of every colour, and whether the names read at the size YouTube shows it. It was looked at with the owner's own match, real logos and three real channel pictures, and the downloaded file was opened (1280×720, 135 KB); the verdict is the owner's. Nothing from the owner's example beyond the bright halves was built: no big title, no faces cut from video, no arrows.
+- The thumbnail's look: how strong the blur is, how the bright halves sit with real crests of every colour, and whether the names read at the size YouTube shows it. It was looked at with the owner's own match, real logos and three real channel pictures, and the downloaded file was opened (1280×720, 135 KB); the verdict is the owner's. Nothing from the owner's example beyond the bright halves was built: no big title, no faces cut from video, no arrows. The white outline round a logo (2026-12-06) was looked at with the Chelsea–Liverpool match only, and not on the Upload page.
 - Titles from the AI (2026-12-01): tried with a stand-in only; no real request was sent by Claude, so whether the real titles are good, and how many the checks drop, is not known.
 - The description, tags and title ideas in use: whether the parts and their order suit the owner's uploads, and whether the title ideas are any good. The text was read on the page with the owner's compilation; nothing was posted.
 - How the leaning logo looks and feels: its speed, its size of lean, and real crests. Frames were measured and looked at; nobody here watched it move. Two test videos with made-up logos were made for the owner.

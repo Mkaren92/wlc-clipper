@@ -84,6 +84,9 @@ export const timelineSchema = z.strictObject({
   preset: z.enum(Object.keys(PRESETS)).default('landscape'),
   items: z.array(z.discriminatedUnion('kind', [videoItem, cardItem])).max(200).default([]),
   post: post.default({ ...DEFAULT_POST }),
+  // Which club's logo the thumbnail outlines in white (2026-12-06), for a logo the colour of its
+  // own half. A compilation saved before has none outlined.
+  outline: z.strictObject({ home: z.boolean().default(false), away: z.boolean().default(false) }).default({ home: false, away: false }),
 });
 
 /** @typedef {z.infer<typeof timelineSchema>} Timeline */

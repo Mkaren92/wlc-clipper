@@ -858,6 +858,15 @@ Asked for on 2026-12-01: "instead of selecting videos or clips one by one give o
 
 Until 2026-12-03 the cutting screen opened the new clip the moment it was ready, if the owner was still on that screen. The owner: "during clipping I am watching the video to find new parts and it is interrupting me". Now nothing moves: the screen keeps the video, its place and the form, the side column says the clip is ready with "Open" and "Close", and the clip shows in the Clips list. Each finished cut leaves its own line there until one of the two is pressed; lines that go away by themselves were offered and not asked for. Driven once on a scratch dashboard with a test video and captions off.
 
+## A white outline round a thumbnail's logo, by choice
+
+On 2026-12-06 the owner found Liverpool's crest "almost not visible, red on red" on a Chelsea–Liverpool thumbnail: the logo is the club's own red, and so is its half.
+
+- **An outline by the logo's own shape**, not a disc or plate behind it: an SVG filter grows the logo's see-through edge by 9 px (`feMorphology`), fills that in white, and lays a soft shadow of the cards' dark green under it (blur 16, 60%). A disc would have changed every round crest's look; the outline only adds an edge.
+- **White, and the owner's choice for each side.** The first version outlined both logos always, in black or white by the half's colour. The owner: "make it optional, as it will be needed for very little clubs … add white or no". So it is off unless ticked, and always white.
+- **Saved with the compilation** (`outline: { home, away }`), not with the club or the match: the thumbnail is drawn from the compilation on two pages (Compilations, Upload), and a field on a club would have travelled by sync and needed the list's merge to know it. It follows the page's Save like the rest of the compilation.
+- **Checked:** the owner's Chelsea–Liverpool match drawn before and after, inline and as the canvas export draws it (an SVG in an image); on a scratch dashboard the ticks outlined only the ticked side, Save kept them across a reload, and the console was clean. **Not seen:** the Upload page with it, since the scratch copy had no generated compilation.
+
 ## Clip folder
 
 - **A clip folder is named after its hook**, at the owner's request: numbers said nothing about what a clip was. The hook is lower-cased and everything that is not a letter or a digit becomes a dash, cut at a word to 50 characters; a taken name gets `-2`, `-3`. With no hook, or a hook with nothing usable in it, the folder is the next free `clip-NNN` as before. Older numbered folders keep working. The dashboard lists clips newest first by the folder's creation time, since the names no longer sort by age, and it accepts a clip name made only of letters, digits and dashes.

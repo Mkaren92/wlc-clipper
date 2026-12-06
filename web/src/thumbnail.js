@@ -57,5 +57,5 @@ export async function thumbnailOf(timeline, { matches, sources, pictures }) {
     // Without its picture the streamer is drawn as a letter.
     streamers.push({ name, picture: face ? await facePicture(id, version).catch(() => '') : '' });
   }
-  return thumbnail({ match, streamers });
+  return thumbnail({ match, streamers, outline: timeline.outline });
 }

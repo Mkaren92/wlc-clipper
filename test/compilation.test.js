@@ -513,6 +513,13 @@ describe('buildCompilation', () => {
       await expect(make([{ ...reaction, beside: { library: 'in', name: 'red.mp4', end: 9 } }])).rejects.toThrow(/Item 1: "red.mp4", shown beside "c.mkv", is only 0:00.60 long/);
     });
 
+    it('saves which logo the thumbnail outlines, and none for a compilation saved before', () => {
+      expect(parseTimeline({ id: 'x', name: 'X' }).outline).toEqual({ home: false, away: false });
+      expect(parseTimeline({ id: 'x', name: 'X', outline: { away: true } }).outline).toEqual({ home: false, away: true });
+      expect(() => parseTimeline({ id: 'x', name: 'X', outline: { away: 'yes' } })).toThrow(/not valid/);
+      expect(() => parseTimeline({ id: 'x', name: 'X', outline: { middle: true } })).toThrow(/not valid/);
+    });
+
     it('saves a second video by folder and name, and none by default', () => {
       expect(timeline().items[1].beside).toBeNull();
       const saved = (sound) => parseTimeline({ id: 'x', name: 'X', items: [{ ...reaction, beside: { ...goal, ...(sound === undefined ? {} : { sound }) } }] }).items[0].beside;

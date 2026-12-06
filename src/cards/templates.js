@@ -77,6 +77,14 @@ export function matchScore(match) {
 // The one name in a picture, for the blur behind the thumbnail. Cards have none, since several
 // cards can stand in one page; there is only ever one thumbnail.
 const BLUR = 'thumbnail-blur';
+// The white outline the owner can put round a club's logo in front (asked for on 2026-12-06:
+// Liverpool's red bird vanished on Liverpool's red half; few clubs need it, so it is the
+// owner's choice for each side, off unless asked for).
+const EDGE = 'thumbnail-edge';
+const EDGE_INK = '#ffffff';
+// How far the outline reaches past the logo's shape, and how soft the shadow under it is.
+const EDGE_WIDTH = 9;
+const EDGE_SHADOW = 16;
 // How much of the blurred logo shows in its half: enough to see, little enough that the half
 // stays the club's own bright colour.
 const FAINT = 0.4;
@@ -107,15 +115,20 @@ export const THUMBNAIL_STREAMERS = 40;
  * It is drawn on the wide card's 1920 by 1080 and exported smaller (`THUMBNAIL_SIZE`). It is
  * never part of a compilation, so it is not a kind of card.
  *
- * @param {{ match: object, streamers?: { name: string, picture?: string }[], label?: string }} options
+ * `outline` names the sides whose logo in front the owner wants outlined in white, for a logo
+ * that is the colour of its own half; without it the picture is exactly as it was before.
+ *
+ * @param {{ match: object, streamers?: { name: string, picture?: string }[], label?: string, outline?: { home?: boolean, away?: boolean } }} options
  *   a streamer's `picture` is a small PNG written as text, like a club's icon, or nothing
  * @returns {string} SVG
  */
-export function thumbnail({ match, streamers = [], label: words = THUMBNAIL_LABEL }) {
+export function thumbnail({ match, streamers = [], label: words = THUMBNAIL_LABEL, outline = {} }) {
   const c = canvas('landscape');
   const { u, w, h } = c;
   const half = w / 2;
   const sides = ['home', 'away'];
+  // Only a side that has a logo is outlined: a club without one has its letter on a disc.
+  const edged = sides.filter((side) => outline?.[side] === true && isIcon(match.icons?.[side]));
   const colours = sides.map((side) => safeColour(match.colours[side]));
   // What is written on a half is black or white, whichever reads on the club's colour.
   const inks = colours.map(readableOn);
@@ -142,8 +155,11 @@ export function thumbnail({ match, streamers = [], label: words = THUMBNAIL_LABE
   const clubs = sides.map((side, i) => {
     const bar = Math.max(160 * u, textWidth(names[i], nameSize));
     // A club without an icon gets its letter, in its colour, on a disc that shows on that colour.
-    const logo = isIcon(match.icons?.[side])
-      ? icon(c, match, side, { x: xs[i], y: logoY, size: logoSize })
+    // A logo the owner asked to outline is drawn through the outline's filter, so a logo in its
+    // club's colour still stands out on that colour.
+    const drawn = isIcon(match.icons?.[side]) ? icon(c, match, side, { x: xs[i], y: logoY, size: logoSize }) : '';
+    const logo = drawn
+      ? (edged.includes(side) ? `<g filter="url(#${EDGE}-${side})">${drawn}</g>` : drawn)
       : `<circle cx="${round(xs[i])}" cy="${round(logoY)}" r="${round(logoSize / 2)}" fill="${inks[i]}"/>${text(names[i].trim().charAt(0), { x: xs[i], y: logoY + logoSize * 0.18, size: logoSize * 0.5, anchor: 'middle', fill: colours[i] })}`;
     return [
       logo,
@@ -174,7 +190,7 @@ export function thumbnail({ match, streamers = [], label: words = THUMBNAIL_LABE
   const streamersEnd = said ? Math.min(logoY - logoSize / 2, tag.y) : logoY - logoSize / 2;
   return [
     opening(w, h),
-    `<defs><filter id="${BLUR}" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="${round(45 * u)}"/></filter></defs>`,
+    `<defs><filter id="${BLUR}" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="${round(45 * u)}"/></filter>${edged.map((side) => edgeFilter(`${EDGE}-${side}`, u)).join('')}</defs>`,
     `<rect width="${w}" height="${h}" fill="${BACKGROUND}"/>`,
     ...halves,
     box(w / 2 - 5 * u, 0, 10 * u, h, BACKGROUND),
@@ -185,6 +201,19 @@ export function thumbnail({ match, streamers = [], label: words = THUMBNAIL_LABE
     streamerRows(c, listed, streamersEnd),
     '</svg>',
   ].join('');
+}
+
+/**
+ * The thumbnail's outline for a club's logo: its shape grown by `EDGE_WIDTH` in white, over a
+ * soft shadow of the cards' dark green, with the logo itself on top.
+ */
+function edgeFilter(id, u) {
+  return `<filter id="${id}" x="-15%" y="-15%" width="130%" height="130%">`
+    + `<feMorphology in="SourceAlpha" operator="dilate" radius="${round(EDGE_WIDTH * u)}" result="grown"/>`
+    + `<feGaussianBlur in="grown" stdDeviation="${round(EDGE_SHADOW * u)}" result="soft"/>`
+    + `<feFlood flood-color="${BACKGROUND}" flood-opacity="0.6"/><feComposite in2="soft" operator="in" result="shadow"/>`
+    + `<feFlood flood-color="${EDGE_INK}"/><feComposite in2="grown" operator="in" result="edge"/>`
+    + '<feMerge><feMergeNode in="shadow"/><feMergeNode in="edge"/><feMergeNode in="SourceGraphic"/></feMerge></filter>';
 }
 
 // A streamer's picture at its usual size, in the card's units: the same whether one streamer

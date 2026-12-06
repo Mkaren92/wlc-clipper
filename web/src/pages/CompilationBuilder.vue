@@ -1,7 +1,7 @@
 <script setup>
 // Put videos and cards in order and render them into one video.
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { goalType, minuteLabel, soundKindOf, THUMBNAIL_SIZE } from '../../../src/cards/config.js';
+import { goalType, isIcon, minuteLabel, soundKindOf, THUMBNAIL_SIZE } from '../../../src/cards/config.js';
 import { matchScore, thumbnail } from '../../../src/cards/templates.js';
 import { buildDescription, chapterProblem, chaptersOf, countHashtags, creditsOf, fansIn, MAX_DESCRIPTION_BYTES, MAX_HASHTAGS, MAX_TAGS_LENGTH, MAX_TITLE, STANDING_POST, suggestHashtags, suggestTags, tagsLength, tagsOf, titleIdeas } from '../../../src/compilation/description.js';
 import { madeName } from '../../../src/fetchLink.js';
@@ -47,7 +47,7 @@ const lastResult = ref(null);
 
 // What the open compilation looked like when it was last saved or opened, to tell when it has changes.
 const savedText = ref('');
-const draft = (value) => JSON.stringify({ name: value.name, preset: value.preset, items: value.items, post: value.post });
+const draft = (value) => JSON.stringify({ name: value.name, preset: value.preset, items: value.items, post: value.post, outline: value.outline });
 const unsaved = computed(() => current.value !== null && draft(current.value) !== savedText.value);
 
 let onScreen = true;
@@ -346,7 +346,8 @@ async function save() {
 // --- The thumbnail --------------------------------------------------------------
 // The picture for the video's page on YouTube. It is drawn from what the timeline already
 // holds: the match of its first card, and the streamers credited on its videos, in order,
-// each once. Nothing about it is saved, and it is not part of the video.
+// each once. It is not part of the video, and nothing about it is saved but which logo has a
+// white outline (`outline`, saved with the compilation).
 const thumbMatch = computed(() => thumbnailMatch(current.value?.items, matches.value));
 // A channel's picture as text, by channel and the number that changes with its picture. A
 // picture drawn from SVG cannot load one from an address, so it is written into the SVG.
@@ -364,7 +365,7 @@ watch(credited, async (list) => {
   }
 }, { immediate: true });
 const thumb = computed(() => (thumbMatch.value
-  ? thumbnail({ match: thumbMatch.value, streamers: credited.value.map(({ name, face }) => ({ name, picture: faces[face] ?? '' })) })
+  ? thumbnail({ match: thumbMatch.value, streamers: credited.value.map(({ name, face }) => ({ name, picture: faces[face] ?? '' })), outline: current.value.outline })
   : ''));
 
 /** Hand the thumbnail to the browser to save: a JPG, which stays well under YouTube's 2 MB. */
@@ -729,11 +730,20 @@ async function generate() {
         <template v-if="thumbMatch">
           <!-- The template escapes every name, so this is safe to put in the page as it is. -->
           <div class="thumb" :style="{ aspectRatio: `${THUMBNAIL_SIZE.width} / ${THUMBNAIL_SIZE.height}` }" v-html="thumb" />
+          <!-- Few clubs need it: a logo the colour of its own half, like Liverpool's red bird on red.
+               Saved with the compilation, so the Upload page draws the same picture. -->
+          <div v-if="current.outline" class="row">
+            <label v-for="side in ['home', 'away']" :key="side" class="check fixed">
+              <input v-model="current.outline[side]" type="checkbox" :disabled="!isIcon(thumbMatch.icons?.[side])" />
+              White outline round {{ thumbMatch[side] }}'s logo
+            </label>
+          </div>
           <div class="row">
             <button class="fixed" @click="exportThumbnail"><Icon name="download" /> JPG {{ THUMBNAIL_SIZE.width }}×{{ THUMBNAIL_SIZE.height }}</button>
           </div>
           <p class="hint">
-            The picture for the video's page on YouTube; it is not part of the video and needs no saving. The clubs,
+            The picture for the video's page on YouTube; it is not part of the video. Only the two outline ticks are saved,
+            with the compilation: tick one when a logo is the colour of its own half and disappears into it. The clubs,
             their logos and the score come from the match of the first card: the score of its full-time card, or the
             one after its last goal. Across the top are the pictures of the streamers credited on the videos above, in that order,
             on as many lines as they need; their names stay on the credit in the video. Change a credit or a card and it follows.

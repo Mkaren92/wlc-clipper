@@ -187,10 +187,11 @@ The description is counted in bytes, as YouTube counts it (5000 at most; an emoj
 
 #### The YouTube thumbnail
 
-Under the timeline on the Compilations page is a picture for the video's page on YouTube. It is not part of the video and needs no saving; "JPG 1280×720" downloads it (the size YouTube asks for, far under its 2 MB limit).
+Under the timeline on the Compilations page is a picture for the video's page on YouTube. It is not part of the video and, apart from the two outline ticks, needs no saving; "JPG 1280×720" downloads it (the size YouTube asks for, far under its 2 MB limit).
 
 - **The two halves** are the clubs' own bright colours, the home club on the left, each with its logo zoomed in, blurred and faint inside it. A club without an icon has its colour alone.
 - **In front** are both logos, the club names and the score, like the full-time card without its title and scorers. The names are black or white, whichever reads on the club's colour.
+- **A white outline round a logo**, for a logo in its own club's colour that disappears into its half (Liverpool's red bird on red). Under the thumbnail, tick "White outline round …'s logo" for that club: the logo gets a white edge that follows its shape, with a soft dark shadow under it. Both are off unless ticked. The ticks are saved with the compilation (Save or Generate), so the Upload page sends the same picture. A club without an icon has nothing to outline.
 - **Above the score it says "FAN REACTIONS"**, so a viewer sees at once that the video is fans reacting and not the match itself. It is drawn like the score: white words with a thin dark edge on a see-through dark plate. The words are the same on every thumbnail.
 - **The match is the one of the timeline's first card.** The score is that match's full-time card's, or the one after its last goal; with neither it shows "V". To change the score, change the card on the Cards page.
 - **Across the top are the streamers' pictures**: each channel's round picture in a white ring, without its name (the name stays on the credit in the video). They are the credits of the videos in the timeline, in that order, each once. The pictures keep one size whether there is one streamer or several; when a line is full they go on to the next, and with very many they all get a little smaller so the last one still shows. A credit that is not a channel in Sources has no picture and is shown as a dark disc with its first letter. Change a credit and the thumbnail follows.
