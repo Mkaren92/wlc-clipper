@@ -215,7 +215,7 @@ const confirmingRecording = ref('');
 const recordingBusy = ref('');
 const WHY = {
   'stream-ended': 'the stream ended', stopped: 'stopped by you', cap: 'the longest length was reached', disk: 'the disk was nearly full',
-  failed: 'it broke off', restarted: 'it broke off and was started again', closed: 'the dashboard was closed',
+  failed: 'it broke off and could not be started again', retrying: 'the connection was lost: trying to go on', restarted: 'the connection was lost: it goes on in a new recording', closed: 'the dashboard was closed',
 };
 const recordStreams = computed(() => recordLinks.value.split(/\s+/).filter(Boolean).map((text, index) => {
   try {

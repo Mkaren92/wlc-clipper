@@ -34,8 +34,21 @@ const START_FREE = 4_000_000_000;
 const STOP_FREE = 1_500_000_000;
 // A recording whose file has not grown for this long has lost its stream.
 const STALLED = 120_000;
-// A recording that stopped by itself is started again, into a new file, this many times.
+// A recording with the wrong picture is thrown away and started again this many times.
 const MAX_RESTARTS = 3;
+// A recording that ended while its stream is still live goes on in a new file, this many times
+// for one stream. ffmpeg ends at once, and without complaint, when the connection drops for a
+// second (measured on 2026-12-09), so over a two-hour match this happens more than once.
+const MAX_RESUMES = 30;
+// Three recordings in a row that each lasted less than this are not a dropped connection:
+// something else is wrong, and the stream is given up.
+const QUICK = 30_000;
+// When YouTube cannot be asked whether the stream is still live (the connection is still down),
+// it is asked again after these waits, in seconds, before the stream is given up.
+const RETRY_WAITS = [5, 15, 30, 60, 60, 120, 120];
+// A recording that goes on starts this many pieces of the stream back at most (a piece is a
+// second or two), to cover what was lost while nothing was recorded.
+const MAX_BACK = 300;
 // Once a recording's file is this large, its picture is checked against the one that was asked for.
 const CHECK_FROM = 500_000;
 
@@ -50,7 +63,7 @@ const CHECK_FROM = 500_000;
  * @property {number} startedAt   milliseconds
  * @property {number | null} endedAt
  * @property {'recording' | 'ended'} status
- * @property {string | null} why  'stream-ended', 'stopped', 'cap', 'disk', 'failed', 'restarted' or 'closed'
+ * @property {string | null} why  'stream-ended', 'stopped', 'cap', 'disk', 'failed', 'retrying', 'restarted' or 'closed'
  * @property {number} bytes
  */
 
@@ -114,17 +127,19 @@ export function pickLiveStreams(streams) {
  * it) each starts from its own zero, and a sound that began one piece later than the picture
  * would stay that much out for the whole recording.
  *
- * @param {{ manifest: string, agent?: string, file: string, seconds: number, onPicked?: (chosen: { height: number }) => void }} job
- *   `onPicked` is told the height of the picture that was asked for, so the recording can be checked against it
+ * @param {{ manifest: string, agent?: string, file: string, seconds: number, back?: number, onPicked?: (chosen: { height: number }) => void }} job
+ *   `onPicked` is told the height of the picture that was asked for, so the recording can be checked against it;
+ *   `back`: how many pieces before the stream's newest one to begin at, for a recording that goes
+ *   on after a break (ffmpeg begins three back by itself, and at the oldest piece there is when asked for more than there are)
  */
-export async function recordLive({ manifest, agent, file, seconds, onPicked = () => {} }) {
+export async function recordLive({ manifest, agent, file, seconds, back = 0, onPicked = () => {} }) {
   // Only https, so a playlist cannot point ffmpeg at a file on this computer.
   const input = ['-protocol_whitelist', 'https,tls,tcp,crypto', ...(agent ? ['-user_agent', agent] : []), '-i', manifest];
   const { stdout } = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', ...input], { timeout: 3 * 60 * 1000 });
   const chosen = pickLiveStreams(JSON.parse(stdout).streams);
   onPicked({ height: chosen.height });
   await run('ffmpeg', [
-    '-y', '-hide_banner', '-loglevel', 'error', ...input,
+    '-y', '-hide_banner', '-loglevel', 'error', ...(back > 3 ? ['-live_start_index', String(-Math.round(back))] : []), ...input,
     '-map', chosen.video, ...(chosen.audio === null ? [] : ['-map', chosen.audio]),
     '-c', 'copy', '-t', String(seconds), '-f', 'mpegts', file,
   ]);
@@ -151,13 +166,17 @@ const stamp = (at) => {
  * @param {(dir: string) => Promise<number | null>} [options.freeSpace]   replaced in tests
  * @param {number} [options.every]                   how often the running recordings are looked at, in milliseconds
  * @param {number} [options.stalled]                 how long a file may stand still before its recording is taken as lost, in milliseconds
+ * @param {number[]} [options.retryWaits]            the waits before YouTube is asked again about a stream that broke off, in seconds
  */
-export function createRecorder({ dir, sources, downloader = ytDlp(), record = recordLive, freeSpace = diskFree, every = 30_000, stalled = STALLED }) {
+export function createRecorder({ dir, sources, downloader = ytDlp(), record = recordLive, freeSpace = diskFree, every = 30_000, stalled = STALLED, retryWaits = RETRY_WAITS }) {
   /** What is being recorded now: id -> its state and how to stop it. */
   const live = new Map();
   // One stream is asked about at a time, so six started together do not all ask YouTube at once.
   let asking = Promise.resolve();
   let watcher = null;
+  // Set when the dashboard is closing: nothing is started again after that.
+  let closing = false;
+  const pause = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000).unref?.());
 
   const fileOf = (id) => path.join(dir, `${id}.ts`);
   const noteOf = (id) => path.join(dir, `${id}.json`);
@@ -214,10 +233,11 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
   /**
    * Start recording a live stream.
    *
-   * @param {{ url: string, restarts?: number }} ask
+   * @param {{ url: string, restarts?: number, resumes?: number, quick?: number, back?: number }} ask
+   *   all but `url` are the recorder's own, for a recording that goes on after a break
    * @returns {Promise<Recording>}
    */
-  async function start({ url, restarts = 0 }) {
+  async function start({ url, restarts = 0, resumes = 0, quick = 0, back = 0 }) {
     const checked = videoLink(url);
     if (checked.site !== 'youtube') throw new Error('Only a YouTube stream can be recorded.');
     const taken = () => {
@@ -229,7 +249,10 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
 
     const turn = asking.then(() => downloader.liveStream(checked.url));
     asking = turn.catch(() => {});
-    const stream = await turn;
+    // A lookup that fails is the one thing worth trying again: the connection may still be down.
+    const stream = await turn.catch((error) => {
+      throw Object.assign(error, { lookup: true });
+    });
     // The channel is read from the stream itself, so a link cannot claim to be someone else's.
     const source = agreedSourceOf(await sources(), stream);
     if (!source) {
@@ -253,7 +276,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
     let id = base;
     for (let n = 2; names.includes(`${id}.ts`) || names.includes(`${id}.json`); n++) id = `${base}_${n}`;
     const entry = {
-      id, stopper: new AbortController(), why: null, size: 0, grewAt: startedAt, restarts, height: 0, checked: false,
+      id, stopper: new AbortController(), why: null, size: 0, grewAt: startedAt, restarts, resumes, quick, height: 0, checked: false,
       facts: { url: checked.url, videoId: checked.fileId, channel: source.name, title: String(stream.title ?? '').slice(0, 200), startedAt, endedAt: null, status: 'recording', why: null },
     };
     live.set(id, entry);
@@ -266,12 +289,36 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
     const onPicked = ({ height }) => {
       entry.height = height;
     };
-    withStop(entry.stopper.signal, () => record({ manifest, agent: stream.agent, file: fileOf(id), seconds: MAX_RECORD_SECONDS, onPicked }))
-      // ffmpeg ended by itself and without complaint: the stream ended, or the longest length was reached.
-      .then(() => (Date.now() - startedAt >= (MAX_RECORD_SECONDS - 30) * 1000 ? 'cap' : 'stream-ended'), () => 'failed')
+    withStop(entry.stopper.signal, () => record({ manifest, agent: stream.agent, file: fileOf(id), seconds: MAX_RECORD_SECONDS, back, onPicked }))
+      // ffmpeg ended by itself and without complaint: the longest length was reached, the stream
+      // ended, or the connection dropped. It ends the same way for the last two (measured on
+      // 2026-12-09: a connection cut for a moment, and ffmpeg was gone a second later with nothing
+      // wrong to report), so only asking YouTube tells them apart.
+      .then(() => (Date.now() - startedAt >= (MAX_RECORD_SECONDS - 30) * 1000 ? 'cap' : 'ended'), () => 'failed')
       .then(async (how) => {
         const why = entry.why ?? how;
-        entry.facts = { ...entry.facts, endedAt: Date.now(), status: 'ended', why: why === 'wrong-picture' ? 'failed' : why };
+        // Ended by the owner, the limit, the disk or the closing dashboard: that is the end of it.
+        // Anything else may be a break in a stream that is still live.
+        const broke = why === 'ended' || why === 'failed' || why === 'wrong-picture';
+        const lasted = Date.now() - startedAt;
+        const again = {
+          url: checked.url,
+          restarts: entry.restarts + (why === 'wrong-picture' ? 1 : 0),
+          resumes: entry.resumes + (why === 'wrong-picture' ? 0 : 1),
+          quick: lasted < QUICK ? entry.quick + 1 : 0,
+          // Far enough back to cover what was lost since the file last grew, and the half minute a
+          // new recording takes to begin (measured: started 10 pieces back, it began 5 s after the
+          // old one's end). A piece is a second or more, so this many pieces is at least that long;
+          // what the two files both hold does no harm.
+          back: why === 'wrong-picture' ? 0 : Math.min(MAX_BACK, 30 + Math.ceil((Date.now() - entry.grewAt) / 1000)),
+        };
+        const allowed = broke && !closing && (why === 'wrong-picture' ? entry.restarts < MAX_RESTARTS : entry.resumes < MAX_RESUMES && again.quick < 3);
+        const say = async (reason) => {
+          entry.facts = { ...entry.facts, why: reason };
+          if (ended.has(id)) ended.set(id, entry.facts);
+          await note(entry);
+        };
+        entry.facts = { ...entry.facts, endedAt: Date.now(), status: 'ended', why: broke ? (allowed && why !== 'wrong-picture' ? 'retrying' : 'failed') : why };
         ended.set(id, entry.facts);
         live.delete(id);
         if (live.size === 0 && watcher) {
@@ -285,16 +332,19 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
           await rm(noteOf(id), { force: true });
           ended.delete(id);
         }
-        // A recording that broke off is started again while the stream is still live. The new
-        // lookup says whether it is; when it is not, the recording simply ended with the stream.
-        if ((why === 'failed' || why === 'wrong-picture') && entry.restarts < MAX_RESTARTS) {
-          const again = await start({ url: checked.url, restarts: entry.restarts + 1 }).then(() => 'restarted', (error) => (error.notLive ? 'stream-ended' : null));
-          if (again && why === 'failed') {
-            entry.facts = { ...entry.facts, why: again };
-            ended.set(id, entry.facts);
-            await note(entry);
-          }
+        if (!allowed) return;
+        // The stream is asked about again. Still live: the recording goes on in a new file. Not
+        // live: it simply ended with the stream. No answer: asked again after a wait, since the
+        // connection that broke the recording may still be down.
+        for (const wait of [0, ...retryWaits]) {
+          if (wait > 0) await pause(wait);
+          if (closing) return;
+          const outcome = await start(again).then(() => 'restarted', (error) => (error.notLive ? 'stream-ended' : error.lookup ? null : 'failed'));
+          if (outcome === null) continue;
+          if (why !== 'wrong-picture') await say(outcome);
+          return;
         }
+        if (why !== 'wrong-picture') await say('failed');
       });
     return (await list()).find((one) => one.id === id);
   }
@@ -364,6 +414,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
 
   /** End every running recording, when the dashboard is closing. Resolves once they have gone. */
   async function stopAll() {
+    closing = true;
     for (const entry of live.values()) end(entry, 'closed');
     for (let waited = 0; live.size > 0 && waited < 6000; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100));
   }

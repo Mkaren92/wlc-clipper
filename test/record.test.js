@@ -68,18 +68,20 @@ describe('recording live streams', () => {
   /** A recorder over made-up streams: `streams[id]` is what YouTube says about it. */
   function standIns(streams, { free = 50e9 } = {}) {
     const dir = path.join(root, `recordings${++folders}`);
-    const state = { free, asked: [], recorded: [], ends: new Map(), picture: null };
+    const state = { free, asked: [], recorded: [], backs: [], ends: new Map(), picture: null, down: false };
     const idOf = (url) => new URL(url).searchParams.get('v');
     const downloader = {
       isInstalled: async () => true,
       liveStream: async (url) => {
         state.asked.push(idOf(url));
+        if (state.down) throw new Error('YouTube could not be asked.');
         return { id: idOf(url), title: `Stream ${idOf(url)}`, channel: 'Papillon', channelId: 'UCp', handle: '@papillon', live: 'is_live', manifest: 'https://manifest.googlevideo.com/api/manifest/hls_variant/x.m3u8', agent: 'Test', ...streams[idOf(url)] };
       },
     };
     // A recording writes a file and goes on until it is told to end, or is stopped.
-    const record = async ({ manifest, file, seconds, onPicked }) => {
+    const record = async ({ manifest, file, seconds, back, onPicked }) => {
       state.recorded.push({ manifest, file: path.basename(file), seconds });
+      state.backs.push(back);
       if (state.picture) {
         // A real picture, and what the recording said it asked for.
         onPicked({ height: state.picture.asked });
@@ -97,7 +99,7 @@ describe('recording live streams', () => {
         });
       });
     };
-    const recorder = createRecorder({ dir, sources: async () => sources, downloader, record, freeSpace: async () => state.free, every: 20, stalled: 60_000 });
+    const recorder = createRecorder({ dir, sources: async () => sources, downloader, record, freeSpace: async () => state.free, every: 20, stalled: 60_000, retryWaits: [0.05, 0.05] });
     return { dir, state, recorder };
   }
 
@@ -150,10 +152,14 @@ describe('recording live streams', () => {
   });
 
   it('says how it ended: the stream ended, or the disk was nearly full', async () => {
-    const { state, recorder } = standIns({ [A]: {}, [B]: {} });
+    const streams = { [A]: {}, [B]: {} };
+    const { state, recorder } = standIns(streams);
     const one = await recorder.start({ url: link(A) });
-    (await until(() => state.ends.get(one.id))).end();
-    expect(await until(async () => (await recorder.list()).find((each) => each.id === one.id && each.status === 'ended'))).toMatchObject({ why: 'stream-ended' });
+    await until(() => state.ends.get(one.id));
+    // The stream is over when ffmpeg ends: YouTube is asked, and says so.
+    streams[A].live = 'post_live';
+    state.ends.get(one.id).end();
+    expect(await until(async () => (await recorder.list()).find((each) => each.id === one.id && each.status === 'ended' && each.why !== 'retrying'))).toMatchObject({ why: 'stream-ended' });
 
     // Less than the floor is left while it records: it is ended, and what it has is kept.
     const two = await recorder.start({ url: link(B) });
@@ -161,6 +167,7 @@ describe('recording live streams', () => {
     state.free = 1e9;
     expect(await until(async () => (await recorder.list()).find((each) => each.id === two.id && each.status === 'ended'))).toMatchObject({ why: 'disk', bytes: 8 });
     // And none is started on a disk that full.
+    streams[A].live = 'is_live';
     await expect(recorder.start({ url: link(A) })).rejects.toThrow(/too little free disk space/);
   });
 
@@ -183,9 +190,70 @@ describe('recording live streams', () => {
     const second = again.find((one) => one.status === 'recording');
     (await until(() => state.ends.get(second.id))).fail();
     // A recording that broke off says so until YouTube has been asked whether the stream goes on.
-    expect(await until(async () => (await recorder.list()).find((one) => one.id === second.id && one.status === 'ended' && one.why !== 'failed'))).toMatchObject({ why: 'stream-ended' });
+    expect(await until(async () => (await recorder.list()).find((one) => one.id === second.id && one.status === 'ended' && !['failed', 'retrying'].includes(one.why)))).toMatchObject({ why: 'stream-ended' });
     expect(recorder.count()).toBe(0);
     expect(await recorder.list()).toHaveLength(2);
+  });
+
+  it('goes on in a new file when ffmpeg ends without complaint and the stream is still live', async () => {
+    // ffmpeg ends so, with nothing wrong to report, the moment the connection drops (measured on
+    // 2026-12-09); until then it was taken for the end of the stream and nothing was started again.
+    const { state, recorder } = standIns({ [A]: {} });
+    const first = await recorder.start({ url: link(A) });
+    (await until(() => state.ends.get(first.id))).end();
+    const again = await until(async () => {
+      const all = await recorder.list();
+      return all.length === 2 && all.some((one) => one.why === 'restarted') ? all : null;
+    });
+    expect(again.map((one) => [one.status, one.why]).sort()).toEqual([['ended', 'restarted'], ['recording', null]]);
+    // The new recording begins some pieces back in the stream, to cover what was lost; the first began at its end.
+    expect(state.backs[0]).toBe(0);
+    expect(state.backs[1]).toBeGreaterThanOrEqual(30);
+    recorder.stop(again.find((one) => one.status === 'recording').id);
+    await until(() => recorder.count() === 0);
+  });
+
+  it('asks again when YouTube cannot be asked, and gives the stream up when it stays so', async () => {
+    const { state, recorder } = standIns({ [A]: {}, [B]: {} });
+    // The connection is down when the recording breaks off, and back before the second ask.
+    const first = await recorder.start({ url: link(A) });
+    await until(() => state.ends.get(first.id));
+    state.down = true;
+    state.ends.get(first.id).end();
+    await until(async () => (await recorder.list()).some((one) => one.id === first.id && one.why === 'retrying'));
+    await until(() => state.asked.filter((id) => id === A).length >= 2); // asked while it was down
+    state.down = false;
+    const back = await until(async () => {
+      const all = await recorder.list();
+      return all.some((one) => one.status === 'recording') && all.some((one) => one.why === 'restarted') ? all : null;
+    });
+    expect(state.asked.filter((id) => id === A).length).toBeGreaterThanOrEqual(3); // at the start, while down, and again
+    recorder.stop(back.find((one) => one.status === 'recording').id);
+    await until(() => recorder.count() === 0);
+
+    // It stays down: after the last wait the stream is given up, and the row says it broke off.
+    const second = await recorder.start({ url: link(B) });
+    await until(() => state.ends.get(second.id));
+    state.down = true;
+    state.ends.get(second.id).end();
+    expect(await until(async () => (await recorder.list()).find((one) => one.id === second.id && one.why === 'failed'))).toMatchObject({ status: 'ended' });
+    expect(state.asked.filter((id) => id === B)).toHaveLength(1 + 3); // once to start, then at once and after each of the two waits
+    expect(recorder.count()).toBe(0);
+  });
+
+  it('gives a stream up when its recording ends at once three times in a row', async () => {
+    const { state, recorder } = standIns({ [A]: {} });
+    let current = await recorder.start({ url: link(A) });
+    for (let n = 0; n < 3; n++) {
+      (await until(() => state.ends.get(current.id))).end();
+      if (n === 2) break;
+      const before = current.id;
+      current = await until(async () => (await recorder.list()).find((one) => one.status === 'recording' && one.id !== before));
+    }
+    const last = current.id;
+    expect(await until(async () => (await recorder.list()).find((one) => one.id === last && one.why === 'failed'))).toMatchObject({ status: 'ended' });
+    expect(recorder.count()).toBe(0);
+    expect(state.asked).toHaveLength(3);
   });
 
   it('throws a recording away and starts again when its picture is not the one that was asked for', async () => {
