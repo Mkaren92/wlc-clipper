@@ -186,7 +186,7 @@ This takes two to three minutes and uses every processor core.
 
 ```
  Test Files  28 passed (28)
-      Tests  696 passed (696)
+      Tests  697 passed (697)
 ```
 
 The numbers grow as the project grows. What matters is that everything passed. If a test fails, see [Troubleshooting](#troubleshooting) before going on.

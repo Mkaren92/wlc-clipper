@@ -362,6 +362,26 @@ describe('clips at match times', () => {
     expect(two.streams[0].clips).toMatchObject([{ error: expect.stringMatching(/21:08 is outside this stream/) }, { start: 300 - 5, check: 'right', name: `papillon_${A}_4m55s-5m25s.mp4` }]);
   }, 60_000);
 
+  it('takes a streamer\'s own time for an action in place of the match time, for that stream alone', async () => {
+    // B's timer is in step with A's, but B reacts 30 s later: the owner gives 21:38 for B.
+    const { downloader, reader } = standIns({ [A]: { timer: matchTimer({ kickoff: 1500 }) }, [B]: { timer: matchTimer({ kickoff: 1500 }) } });
+    const outDir = await outFolder();
+    const actions = [{ ...goals[0], own: { [`https://youtu.be/${B}`]: parseMatchTime('21:38') } }, goals[1]];
+    const result = await clipsAtMatchTimes({ urls: [link(A), link(B)], actions, sources, outDir, downloader, reader });
+    expect(result.streams.map((stream) => stream.clips.map((clip) => [clip.label, clip.time, clip.matchTime, clip.start, clip.check]))).toEqual([
+      [['0-1', 1268, undefined, 2763, 'right'], ['02', 3601, undefined, 6116, 'right']],
+      [['0-1', 1298, 1268, 2793, 'right'], ['02', 3601, undefined, 6116, 'right']],
+    ]);
+    // Its file is named by its own time, so a part made again with a corrected time is a new file.
+    expect(result.streams[1].clips[0].name).toBe(`0-1 papillon_${B}_46m33s-47m03s.mp4`);
+    // The checked actions come back with the own time under the stream's link, to ask again with.
+    expect(result.actions[0].own).toEqual({ [link(B)]: 1298 });
+    // An own time for a stream that is not asked for, or in the other half, is refused before anything is asked.
+    const ask = (own) => clipsAtMatchTimes({ urls: [link(A)], actions: [{ ...goals[0], own }], sources, outDir: path.join(dir, 'never'), downloader, reader });
+    await expect(ask({ [link(B)]: 1298 })).rejects.toThrow(/not in the list/);
+    await expect(ask({ [link(A)]: 4000 })).rejects.toThrow(/own time: /);
+  }, 60_000);
+
   it('checks the whole request before any stream is asked about', async () => {
     const { done, downloader, reader } = standIns({ [A]: { timer: matchTimer({ kickoff: 1500 }) } });
     const ask = (more) => clipsAtMatchTimes({ urls: [link(A)], actions: [goals[0]], sources, outDir: path.join(dir, 'never'), downloader, reader, ...more });

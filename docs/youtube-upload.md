@@ -34,6 +34,8 @@ This step is easy to miss, and without it uploading stops working after a week.
 1. On the same pages, open **Audience**.
 2. Under "Publishing status" it says **Testing**. Press **Publish app** and confirm, so it says **In production**.
 
+Google asks for the **Branding** page to be filled in first: the app name, your email as the user support email, and your email again as the developer contact. Leave the logo, the home page, the privacy policy, the terms of service and the authorised domains empty (a logo makes Google ask for a brand review, and `127.0.0.1` is refused as a home page). On 2026-12-10, on the owner's project, "Publish app" stayed disabled even with the branding saved; others report the same on Google's forum, with no fix given. If that happens, the project stays in "Testing" and each channel has to be connected again every 7 days.
+
 Why: while a project is in "Testing", Google ends every sign-in after 7 days, and each channel would have to be connected again every week. "In production" does not make anything public: only someone who has your client id and secret can use it. You do not need to ask Google to verify the app. Unverified, it works for up to 100 accounts, and Google shows a warning when you sign in (step 7).
 
 ## 5. Create the client

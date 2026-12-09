@@ -32,7 +32,7 @@ import { agreedOffset, formatMatchTime, HALF_TIME, halfProblem, MAX_MATCH_SECOND
 import { timerReader } from './read.js';
 
 /** @typedef {import('../sources.js').Source} Source */
-/** @typedef {{ time: number, half: 'first' | 'second', label?: string }} Action   `time` in seconds on the match clock */
+/** @typedef {{ time: number, half: 'first' | 'second', label?: string, own?: Record<string, number>, matchTime?: number }} Action   `time` in seconds on the match clock; `own`: a stream's own time for it, by the stream's link */
 
 // A probe is this many seconds of the stream: one look a second, and three must agree.
 const PROBE_SECONDS = 5;
@@ -85,7 +85,31 @@ export function checkTimerRequest({ urls, actions, before = TIMER_BEFORE, after 
     if (action.half !== 'first' && action.half !== 'second') throw new Error(`Action ${index + 1}: say which half it is in.`);
     const problem = halfProblem(time, action.half);
     if (problem) throw new Error(`Action ${index + 1}: ${problem}`);
-    return { time: Math.round(time), half: action.half, label: typeof action.label === 'string' ? action.label : '' };
+    const checkedAction = { time: Math.round(time), half: action.half, label: typeof action.label === 'string' ? action.label : '' };
+    // A streamer's own time for this action (asked for on 2026-12-10): some streamers' timers are
+    // not in step with what they watch, so the goal at 11:15 is reacted to at 11:45 on their timer.
+    // The owner gives the time on that streamer's timer, by the link as typed; it stands for the
+    // action's time on that stream alone. A link that is not one of the streams is refused.
+    if (action?.own !== undefined && action.own !== null) {
+      if (typeof action.own !== 'object' || Array.isArray(action.own)) throw new Error(`Action ${index + 1}: the streamers' own times are not readable.`);
+      const own = {};
+      for (const [typed, value] of Object.entries(action.own)) {
+        let url;
+        try {
+          url = videoLink(typed).url;
+        } catch {
+          throw new Error(`Action ${index + 1}: a streamer's own time is for a link that is not a stream's.`);
+        }
+        if (!links.some((link) => link.url === url)) throw new Error(`Action ${index + 1}: a streamer's own time is for a stream that is not in the list.`);
+        const seconds = Number(value);
+        if (!Number.isFinite(seconds) || seconds < 0 || seconds > MAX_MATCH_SECONDS) throw new Error(`Action ${index + 1}: give each streamer's own time as a time on the match clock, such as 21:38.`);
+        const ownProblem = halfProblem(seconds, action.half);
+        if (ownProblem) throw new Error(`Action ${index + 1}, a streamer's own time: ${ownProblem}`);
+        own[url] = Math.round(seconds);
+      }
+      if (Object.keys(own).length > 0) checkedAction.own = own;
+    }
+    return checkedAction;
   });
   const seconds = { before: Number(before), after: Number(after) };
   if (!(seconds.before >= 0 && seconds.before <= 120) || !(seconds.after >= 1 && seconds.after <= 120)) {
@@ -128,8 +152,12 @@ export async function clipsAtMatchTimes({ urls, actions: asked, before: askedBef
       const place = { stream: index + 1, streams: links.length };
       try {
         const recorded = await recordings(link.id);
+        // This stream's own time for an action stands in for the action's time, everywhere: where
+        // the part is cut, how its timer is checked and how its file is named (so a part made again
+        // with a corrected time is a new file, and the one made before is not taken for it).
+        const theirs = actions.map(({ own, ...action }) => (own?.[link.url] === undefined ? action : { ...action, time: own[link.url], matchTime: action.time }));
         streams.push(await (recorded.length > 0 ? clipsOfRecordings : clipsOfStream)({
-          link, recorded, actions, before, after, sources, outDir, downloader, reader, work,
+          link, recorded, actions: theirs, before, after, sources, outDir, downloader, reader, work,
           onStep: (step) => onStep(step, step === 'fetching' ? { ...place, done, total } : place),
           onClip: () => {
             done += 1;
@@ -265,7 +293,8 @@ async function piecesOfRecording(recording, link, work) {
 
 /** Find the timer's offset in each half that is needed, and make each action's part. */
 async function clipsFrom({ pieces, actions, before, after, outDir, reader, work, onStep, onClip }) {
-  const said = (action) => ({ label: action.label, time: action.time, half: action.half });
+  // `matchTime`: the action's time on the match clock, when this stream was given a time of its own.
+  const said = (action) => ({ label: action.label, time: action.time, half: action.half, ...(action.matchTime === undefined ? {} : { matchTime: action.matchTime }) });
   // A part that is already there (cut from this recording at an earlier goal) is not made again,
   // and when every part is, the timer is not looked for at all.
   const kept = new Map();

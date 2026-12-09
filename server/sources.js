@@ -35,6 +35,8 @@ const timerRequest = z.strictObject({
     time: z.number().finite().min(0).max(MAX_MATCH_SECONDS),
     half: z.enum(['first', 'second']),
     label: z.string().max(200).default(''),
+    // A streamer's own time for this action, on that streamer's timer, by the stream's link.
+    own: z.record(z.string().min(1).max(300), z.number().finite().min(0).max(MAX_MATCH_SECONDS)).optional(),
   })).min(1).max(MAX_TIMER_ACTIONS),
   before: z.number().min(0).max(120).optional(),
   after: z.number().min(1).max(120).optional(),

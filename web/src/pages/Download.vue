@@ -317,7 +317,9 @@ function useRecorded() {
 // minutes of work during a match, and a reload must not lose it.
 const TIMER_DRAFT = 'clipper.timerClips';
 let nextAction = 1;
-const newAction = () => ({ id: nextAction++, time: '', half: 'auto', label: '' });
+// `own`: a streamer's own time for the action, as typed, by the stream's link (2026-12-10: some
+// streamers' timers are behind what they watch, so they react at 11:45 on their timer to a goal at 11:15).
+const newAction = () => ({ id: nextAction++, time: '', half: 'auto', label: '', own: {} });
 const timerLinks = ref('');
 const timerActions = ref([newAction()]);
 const timerBefore = ref(TIMER_BEFORE);
@@ -332,6 +334,7 @@ try {
     if (Array.isArray(kept.actions) && kept.actions.length > 0) {
       timerActions.value = kept.actions.slice(0, MAX_TIMER_ACTIONS).map((action) => ({
         id: nextAction++, time: String(action?.time ?? ''), half: ['first', 'second'].includes(action?.half) ? action.half : 'auto', label: String(action?.label ?? ''),
+        own: Object.fromEntries(Object.entries(action?.own && typeof action.own === 'object' ? action.own : {}).map(([url, text]) => [url, String(text ?? '')])),
       }));
     }
     if (Number.isFinite(kept.before)) timerBefore.value = kept.before;
@@ -343,7 +346,7 @@ try {
 watch([timerLinks, timerActions, timerBefore, timerAfter], () => {
   try {
     localStorage.setItem(TIMER_DRAFT, JSON.stringify({
-      links: timerLinks.value, actions: timerActions.value.map(({ time, half, label }) => ({ time, half, label })), before: timerBefore.value, after: timerAfter.value,
+      links: timerLinks.value, actions: timerActions.value.map(({ time, half, label, own }) => ({ time, half, label, own })), before: timerBefore.value, after: timerAfter.value,
     }));
   } catch {
     // Not kept; it still applies to this request.
@@ -372,6 +375,20 @@ const timerRows = computed(() => timerActions.value.map((action) => {
     return { ...action, empty, seconds: null, settled: null, error: e.message };
   }
 }));
+// Each stream's own time for each action, read; empty means the action's own time.
+const timerOwn = computed(() => timerRows.value.map((row) => timerUrls.value.map((url) => {
+  const text = (row.own?.[url] ?? '').trim();
+  if (!text) return { url, text, seconds: null, error: '' };
+  try {
+    const seconds = parseMatchTime(text);
+    return { url, text, seconds, error: row.settled ? halfProblem(seconds, row.settled) : '' };
+  } catch (e) {
+    return { url, text, seconds: null, error: e.message };
+  }
+})));
+/** What to call a stream in the boxes for its own time: its channel when it is being recorded, else its link. */
+const streamName = (url) => recordings.value.find((one) => one.url === url)?.channel ?? url.replace('https://', '').replace('www.', '');
+const ownCount = (index) => timerOwn.value[index]?.filter((one) => one.seconds !== null).length ?? 0;
 const timerAsked = computed(() => timerRows.value.filter((row) => !row.empty));
 // One clip for each action from each stream.
 const timerCount = computed(() => timerUrls.value.length * timerAsked.value.length);
@@ -382,6 +399,7 @@ const lastTimer = computed(() => timerRunning.value ?? timerJobs.value.at(-1));
 const timerReady = computed(() => installed.value && readerInstalled.value && channels.value.length > 0
   && timerUrls.value.length > 0 && timerUrls.value.length <= MAX_TIMER_STREAMS && timerStreams.value.every((stream) => !stream.error)
   && timerAsked.value.length > 0 && timerAsked.value.every((row) => !row.error)
+  && timerOwn.value.every((streams) => streams.every((one) => !one.error))
   && timerSecondsOk.value && !timerRunning.value);
 
 function addAction() {
@@ -401,7 +419,10 @@ async function getTimerClips() {
   try {
     const job = await api.clipsAtMatchTimes({
       urls: timerUrls.value,
-      actions: timerAsked.value.map((row) => ({ time: row.seconds, half: row.settled, label: row.label })),
+      actions: timerAsked.value.map((row) => {
+        const own = Object.fromEntries((timerOwn.value[timerRows.value.indexOf(row)] ?? []).filter((one) => one.seconds !== null).map((one) => [one.url, one.seconds]));
+        return { time: row.seconds, half: row.settled, label: row.label, ...(Object.keys(own).length ? { own } : {}) };
+      }),
       before: timerBefore.value, after: timerAfter.value,
     });
     await track(job).catch(() => {});
@@ -637,6 +658,18 @@ async function stopTimerClips() {
         <p v-else-if="action.half === 'auto' && action.seconds !== null && action.seconds >= HALF_TIME && action.seconds < HALF_TIME + 600" class="hint">
           {{ formatMatchTime(action.seconds) }} is taken as the second half. If it was in the time added to the first half, choose “1st half”.
         </p>
+        <details v-if="timerUrls.length" class="own" :open="ownCount(index) > 0">
+          <summary>Each streamer's own time{{ ownCount(index) ? ` (${ownCount(index)} set)` : '' }}</summary>
+          <p class="hint">
+            For a streamer whose timer is not in step with what they watch: the time on <strong>their</strong> timer when the
+            action happens for them (they react at 11:45 to a goal at 11:15: type 11:45). Empty: {{ action.seconds !== null ? formatMatchTime(action.seconds) : 'the time above' }}.
+          </p>
+          <div v-for="one in timerOwn[index]" :key="one.url" class="own-row">
+            <label :for="`tc-own-${action.id}-${one.url}`" class="own-name">{{ streamName(one.url) }}</label>
+            <input :id="`tc-own-${action.id}-${one.url}`" v-model="timerActions[index].own[one.url]" type="text" :placeholder="action.seconds !== null ? formatMatchTime(action.seconds) : '21:08'" class="numbers" autocomplete="off" />
+            <span v-if="one.error" class="error">{{ one.error }}</span>
+          </div>
+        </details>
       </div>
       <div class="row middle actions-end">
         <button class="fixed" :disabled="timerActions.length >= MAX_TIMER_ACTIONS" @click="addAction"><Icon name="plus" /> Add an action</button>
@@ -694,6 +727,7 @@ async function stopTimerClips() {
                 <div class="row middle">
                   <span v-if="clip.label" class="chip mark fixed">{{ clip.label }}</span>
                   <strong class="fixed numbers">{{ formatMatchTime(clip.time) }}</strong>
+                  <span v-if="clip.matchTime !== undefined" class="chip fixed">their own time (match {{ formatMatchTime(clip.matchTime) }})</span>
                   <span class="muted fixed">{{ clip.half === 'first' ? '1st half' : '2nd half' }}</span>
                   <template v-if="clip.name">
                     <span v-if="clip.already" class="chip fixed">already in your videos</span>
@@ -862,6 +896,10 @@ summary { cursor: pointer; font-weight: 600; }
 .names { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 /* Clips at a match time: one row for each action, and the result stream by stream. */
 .action { margin-top: 12px; }
+.own { margin-top: 6px; }
+.own-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.own-name { flex: 0 1 260px; margin: 0; word-break: break-word; }
+.own-row input { flex: 0 0 110px; }
 .half { flex: 0 1 210px; }
 .actions-end { margin-top: 12px; }
 .stream { margin-top: 10px; }
