@@ -275,6 +275,10 @@ describe('a cut out of a recording', () => {
     expect(cut.early).toBeCloseTo(start - keyframe, 0.5);
     expect(cut.seconds).toBeGreaterThan(end - start + cut.early - 0.2);
     expect(cut.seconds).toBeLessThan(end - start + cut.early + 0.5);
+    // The end is where it was asked for, to a few frames (0.16 to 0.22 s here, 0.02 to 0.13 s on a
+    // 30-second cut): a compilation counts back from a clip's end to find its goal
+    // (src/compilation/goal.js), since the early start is saved nowhere.
+    expect(Math.abs(cut.seconds - cut.early - (end - start))).toBeLessThan(0.25);
     // Nothing is hidden at its start: the picture and the sound both begin within a frame or two of zero.
     const made = await starts(out);
     expect(made.video.start).toBeLessThan(0.1);

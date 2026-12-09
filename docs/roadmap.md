@@ -1,11 +1,12 @@
 # Roadmap
 
-Last updated 2026-12-06. Update this file when something here changes.
+Last updated 2026-12-09. Update this file when something here changes.
 
 ## Built
 
 Version 1 of the spec is complete: all three "evenings".
 
+- The goal's own video set once on a card (2026-12-09): choose the goal's video on the card in a compilation's timeline, stop its player on the goal and press "The goal is here", and every video under that card gets it beside it, with a box for how long it stays and a slider for the part of its picture that shows; on each clip a player and one button mark the moment the streamer sees the goal, which is where the goal is put
 - A white outline round a thumbnail's logo, ticked for each club (2026-12-06), for a logo that disappears into its own club's colour; saved with the compilation
 - A finished cut leaves the screen on the video (2026-12-03): the clip is offered in the side column and no longer opened by itself
 - `probe`, and `cut` with the `center`, `blur` and `facecam` layouts; the facecam's webcam panel takes the webcam's shape (any shape, or 16:9, 4:3, 1:1), and its content is a box of its own
@@ -63,7 +64,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-685 tests pass (on the home PC on 2026-12-03, Linux under WSL, ffmpeg 4.4.2, Tesseract 4.1.1). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in). Four of them read a timer off a generated video with Tesseract and are skipped on a PC without it.
+692 tests pass (on the work PC on 2026-12-09, Linux, ffmpeg 4.4.2, Tesseract 4.1.1). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in). Four of them read a timer off a generated video with Tesseract and are skipped on a PC without it.
 
 ## Waiting on the owner
 
@@ -108,6 +109,10 @@ Found at the first match recorded live, on the home PC on 2026-12-02:
 
 ## Not verified
 
+- A fragmented video (many downloaded videos are) read from the middle anywhere but as a second video: a cut on the cutting screen, or a compilation video with a start typed, could lose seconds of picture as the goal video did on 2026-12-09. Not seen there; not checked.
+- The misread-timer fix on a real stream (2026-12-09). The misreading was seen on the owner's clip (77:31 read as 71:31) and the fix is held by a test with a stand-in timer; the request was not run again on the real stream.
+- Marking the goal on each clip (2026-12-09), built after the owner's first real compilation was out of step. Measured on generated videos (the goal's flash lands on the frame marked by hand) and driven in Chrome on a scratch dashboard, whose look was not seen (the screenshot timed out). The owner's own marks on real clips are the test.
+- The goal's video on a card with real footage (2026-12-09). It was measured on generated videos (a flash on the same frame in both halves) and the page was driven in Chrome on a scratch dashboard. The owner's first real compilation the same day was in step with the streamers' timers and not with their reactions (see the line above). Not tried: a real match-time clip (that the goal is 25 s before a clip's end was measured on generated recordings only, and not at all for a part fetched from a finished stream); a real goal video; and how the two sound together. The match clock is in whole seconds, so on real clips the two can be up to about a second apart: when every clip under a card is off the same way, move the goal's second on the card. They were a moment apart on real clips, which is why each clip is now marked (the line above).
 - The look of "FAN REACTIONS" on the thumbnail (2026-12-02). Its place and size were looked at in sample pictures made with a tool that does not draw the thumbnail as a browser does; the owner's eye on the Compilations page is the check.
 - The penalty won card in a browser and in a finished compilation (2026-12-03). It has its own test, the pages build, and one landscape card drawn from a saved match was looked at; the Cards page was not driven, the tall card was not looked at, and no compilation was generated with one.
 - The VAR reaction card in a finished compilation, and the tick list's look (2026-12-01). The card was saved and looked at in both sizes on a scratch dashboard, but no compilation was generated with one. The tick list was driven there too (ticked, added in order, saved), but the browser would not take a picture of the page, so nobody has seen it yet.
@@ -174,7 +179,7 @@ Nothing is decided. Ideas the owner has been offered:
 
 - Refreshing an open Sources page by itself when a sync brings a change; now it shows the older list until reloaded, and refuses "Save the list"
 - Covering swear words in `post.txt` titles too, where YouTube is strictest; and turning the cover or the muffle on or off for a clip that is already made
-- On the Combine page: a delay before the second video comes in, and removing the older "Show another video beside it" option from Compilations if the page replaces it
+- A delay before a second video comes in (on the Combine page, and for a goal's video with too little before the goal, where the clip now begins later instead)
 - A credits card at the end of a compilation, listing each streamer with their picture
 - A preview of the leaning logo on the Cards page, and a switch to turn the movement off for one card or one compilation
 - Titles written by the AI service from the match and the reactions (it would send the match's names and score out, so it waits for the owner's word); and remembering where a goal clip came from, so the goal footage sources fill themselves in

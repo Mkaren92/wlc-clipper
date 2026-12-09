@@ -17,6 +17,7 @@ import { probe } from '../probe.js';
 import { run } from '../run.js';
 import { formatAssTime, formatClock } from '../time.js';
 import { buildDescription, cardTitle } from './description.js';
+import { lineUpGoal } from './goal.js';
 import { resolveSound } from './sounds.js';
 import { compilationDir, DEFAULT_CARD_SECONDS, PRESETS } from './timeline.js';
 
@@ -43,6 +44,8 @@ const SOUND_FADE = 0.4;
 // one. "even" is what the owner hears as half and half; "low" is 8 dB under
 // that, which puts the main video clearly in front, about 70 to 30.
 const BESIDE_LEVEL = { even: -20, low: -28 };
+/** A second video that starts within this many seconds of its beginning is read from the beginning (see besideArgs). */
+const READ_FROM_START = 120;
 const besideLoudness = (mode) => `${STEREO},loudnorm=I=${BESIDE_LEVEL[mode]}:TP=-1.5:LRA=11,${STEREO}`;
 // Rough room a second of finished video needs, for the free-space check.
 const BYTES_PER_SECOND = 2_500_000;
@@ -80,10 +83,16 @@ export async function buildCompilation({ timeline, dataDir: givenDataDir, resolv
   // Work out every item first, so a missing file or a bad range is reported
   // before any time is spent encoding.
   const plans = [];
+  // The goal's video of the card above, shown beside every video up to the next card (goal.js).
+  let goal = null;
   for (const [index, item] of timeline.items.entries()) {
-    plans.push(await (item.kind === 'card' ? planCard(item, timeline, dataDir, soundsDir) : planVideo(item, resolveVideo, pictures)).catch((error) => {
+    const named = (error) => {
       throw new Error(`Item ${index + 1}: ${error.message}`);
-    }));
+    };
+    if (item.kind === 'card') {
+      plans.push(await planCard(item, timeline, dataDir, soundsDir).catch(named));
+      goal = item.goal ? await planGoal(item.goal, resolveVideo).catch(named) : null;
+    } else plans.push(await planVideo(item, resolveVideo, pictures, goal).catch(named));
   }
   await checkFreeSpace(dir, plans.reduce((sum, plan) => sum + plan.seconds, 0));
 
@@ -208,10 +217,29 @@ async function planSwing({ card, item, timeline, dataDir, seconds, since }) {
   };
 }
 
-async function planVideo(item, resolveVideo, pictures = {}) {
+/**
+ * The goal's video a card names, looked at once for every video under the card.
+ * It is checked here, at the card, so a mistake in it is named there.
+ */
+async function planGoal(goal, resolveVideo) {
+  const source = path.resolve(await resolveVideo(goal.library, goal.name).catch(() => {
+    throw new Error(`"${goal.name}", the goal's video, is not in the project any more. Choose another on the card, or take it off.`);
+  }));
+  const info = await probe(source);
+  if (goal.at === null) throw new Error(`the goal's second in "${goal.name}" is not set yet. Set it on the card, or take the goal's video off.`);
+  if (goal.at > info.duration + 0.05) throw new Error(`"${goal.name}", the goal's video, is only ${formatClock(info.duration)} long, but the goal's second is set to ${formatClock(goal.at)}.`);
+  return { ...goal, source, info, file: await stat(source) };
+}
+
+async function planVideo(item, resolveVideo, pictures = {}, goal = null) {
   const source = path.resolve(await resolveVideo(item.library, item.name));
   const info = await probe(source);
-  const start = item.start ?? 0;
+  // Under a card with a goal's video, the clip is lined up with it: the goal at the same moment
+  // in both. A video with a second video of its own keeps that one, and one the owner unticked
+  // is shown alone. Without a goal's video everything here is exactly as before.
+  const lined = goal && !item.beside && item.goalBeside !== false ? lineUpGoal({ goal, goalSeconds: goal.info.duration, clip: item, clipSeconds: info.duration }) : null;
+  if (lined && 'problem' in lined) throw new Error(`"${item.name}": ${lined.problem}.`);
+  const start = lined ? lined.start : item.start ?? 0;
   const end = item.end ?? info.duration;
   if (end <= start) throw new Error(`"${item.name}": the end (${formatClock(end)}) must be after the start (${formatClock(start)}).`);
   if (end > info.duration + 0.05) throw new Error(`"${item.name}" is only ${formatClock(info.duration)} long, but its end is set to ${formatClock(end)}.`);
@@ -240,7 +268,14 @@ async function planVideo(item, resolveVideo, pictures = {}) {
       hasAudio: otherInfo.audioStreams > 0 && item.beside.sound !== 'off', sound: item.beside.sound,
     };
     // The number is for how the split is drawn; change it when that changes.
-    recipe.push('beside-3', other, otherFile.size, Math.round(otherFile.mtimeMs), from, to, item.beside.sound);
+    recipe.push('beside-4', other, otherFile.size, Math.round(otherFile.mtimeMs), from, to, item.beside.sound);
+  } else if (lined && lined.seconds > 0) {
+    // The goal's video of the card above. A clip that begins after it is over is shown alone.
+    beside = {
+      source: goal.source, start: lined.from, seconds: lined.seconds, x: goal.x,
+      hasAudio: goal.info.audioStreams > 0 && goal.sound !== 'off', sound: goal.sound,
+    };
+    recipe.push('beside-4', goal.source, goal.file.size, Math.round(goal.file.mtimeMs), lined.from, lined.to, goal.sound, 'shown-1', goal.x);
   }
   // The number is for how a credit is drawn (2: on a plate with an edge and a shadow); change it when that changes.
   if (credit) recipe.push('credit-2');
@@ -370,14 +405,24 @@ function besideArgs(plan, { width, height }, after, length, badge = null) {
   const wide = width >= height;
   const half = wide ? `${width / 2}:${height}` : `${width}:${height / 2}`;
   const until = plan.beside.seconds.toFixed(3);
+  const shown = typeof plan.beside.x === 'number' ? `:(iw-ow)*${plan.beside.x.toFixed(3)}:(ih-oh)/2` : '';
+  // The second video is read from its beginning and its start is cut in the graph, when the
+  // start is near enough for that to be cheap. Asked to start inside a file (`-ss`), ffmpeg 4.4
+  // lost five seconds of picture from a goal video that came in pieces (a "fragmented" MP4, as
+  // downloaded videos often are): the picture stood still across the goal (2026-12-09).
+  const fromStart = plan.beside.start <= READ_FROM_START;
+  const begin = plan.beside.start.toFixed(3);
+  const skip = fromStart && plan.beside.start > 0 ? `trim=start=${begin},setpts=PTS-STARTPTS,` : '';
+  const skipSound = fromStart && plan.beside.start > 0 ? `atrim=start=${begin},asetpts=PTS-STARTPTS,` : '';
   const picture = [
     // Both videos are brought to the output frame rate first, as everywhere.
     `[0:v:0]fps=${OUT_FPS},split=2[whole][part]`,
     `[whole]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1[full]`,
     // The cropped copy of the main video is only needed while the split lasts.
     `[part]trim=duration=${until},scale=${half}:force_original_aspect_ratio=increase,crop=${half},setsar=1[main]`,
-    // The second video fills its half the same way: its middle, at full height.
-    `[1:v:0]fps=${OUT_FPS},scale=${half}:force_original_aspect_ratio=increase,crop=${half},setsar=1[second]`,
+    // The second video fills its half the same way: its middle, at full height. A goal's video
+    // shows the part the owner chose for it instead (`x`: 0 the left, 1 the right).
+    `[1:v:0]${skip}fps=${OUT_FPS},scale=${half}:force_original_aspect_ratio=increase,crop=${half}${shown},setsar=1[second]`,
     wide ? '[main][second]hstack=inputs=2[split]' : '[second][main]vstack=inputs=2[split]',
     // The split picture covers the whole one until the second video ends, to the frame.
     badge
@@ -394,8 +439,10 @@ function besideArgs(plan, { width, height }, after, length, badge = null) {
   // video's sound is added under it without scaling either, so the main
   // one's level does not move when the second stops.
   const main = `${LOUDNESS},${STEREO},apad,atrim=duration=${length}`;
-  const second = `${besideLoudness(plan.beside.sound === 'low' ? 'low' : 'even')},apad,atrim=duration=${length}`;
-  const inputs = ['-ss', plan.beside.start.toFixed(3), '-t', until, '-i', plan.beside.source];
+  const second = `${skipSound}${besideLoudness(plan.beside.sound === 'low' ? 'low' : 'even')},apad,atrim=duration=${length}`;
+  const inputs = fromStart
+    ? ['-t', (plan.beside.start + plan.beside.seconds).toFixed(3), '-i', plan.beside.source]
+    : ['-ss', begin, '-t', until, '-i', plan.beside.source];
   let sound;
   if (plan.hasAudio && plan.beside.hasAudio) {
     sound = `[0:a:0]${main}[m];[1:a:0]${second}[s];[m][s]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:level=0[a]`;

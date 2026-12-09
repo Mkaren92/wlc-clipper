@@ -144,7 +144,7 @@ describe('the last digit of a timer, found by what changes', () => {
 // A made-up stream's match timer: what it shows at a second of the stream, or null when no
 // timer is on screen. It stands at 00:00 until kickoff, is away during the break, and starts
 // the second half at 45:00.
-function matchTimer({ kickoff, added = 120, breakFor = 900, slip = null, hidden = [] }) {
+function matchTimer({ kickoff, added = 120, breakFor = 900, slip = null, hidden = [], misread = (shown) => shown }) {
   const firstEnds = kickoff + 2700 + added;
   const secondStarts = firstEnds + breakFor;
   return (second) => {
@@ -154,7 +154,8 @@ function matchTimer({ kickoff, added = 120, breakFor = 900, slip = null, hidden 
     if (second < secondStarts) return null;
     if (second > secondStarts + 2700 + 600) return null;
     // A streamer's timer that loses time: from `slip.at` it shows `slip.by` seconds less.
-    return Math.floor(2700 + second - secondStarts - (slip && second >= slip.at ? slip.by : 0));
+    // `misread`: what the reader makes of a time the timer shows, for a digit it always gets wrong.
+    return misread(Math.floor(2700 + second - secondStarts - (slip && second >= slip.at ? slip.by : 0)));
   };
 }
 
@@ -280,6 +281,21 @@ describe('clips at match times', () => {
     expect(result.streams[0].clips.map((clip) => [clip.start, clip.check, clip.late])).toEqual([[6655 + 31 - 5, 'right', 0], [2520 + 4500 + 31 - 5, 'right', 0]]);
     // The first clip was fetched twice, the second once; the clip that missed is not left among the videos.
     expect(done.downloads.filter(([, start, end]) => end - start > 8).map(([, start]) => start)).toEqual([6650, 6681, 7046]);
+    expect(await readdir(outDir)).toHaveLength(2);
+  }, 60_000);
+
+  it('goes back to the first part when the corrected one points back to it: the timer was misread, not moved', async () => {
+    // Every time in minute 77 is read as minute 71 (seen on a real stream on 2026-12-09: 77:31 read
+    // as 71:31 on every look, and the part six minutes later was kept).
+    const { done, downloader, reader } = standIns({ [A]: { timer: matchTimer({ kickoff: 1500, misread: (shown) => (Math.floor(shown / 60) === 77 ? shown - 360 : shown) }) } });
+    const outDir = await outFolder();
+    const actions = [{ time: parseMatchTime('77:31'), half: 'second', label: '21' }, { time: parseMatchTime('80:00'), half: 'second', label: 'red' }];
+    const result = await clipsAtMatchTimes({ urls: [link(A)], actions, sources, outDir, downloader, reader });
+    // The second half begins at second 5220 of the stream: 77:31 is second 7171 and 80:00 second 7320.
+    // The first clip is where the half's timer says, marked as not checked; the next is not moved.
+    expect(result.streams[0].clips.map((clip) => [clip.start, clip.check, clip.late])).toEqual([[7171 - 5, 'unread', null], [7320 - 5, 'right', 0]]);
+    // Fetched, fetched six minutes later, and fetched again where it was; then the second clip, once.
+    expect(done.downloads.filter(([, start, end]) => end - start > 8).map(([, start]) => start)).toEqual([7166, 7526, 7166, 7315]);
     expect(await readdir(outDir)).toHaveLength(2);
   }, 60_000);
 

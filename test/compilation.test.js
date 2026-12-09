@@ -8,9 +8,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { soundKindOf } from '../src/cards/config.js';
 import { saveCardPng, saveMatch } from '../src/cards/match.js';
 import { buildCompilation, creditLayout, creditSubtitles } from '../src/compilation/build.js';
+import { goalInClip, lineUpGoal } from '../src/compilation/goal.js';
 import { buildDescription, cardTitle, chapterProblem, chaptersOf, chapterTime, countHashtags, DEFAULT_POST, fansIn, matchStory, MAX_TAGS_LENGTH, MAX_TITLE_IDEAS, suggestHashtags, suggestTags, tagsLength, tagsOf, titleIdeas } from '../src/compilation/description.js';
 import { automaticSounds, CARD_KINDS, isSoundChoice, listSoundFiles, resolveSound, soundSeconds } from '../src/compilation/sounds.js';
-import { deleteCompilation, listCompilations, newCompilationId, parseTimeline, readTimeline, saveTimeline } from '../src/compilation/timeline.js';
+import { deleteCompilation, itemsAsRead, listCompilations, newCompilationId, parseTimeline, readTimeline, saveTimeline } from '../src/compilation/timeline.js';
 import { probe } from '../src/probe.js';
 import { run } from '../src/run.js';
 
@@ -529,6 +530,123 @@ describe('buildCompilation', () => {
       expect(() => saved('loud')).toThrow(/not valid/);
       expect(() => parseTimeline({ id: 'x', name: 'X', items: [{ ...reaction, beside: { library: 'home', name: 'red.mp4' } }] })).toThrow(/not valid/);
       expect(() => parseTimeline({ id: 'x', name: 'X', items: [{ ...reaction, beside: { library: 'in', name: 'red.mp4', path: '/etc/passwd' } }] })).toThrow(/not valid/);
+    });
+  });
+
+  // The goal's own video, set once on a card and shown beside every video under it, lined up on
+  // the goal (2026-12-09). The reaction is the tall clip, whose flash (its "goal") is 1.5 s into
+  // the file. The goal's video is black with a red block over its left quarter and a white
+  // flash at 2 s.
+  describe('a goal\'s video beside every reaction under its card', () => {
+    const reaction = { id: 'r', kind: 'video', library: 'in', name: 'c.mkv', end: 3.5, goalAt: 1.5 };
+    const card = (goal, id = 'card') => ({ id, kind: 'card', matchId: 'm1', cardId: 'goal', seconds: 1, goal: goal && { library: 'in', name: 'goalflash.mp4', ...goal } });
+    const make = (items, changes = {}) => buildCompilation({ timeline: timeline({ id: 'goal-beside', items, ...changes }), dataDir, resolveVideo });
+    const bright = async (file, frame, part) => {
+      const { stderr } = await run('ffmpeg', ['-hide_banner', '-i', file, '-an', '-vf', `select='eq(n,${frame})',crop=${part},signalstats,metadata=print:key=lavfi.signalstats.YAVG`, '-frames:v', '1', '-f', 'null', '-']);
+      return Number(/YAVG=([\d.]+)/.exec(stderr)[1]);
+    };
+
+    beforeAll(async () => {
+      await ff(['-f', 'lavfi', '-i', "color=c=black:s=1280x720:r=30,drawbox=x=0:y=0:w=iw/4:h=ih:color=red:t=fill,drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,2,2.12)'", '-f', 'lavfi', '-i', 'sine=frequency=600:sample_rate=44100', '-t', '5', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', video('goalflash.mp4')]);
+    }, 60_000);
+
+    it('works out where the two meet, and starts the clip later when the goal\'s video has too little before the goal', () => {
+      // A clip from "Clips at a match time" ends 25 s after the goal, however early it began.
+      expect(goalInClip({}, 30)).toBe(5);
+      expect(goalInClip({ goalAt: null }, 32.4)).toBe(7.4);
+      expect(goalInClip({ goalAt: 3 }, 32.4)).toBe(3);
+      expect(goalInClip({}, 12)).toBe(0);
+      const goal = { at: 8, after: 10 };
+      // Enough before the goal: the goal's video starts 5 s before it, and the two meet 5 s in.
+      expect(lineUpGoal({ goal, goalSeconds: 40, clip: {}, clipSeconds: 30 })).toEqual({ start: 0, later: 0, from: 3, to: 18, seconds: 15, meet: 5 });
+      // The file began 2.4 s early: the clip plays from its first second, and the goal's video
+      // starts that much earlier too.
+      expect(lineUpGoal({ goal, goalSeconds: 40, clip: {}, clipSeconds: 32.4 })).toEqual({ start: 0, later: 0, from: 0.6, to: 18, seconds: 17.4, meet: 7.4 });
+      // The owner marked the goal at 7.9 s, where the streamer sees it: the clip is still whole.
+      expect(lineUpGoal({ goal, goalSeconds: 40, clip: { goalAt: 7.9 }, clipSeconds: 32.4 })).toMatchObject({ start: 0, from: 0.1, meet: 7.9 });
+      // Marked at 9 s: the goal's video has only 8 s before the goal, so the clip begins 1 s later.
+      expect(lineUpGoal({ goal, goalSeconds: 40, clip: { goalAt: 9 }, clipSeconds: 32.4 })).toMatchObject({ start: 1, later: 1, from: 0, meet: 8 });
+      // Only 3 s before the goal in its video: the clip begins 2 s later, with the video's first frame.
+      expect(lineUpGoal({ goal: { at: 3, after: 10 }, goalSeconds: 40, clip: {}, clipSeconds: 30 })).toEqual({ start: 2, later: 2, from: 0, to: 13, seconds: 13, meet: 3 });
+      // A start the owner typed is kept when it is late enough, and the clip's own end still counts.
+      expect(lineUpGoal({ goal, goalSeconds: 40, clip: { start: 4, end: 10 }, clipSeconds: 30 })).toEqual({ start: 4, later: 0, from: 7, to: 18, seconds: 6, meet: 1 });
+      // The goal's video ends sooner than "after" asks.
+      expect(lineUpGoal({ goal, goalSeconds: 12, clip: {}, clipSeconds: 30 })).toMatchObject({ from: 3, to: 12, seconds: 9 });
+      // A clip that begins after the goal's video is over is shown alone.
+      expect(lineUpGoal({ goal: { at: 8, after: 2 }, goalSeconds: 40, clip: { start: 20 }, clipSeconds: 30 })).toMatchObject({ start: 20, seconds: 0 });
+      expect(lineUpGoal({ goal: { at: null, after: 10 }, goalSeconds: 40, clip: {}, clipSeconds: 30 }).problem).toMatch(/not set yet/);
+      expect(lineUpGoal({ goal: { at: 50, after: 10 }, goalSeconds: 40, clip: {}, clipSeconds: 30 }).problem).toMatch(/after the end of its video/);
+      expect(lineUpGoal({ goal: { at: 1, after: 10 }, goalSeconds: 40, clip: { goalAt: 28, end: 20 }, clipSeconds: 30 }).problem).toMatch(/ends before the goal's video would begin/);
+    });
+
+    it('puts the goal at the same frame in both, for every video up to the next card', async () => {
+      const built = await make([
+        // The goal is 2 s into its video and 1.5 s into the clip: the video is shown from 0.5 s, for 3 s.
+        card({ at: 2, after: 1.5, x: 0 }),
+        reaction,
+        // The same video with the goal said to be at 1 s: the clip has more before its goal than
+        // the video has, so it begins 0.5 s later, with the video's first frame.
+        card({ at: 1, after: 3 }, 'card-2'),
+        { ...reaction, id: 'later' },
+        // Unticked: shown alone. And one with a second video of its own keeps that.
+        { ...reaction, id: 'alone', goalBeside: false },
+        { ...reaction, id: 'own', beside: { library: 'in', name: 'a.mp4' } },
+      ]);
+      // (A length that is not a whole number of sound packets reads up to 0.03 s long.)
+      expect(built.items.map((item) => Math.round(item.seconds * 10) / 10)).toEqual([1, 3.5, 1, 3, 3.5, 3.5]);
+
+      // The first reaction begins at frame 30. Both flashes are 1.5 s in: frame 75, and not two frames before.
+      expect(await bright(built.file, 73, LEFT)).toBeLessThan(40);
+      expect(await bright(built.file, 73, RIGHT)).toBeLessThan(60);
+      expect(await bright(built.file, 76, LEFT)).toBeGreaterThan(200);
+      expect(await bright(built.file, 76, RIGHT)).toBeGreaterThan(200);
+      // With x at 0 the left of the goal's video shows, where the red block is.
+      expect(await redness(built.file, 40, RIGHT)).toBeGreaterThan(160);
+      // The split lasts 3 s, frames 30 to 119; after it the reaction has the whole screen.
+      expect(await redness(built.file, 119, RIGHT)).toBeGreaterThan(160);
+      expect(await redness(built.file, 120, RIGHT)).toBeLessThan(140);
+
+      // The second reaction begins at frame 165 (1 + 3.5 + 1 s). Its own flash is now 1 s in, where
+      // the goal's video shows its second 1; the video's flash, at its second 2, comes 2 s in.
+      expect(await bright(built.file, 165 + 31, LEFT)).toBeGreaterThan(200);
+      expect(await bright(built.file, 165 + 31, RIGHT)).toBeLessThan(60);
+      expect(await bright(built.file, 165 + 61, RIGHT)).toBeGreaterThan(200);
+      expect(await bright(built.file, 165 + 61, LEFT)).toBeLessThan(40);
+      // The middle of the goal's video shows here (x was left alone), where there is no red.
+      expect(await redness(built.file, 165 + 10, RIGHT)).toBeLessThan(140);
+
+      // The unticked one is as when no card has a goal's video: its segment is the one such a
+      // timeline already made, and the one with a second video of its own shows that video.
+      const start = 165 + 90;
+      expect(await bright(built.file, start + 46, RIGHT)).toBeGreaterThan(60);
+      expect(await bright(built.file, start + 105 + 10, RIGHT)).toBeGreaterThan(60);
+      expect(await bright(built.file, start + 105 + 10, LEFT)).toBeLessThan(40);
+      const plain = await make([card(null), { ...reaction, id: 'alone', goalAt: null }]);
+      expect(plain.items.map((item) => item.reused)).toEqual([true, true]);
+    }, 240_000);
+
+    it('says at the card what is wrong with its goal\'s video, before encoding anything', async () => {
+      await expect(make([card({}), reaction])).rejects.toThrow(/Item 1: the goal's second in "goalflash.mp4" is not set yet/);
+      await expect(make([card({ at: 9 }), reaction])).rejects.toThrow(/Item 1: "goalflash.mp4", the goal's video, is only 0:05.00 long/);
+      await expect(make([card({ at: 0 }), { ...reaction, goalAt: 3.99 }])).rejects.toThrow(/Item 2: "c.mkv": the clip ends before the goal's video would begin/);
+    });
+
+    it('saves the goal\'s video on a card, and none on a card saved before', () => {
+      expect(timeline().items[0].goal).toBeNull();
+      expect(timeline().items[1]).toMatchObject({ goalAt: null, goalBeside: true });
+      const saved = parseTimeline({ id: 'x', name: 'X', items: [card({})] }).items[0].goal;
+      expect(saved).toEqual({ library: 'in', name: 'goalflash.mp4', at: null, after: 10, x: 0.5, sound: 'low' });
+      expect(() => parseTimeline({ id: 'x', name: 'X', items: [card({ x: 2 })] })).toThrow(/not valid/);
+      expect(() => parseTimeline({ id: 'x', name: 'X', items: [card({ path: '/etc/passwd' })] })).toThrow(/not valid/);
+    });
+
+    it('reads what an older video was made from as timelines are read today, so it does not look changed', () => {
+      // As made.json kept them before a card could have a goal's video.
+      const before = [{ id: 'i1', kind: 'card', matchId: 'm1', cardId: 'goal', seconds: 3, sound: 'auto' }, { id: 'i2', kind: 'video', library: 'in', name: 'a.mp4', start: null, end: null, credit: 'StreamerOne', beside: null }];
+      const now = parseTimeline({ id: 'x', name: 'X', items: before }).items;
+      expect(JSON.stringify(itemsAsRead(before))).toBe(JSON.stringify(now));
+      // What cannot be read is handed back untouched.
+      expect(itemsAsRead([{ kind: 'film' }])).toEqual([{ kind: 'film' }]);
     });
   });
 

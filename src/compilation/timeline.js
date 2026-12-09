@@ -9,6 +9,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { isId } from '../cards/match.js';
 import { DEFAULT_POST } from './description.js';
+import { GOAL_SHOWN_AFTER } from './goal.js';
 import { isSoundChoice } from './sounds.js';
 
 /** The two output shapes, both at 30 frames a second. */
@@ -44,6 +45,18 @@ const besideVideo = z.strictObject({
   sound: besideSound,
 });
 
+// The goal's own video, set once on a card (2026-12-09, see goal.js): every video under the card,
+// up to the next card, gets it beside it, lined up on the goal. `at` is the goal's second in
+// this video (null until the owner has pointed at it), `after` how long after the goal it is
+// shown, and `x` which part of its picture shows in its half: 0 the left, 0.5 the middle, 1 the right.
+const goalVideo = z.strictObject({
+  library, name: videoName,
+  at: seconds.default(null),
+  after: z.number().min(1).max(120).default(GOAL_SHOWN_AFTER),
+  x: z.number().min(0).max(1).default(0.5),
+  sound: z.enum(BESIDE_SOUNDS).default('low'),
+});
+
 // A video is named by the folder it is in and its name there, never by a path.
 const videoItem = z.strictObject({
   id, kind: z.literal('video'),
@@ -53,6 +66,10 @@ const videoItem = z.strictObject({
   end: seconds.default(null), // null means to the end
   credit: z.string().trim().max(60).default(''),
   beside: besideVideo.nullable().default(null), // null means the video is shown alone
+  // Under a card that has a goal's video: where the goal is in this clip (null: worked out
+  // from the clip's length), and false to show this one without the goal's video.
+  goalAt: seconds.default(null),
+  goalBeside: z.boolean().default(true),
 });
 const cardItem = z.strictObject({
   id, kind: z.literal('card'), matchId: id, cardId: id,
@@ -61,6 +78,7 @@ const cardItem = z.strictObject({
   // What plays under the card (see sounds.js). "auto" is the sound for its
   // kind of card; compilations saved before sounds existed get it too.
   sound: z.string().max(210).refine(isSoundChoice, 'choose "auto", "none" or a file from the sounds folder').default('auto'),
+  goal: goalVideo.nullable().default(null), // null means the videos under the card are shown as they are
 });
 
 // The owner's own text for the video's page where it is posted (see description.js). A
@@ -90,6 +108,17 @@ export const timelineSchema = z.strictObject({
 });
 
 /** @typedef {z.infer<typeof timelineSchema>} Timeline */
+
+/**
+ * A timeline's items as they are read today: saved before a field existed, they get its default.
+ * For comparing what a video was made from (made.json) with the timeline as it is now; without
+ * this every video made before a new field would look as if its timeline had changed since.
+ * Items that cannot be read are given back as they are.
+ */
+export function itemsAsRead(items) {
+  const read = timelineSchema.shape.items.safeParse(items);
+  return read.success ? read.data : items;
+}
 
 export function parseTimeline(data) {
   const result = timelineSchema.safeParse(data);

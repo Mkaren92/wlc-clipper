@@ -142,7 +142,7 @@ To add a goal type, add a line to `GOAL_TYPES` in `src/cards/config.js`.
 1. Press "New compilation", name it, and choose the size: 1920×1080 or 1080×1920, both 30 fps.
 2. Add videos. Anything already in the project (`in/`, your parts, your clips, and the videos made on the [Combine page](#combine-two-videos)) is added without copying: open "Videos", "Parts", "Clips" or "Combined", tick as many as you want, and press "Add to the timeline". They go to the end of the timeline in the order you ticked them (a number beside each shows its place), and ticks stay when you open another of the four lists. Typing part of a name narrows the list, "Tick all shown" takes everything it shows, and a video the timeline already holds is marked. You can also choose files from your computer or drop them on the page; those are copied into `in/`, so they take that much more disk space.
 3. Add cards from a saved match. A card plays a sound while it is shown (see [Sounds under cards](#sounds-under-cards)). On a goal card the logo of the club that scored, and on a red card the logo of the player's club, leans to the right and to the left three times as the card appears, and then stands straight (see [The leaning logo](#the-leaning-logo)).
-4. Put the items in order by dragging them, or with "Up" and "Down". For each video you can set a start and end in seconds, [a second video shown beside it](#a-second-video-beside-a-reaction), and a credit, the streamer, chosen from the channels on the [Sources page](#sources-and-fetching). The channel's picture and name are shown in the bottom left corner for the whole clip, on a dark plate with a pale edge and a soft shadow so they stand out on any footage. A channel with no picture yet shows its name only; press sync on its row in Sources to get the picture. For each card you choose its sound and, if you want, how long it is shown (by default, as long as its sound). The total length is shown under the list.
+4. Put the items in order by dragging them, or with "Up" and "Down". For each video you can set a start and end in seconds, [a second video shown beside it](#a-second-video-beside-a-reaction), and a credit, the streamer, chosen from the channels on the [Sources page](#sources-and-fetching). The channel's picture and name are shown in the bottom left corner for the whole clip, on a dark plate with a pale edge and a soft shadow so they stand out on any footage. A channel with no picture yet shows its name only; press sync on its row in Sources to get the picture. For each card you choose its sound and, if you want, how long it is shown (by default, as long as its sound), and [the goal's own video](#the-goals-own-video-set-once-on-a-card) for every video under it. The total length is shown under the list.
 5. Press "Generate the video". Each item shows its progress. When it is done the video plays on the page, with a download link.
 
 Next to the video, `description.txt` holds the text for the video's page: see [The YouTube title and description](#the-youtube-title-and-description).
@@ -158,6 +158,27 @@ A video in the timeline can have another video shown beside it, for a streamer's
 - **Sound:** the reaction's sound runs throughout at its usual level. For the second video's sound there are three choices under "Its sound": quiet, under the reaction (about 70–30, and what a new one starts with); as loud as the reaction (about 50–50); or off.
 - **Both are cropped to their middle** in the split, so a streamer who sits to one side, or a goal near the edge of the picture, is partly cut off there. To choose the part shown, the side, or how the two line up, use the [Combine page](#combine-two-videos) instead.
 - A second video longer than the reaction is cut off when the reaction ends.
+
+#### The goal's own video, set once on a card
+
+When every reaction under a goal card should have the goal itself beside it, set it once, on the card, and not on each video:
+
+1. On the card in the timeline, tick "Show the goal's video beside every video under this card, lined up on the goal", and choose the goal's video (any video in the project).
+2. Play it in the small player, stop on the moment of the goal, and press **The goal is here**. "−1 frame" and "+1 frame" move it a frame at a time, and the second can also be typed in "The goal is at (seconds)".
+3. "Shown until (seconds after the goal)" says how long the goal's video stays; it starts at 10. The slider under the player chooses which part of its picture shows in its half, and the player shows that part.
+
+Every video under the card, up to the next card, then gets the goal's video beside it by itself. Videos added under the card later get it too. Nothing is looked up: the tool uses the second you gave.
+
+4. **On each clip under the card, mark the moment the streamer sees the goal.** The clip's row has a small player, opened on the tool's guess. Play it, stop on the first shout or jump, and press **The streamer sees the goal here** ("−1 frame" and "+1 frame" move it a frame; press the button again after). The goal in the goal's video is put on that frame. The row says "goal marked" in green, or "not marked" in yellow.
+
+- **Why each clip is marked.** Without a mark the tool goes by the streamer's on-screen timer: a clip from "Clips at a match time" ends 25 seconds after the goal's time on that timer, so the tool counts back from the clip's end. That is only near: the timer shows whole seconds, and a streamer's scoreboard is not in step with the picture he watches, so his reaction comes a second or three before or after it. For a clip made another way the guess means nothing, and the mark is needed.
+- **A clip plays from its first second**, so clips are as long as their files: 30 to 35 seconds for a downloaded part, which begins up to 5 seconds before the range asked for.
+- **When the goal's video has less before the goal than the clip has** (say 3 seconds, and the clip has 5), the clip begins later, with the goal video's first frame. The row says by how much. Type a start on the clip, or use a goal video with more before the goal, to change that.
+- **One video without it:** untick "Show the goal's video beside it" on that video. A video with a second video of its own keeps that one.
+- The split screen, the sound choices and what happens when the goal's video ends are the same as for a second video above. The streamer's picture is always the middle of its picture.
+- Generate refuses, naming the card, while a card's goal video has no second set.
+
+It works on any card (a red card's foul, a penalty won), not only on a goal.
 
 Both videos are files already in the project: put the goal footage in `in/` like any other video.
 

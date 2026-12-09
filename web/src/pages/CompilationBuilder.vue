@@ -3,6 +3,8 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { goalType, isIcon, minuteLabel, soundKindOf, THUMBNAIL_SIZE } from '../../../src/cards/config.js';
 import { matchScore, thumbnail } from '../../../src/cards/templates.js';
+import { COMBINE_SIZES, halves } from '../../../src/combine/layout.js';
+import { goalInClip, GOAL_SHOWN_AFTER, lineUpGoal } from '../../../src/compilation/goal.js';
 import { buildDescription, chapterProblem, chaptersOf, countHashtags, creditsOf, fansIn, MAX_DESCRIPTION_BYTES, MAX_HASHTAGS, MAX_TAGS_LENGTH, MAX_TITLE, STANDING_POST, suggestHashtags, suggestTags, tagsLength, tagsOf, titleIdeas } from '../../../src/compilation/description.js';
 import { madeName } from '../../../src/fetchLink.js';
 import { api } from '../api.js';
@@ -104,6 +106,7 @@ function open(saved) {
   lastResult.value = null;
   note.value = '';
   for (const item of current.value.items) {
+    if (item.kind === 'card' && item.goal) learnLength(item.goal);
     if (item.kind !== 'video') continue;
     learnLength(item);
     if (item.beside) learnLength(item.beside);
@@ -181,12 +184,102 @@ function besideSeconds(item) {
   return Math.max(0, Math.min((item.beside.end ?? whole) - (item.beside.start ?? 0), seconds(item)));
 }
 
+// --- The goal's own video, set once on a card -------------------------------------
+// Asked for on 2026-12-09: the owner points at the goal in its video once, on the card, and
+// every video under that card gets it beside it, lined up on the goal. The sums are the
+// engine's (src/compilation/goal.js); the page only shows what they give.
+
+const FRAME = 1 / 30;
+const mediaUrl = (video) => (video.library === 'in' ? api.videoUrl(video.name)
+  : video.library === 'parts' ? api.partUrl(video.name)
+    : video.library === 'clips' ? api.clipUrl(video.name, 0) : api.combinedUrl(video.name, 0));
+/** The shape of the half the goal's video is shown in, for its player. */
+const goalShape = computed(() => {
+  const { width, height } = halves(COMBINE_SIZES[current.value?.preset ?? 'landscape']).right;
+  return `${width} / ${height}`;
+});
+function toggleGoal(card, on) {
+  if (!on) {
+    card.goal = null;
+    return;
+  }
+  const first = everyVideo.value[0];
+  const at = first.indexOf('/');
+  card.goal = { library: first.slice(0, at), name: first.slice(at + 1), at: null, after: GOAL_SHOWN_AFTER, x: 0.5, sound: 'low' };
+  learnLength(card.goal);
+}
+function setGoalVideo(card, value) {
+  const at = value.indexOf('/');
+  // Another video: the goal is somewhere else in it, so the second is asked for again.
+  Object.assign(card.goal, { library: value.slice(0, at), name: value.slice(at + 1), at: null });
+  learnLength(card.goal);
+}
+// The goal videos' players, by card, to read the moment the owner stopped on.
+const goalPlayers = {};
+const goalNow = reactive({}); // card id -> the second its player shows
+const hundredth = (value) => Math.round(value * 100) / 100;
+function goalHere(card) {
+  const player = goalPlayers[card.id];
+  if (!player) return;
+  player.pause();
+  card.goal.at = hundredth(player.currentTime);
+}
+function goalStep(card, by) {
+  const player = goalPlayers[card.id];
+  if (!player) return;
+  player.pause();
+  player.currentTime = Math.max(0, player.currentTime + by);
+}
+/** Mark the moment the streamer sees the goal, on a clip under a goal's video. */
+function clipGoalHere(item) {
+  const player = goalPlayers[item.id];
+  if (!player) return;
+  player.pause();
+  item.goalAt = hundredth(player.currentTime);
+}
+function clipGoalShow(item) {
+  const player = goalPlayers[item.id];
+  if (player) player.currentTime = item.goalAt ?? goalGuess(item) ?? 0;
+}
+function goalShow(card) {
+  const player = goalPlayers[card.id];
+  if (player && card.goal.at !== null) player.currentTime = card.goal.at;
+}
+/** For every video in the timeline, the goal's video of the card above it, or null. */
+const goalAbove = computed(() => {
+  const above = {};
+  let goal = null;
+  for (const item of current.value?.items ?? []) {
+    if (item.kind === 'card') goal = item.goal;
+    else above[item.id] = goal;
+  }
+  return above;
+});
+/** How a video is lined up with the goal's video above it: null when it is not, or not known yet. */
+function lined(item) {
+  const goal = goalAbove.value[item.id];
+  if (!goal || item.beside || item.goalBeside === false || goal.at === null) return null;
+  const [clipSeconds, goalSeconds] = [lengths[key(item)], lengths[key(goal)]];
+  if (typeof clipSeconds !== 'number' || typeof goalSeconds !== 'number') return null;
+  return lineUpGoal({ goal, goalSeconds, clip: item, clipSeconds });
+}
+const goalGuess = (item) => (typeof lengths[key(item)] === 'number' ? goalInClip({}, lengths[key(item)]) : null);
+/** How many videos a card's goal video goes beside. */
+function goalCount(card) {
+  const items = current.value.items;
+  let count = 0;
+  for (let i = items.indexOf(card) + 1; i < items.length && items[i].kind === 'video'; i++) {
+    if (!items[i].beside && items[i].goalBeside !== false) count += 1;
+  }
+  return count;
+}
+
 function addVideo(folder, name) {
   if (!name) return;
   // Several are added in the same moment, and an id is made from the time: make sure it is free.
   let id = newId();
   while (current.value.items.some((item) => item.id === id)) id = newId();
-  const item = { id, kind: 'video', library: folder, name, start: null, end: null, credit: creditFor(name), beside: null };
+  const item = { id, kind: 'video', library: folder, name, start: null, end: null, credit: creditFor(name), beside: null, goalAt: null, goalBeside: true };
   current.value.items.push(item);
   learnLength(item);
 }
@@ -218,7 +311,7 @@ function addTicked() {
 function addCard() {
   if (!pick.match || !pick.card) return;
   // No length of its own: the card is shown exactly as long as its sound.
-  current.value.items.push({ id: newId(), kind: 'card', matchId: pick.match, cardId: pick.card, seconds: null, sound: 'auto' });
+  current.value.items.push({ id: newId(), kind: 'card', matchId: pick.match, cardId: pick.card, seconds: null, sound: 'auto', goal: null });
 }
 
 // --- Sounds under cards ---------------------------------------------------------
@@ -301,7 +394,9 @@ function seconds(item) {
   if (item.kind === 'card') return Number(item.seconds) || sounds.value.lengths[soundOf(item)] || 3;
   const whole = lengths[key(item)];
   if (whole === undefined || whole === null) return 0;
-  return Math.max(0, (item.end ?? whole) - (item.start ?? 0));
+  // Lined up with a goal's video, a clip can begin later than its own start (goal.js).
+  const line = lined(item);
+  return Math.max(0, (item.end ?? whole) - (line && !line.problem ? line.start : item.start ?? 0));
 }
 const total = computed(() => current.value.items.reduce((sum, item) => sum + seconds(item), 0));
 
@@ -653,10 +748,63 @@ async function generate() {
                 </div>
               </div>
             </div>
+            <!-- Under a card that has a goal's video: this clip gets it by itself, lined up on the goal.
+                 The timer only guesses where the streamer sees the goal; the owner marks it here. -->
+            <div v-if="item.kind === 'video' && goalAbove[item.id]" class="beside">
+              <div class="row middle">
+                <label class="check fixed">
+                  <input v-model="item.goalBeside" type="checkbox" :disabled="Boolean(item.beside)" />
+                  Show the goal's video beside it (set on the card above)
+                </label>
+                <template v-if="item.goalBeside && !item.beside">
+                  <span v-if="item.goalAt !== null" class="chip good fixed">goal marked at {{ item.goalAt.toFixed(2) }} s</span>
+                  <span v-else class="chip warn fixed">not marked: the timer's guess{{ goalGuess(item) === null ? '' : ` (${goalGuess(item).toFixed(1)} s)` }}, a second or three off</span>
+                </template>
+                <span />
+              </div>
+              <template v-if="item.goalBeside && !item.beside">
+                <div class="goal">
+                  <!-- The clip itself, opened on the timer's guess: stop where the streamer sees the goal. -->
+                  <video
+                    :key="key(item)" :ref="(el) => { if (el) goalPlayers[item.id] = el; else delete goalPlayers[item.id]; }"
+                    class="whole" :src="mediaUrl(item)" controls preload="metadata" playsinline
+                    @loadedmetadata="$event.target.currentTime = item.goalAt ?? goalGuess(item) ?? 0"
+                    @timeupdate="goalNow[item.id] = $event.target.currentTime" @seeked="goalNow[item.id] = $event.target.currentTime"
+                  />
+                  <div class="goal-side">
+                    <div class="row marks">
+                      <button class="fixed primary" @click="clipGoalHere(item)">The streamer sees the goal here</button>
+                      <button class="small fixed" title="One frame earlier" @click="goalStep(item, -FRAME)">−1 frame</button>
+                      <button class="small fixed" title="One frame later" @click="goalStep(item, FRAME)">+1 frame</button>
+                      <button class="small fixed" title="Show the marked moment, or the timer's guess, in the player" @click="clipGoalShow(item)">Go to the {{ item.goalAt === null ? 'guess' : 'mark' }}</button>
+                      <button v-if="item.goalAt !== null" class="small fixed" title="Forget the mark and use the timer's guess" @click="item.goalAt = null">Clear</button>
+                      <span class="fixed muted numbers">now at {{ (goalNow[item.id] ?? 0).toFixed(2) }} s</span>
+                    </div>
+                    <p v-if="goalAbove[item.id].at === null" class="hint">Waiting for the goal's second on the card above.</p>
+                    <p v-else-if="lined(item)?.problem" class="hint bad" role="alert">Cannot be lined up: {{ lined(item).problem }}.</p>
+                    <p v-else-if="lined(item)" class="hint">
+                      In the video the goal comes {{ lined(item).meet.toFixed(1) }} s after this clip begins.
+                      <template v-if="lined(item).later > 0.05">
+                        The clip begins {{ lined(item).later.toFixed(1) }} s later than its start, with the goal video's first
+                        frame: the goal's video has less before the goal than this clip has.
+                      </template>
+                      <template v-if="lined(item).seconds > 0">The goal's video is beside it for the first {{ clock(lined(item).seconds) }}.</template>
+                      <template v-else>It begins after the goal's video is over, so it is shown alone.</template>
+                    </p>
+                    <p class="hint">
+                      Play the clip and stop on the moment the streamer sees the goal (the first shout or jump), then press the
+                      button. The goal in the goal's video is put on that frame. Without a mark the tool uses the streamer's
+                      on-screen timer, which is a second or three away from his reaction.
+                    </p>
+                  </div>
+                </div>
+              </template>
+              <p v-else-if="item.beside" class="hint">This clip has a second video of its own (below), which is shown instead.</p>
+            </div>
             <div v-if="item.kind === 'video'" class="beside">
               <label class="check">
                 <input type="checkbox" :checked="Boolean(item.beside)" :disabled="everyVideo.length === 0" @change="toggleBeside(item, $event.target.checked)" />
-                Show another video beside it, such as the goal being reacted to
+                Show another video beside it{{ goalAbove[item.id] ? ' instead' : ', such as the goal being reacted to' }}
               </label>
               <template v-if="item.beside">
                 <div class="row fields">
@@ -720,6 +868,77 @@ async function generate() {
                   </button>
                 </div>
               </div>
+            </div>
+            <!-- The goal's own video, set once here and shown beside every video under this card. -->
+            <div v-if="item.kind === 'card'" class="beside">
+              <label class="check">
+                <input type="checkbox" :checked="Boolean(item.goal)" :disabled="everyVideo.length === 0" @change="toggleGoal(item, $event.target.checked)" />
+                Show the goal's video beside every video under this card, lined up on the goal
+              </label>
+              <template v-if="item.goal">
+                <div class="row fields">
+                  <div>
+                    <label :for="`goal-${item.id}`">The goal's video</label>
+                    <select :id="`goal-${item.id}`" :value="key(item.goal)" @change="setGoalVideo(item, $event.target.value)">
+                      <optgroup v-for="(text, folder) in LIBRARIES" :key="folder" :label="text">
+                        <option v-for="name in library[folder]" :key="name" :value="`${folder}/${name}`">{{ shownName(folder, name) }}</option>
+                      </optgroup>
+                    </select>
+                  </div>
+                  <div class="narrow">
+                    <label :for="`goal-at-${item.id}`">The goal is at (seconds)</label>
+                    <input :id="`goal-at-${item.id}`" type="number" min="0" step="0.01" placeholder="not set" :value="item.goal.at ?? ''" @input="blankIsNull(item.goal, 'at', $event.target.value)" />
+                  </div>
+                  <div class="narrow">
+                    <label :for="`goal-after-${item.id}`">Shown until (seconds after the goal)</label>
+                    <input :id="`goal-after-${item.id}`" type="number" min="1" max="120" step="1" :value="item.goal.after" @change="item.goal.after = Math.min(120, Math.max(1, Number($event.target.value) || GOAL_SHOWN_AFTER))" />
+                  </div>
+                  <div>
+                    <label :for="`goal-sound-${item.id}`">Its sound</label>
+                    <select :id="`goal-sound-${item.id}`" v-model="item.goal.sound">
+                      <option value="low">Quiet, under the streamer's sound (about 70–30)</option>
+                      <option value="even">As loud as the streamer's sound (about 50–50)</option>
+                      <option value="off">Off: only the streamer is heard</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="goal">
+                  <!-- The video in the shape of its half, showing the part that will show: play it,
+                       stop on the goal, and press the button. -->
+                  <video
+                    :key="key(item.goal)" :ref="(el) => { if (el) goalPlayers[item.id] = el; else delete goalPlayers[item.id]; }"
+                    :src="mediaUrl(item.goal)" controls preload="metadata" playsinline
+                    :style="{ aspectRatio: goalShape, objectPosition: `${item.goal.x * 100}% 50%` }"
+                    @timeupdate="goalNow[item.id] = $event.target.currentTime" @seeked="goalNow[item.id] = $event.target.currentTime"
+                  />
+                  <div class="goal-side">
+                    <div class="row marks">
+                      <button class="fixed primary" @click="goalHere(item)">The goal is here</button>
+                      <button class="small fixed" title="One frame earlier" @click="goalStep(item, -FRAME)">−1 frame</button>
+                      <button class="small fixed" title="One frame later" @click="goalStep(item, FRAME)">+1 frame</button>
+                      <button class="small fixed" :disabled="item.goal.at === null" title="Show the goal's second in the player" @click="goalShow(item)">Go to the goal</button>
+                      <span class="fixed muted numbers">now at {{ (goalNow[item.id] ?? 0).toFixed(2) }} s</span>
+                    </div>
+                    <label :for="`goal-x-${item.id}`">Which part of its picture shows: left to right</label>
+                    <input :id="`goal-x-${item.id}`" v-model.number="item.goal.x" type="range" min="0" max="1" step="0.01" />
+                    <p v-if="item.goal.at === null" class="hint bad" role="alert">
+                      The goal's second is not set yet: play the video, stop on the moment of the goal (the ball
+                      crossing the line), and press "The goal is here". Generate waits for it.
+                    </p>
+                    <p v-else class="hint">
+                      Goal at {{ item.goal.at.toFixed(2) }} s. It goes beside {{ goalCount(item) }}
+                      {{ goalCount(item) === 1 ? 'video' : 'videos' }} under this card, so the goal happens at the same moment
+                      in both: the streamer on the left, this video on the right (bottom and top in a tall video), until
+                      {{ item.goal.after }} s after the goal. Then the streamer fills the screen.
+                    </p>
+                    <p class="hint">
+                      The player shows the part of the picture that will show. On each clip below, mark the moment the
+                      streamer sees the goal: until then the tool goes by the streamer's on-screen timer, which is a second
+                      or three away from his reaction.
+                    </p>
+                  </div>
+                </div>
+              </template>
             </div>
           </li>
         </ol>
@@ -945,6 +1164,15 @@ async function generate() {
 .fields { margin-top: 10px; }
 .beside { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
 .beside .check { padding-bottom: 0; }
+.hint.line { flex: 1 1 300px; align-self: end; margin: 0 0 6px; }
+.hint.bad { color: var(--bad); }
+/* A card's goal video: its player in the shape of its half, and the buttons beside it. */
+.goal { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; align-items: flex-start; }
+.goal video.whole { object-fit: contain; aspect-ratio: 16 / 9; width: min(100%, 360px); }
+.goal video { flex: none; width: min(100%, 300px); height: auto; object-fit: cover; background: black; border-radius: var(--radius); display: block; }
+.goal-side { flex: 1 1 320px; min-width: 0; }
+.goal-side .marks { align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.goal-side input[type='range'] { width: 100%; }
 .joined { display: flex; }
 .joined select { border-radius: var(--radius) 0 0 var(--radius); min-width: 0; }
 .joined button { flex: none; border-left: 0; border-radius: 0 var(--radius) var(--radius) 0; white-space: nowrap; }

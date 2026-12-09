@@ -425,6 +425,9 @@ async function clipOfAction({ pieces, action, offset, before, after, outDir, run
   const duration = await pieces.until(at + after);
   const inside = (second) => second - before >= 0 && second + after <= duration;
   if (!inside(at)) throw new Error(`${formatMatchTime(action.time)} is outside this ${pieces.what}: it began after that moment or ended before it.`);
+  // Where the half's offset put the action, and how far the timer in that part said to move.
+  const first = at;
+  let moved = 0;
   for (let attempt = 1; ; attempt++) {
     const fetched = await pieces.piece({ start: at - before, end: at + after, dir: outDir, action });
     // The action's moment in the file, which begins `early` seconds before the asked start.
@@ -438,9 +441,22 @@ async function clipOfAction({ pieces, action, offset, before, after, outDir, run
       // The timer has moved since it was read for this half: this part is not the action. It is
       // the tool's own file, made a moment ago, and is replaced by the right part.
       await rm(fetched.file, { force: true });
+      moved = late;
       at = Math.round(at + late);
       offset[action.half] += late;
       continue;
+    }
+    if (attempt === 2 && late !== null && Math.abs(late + moved) <= CLOSE_ENOUGH) {
+      // The timer in the corrected part points straight back to the first one: the timer had not
+      // moved, the first part was read wrongly (2026-12-09: a 77:31 read as 71:31 on every look,
+      // so the part six minutes later was kept, "360 s too late"). The first part is made again
+      // and the correction taken back. Its timer is not read again, since the same reading would
+      // come: it is where the half's offset says, and nobody checked.
+      await rm(fetched.file, { force: true });
+      at = first;
+      offset[action.half] -= moved;
+      const again = await pieces.piece({ start: at - before, end: at + after, dir: outDir, action });
+      return { name: again.name, start: at - before, end: at + after, seconds: again.seconds, early: again.early, slow: again.slow ?? null, check: 'unread', late: null };
     }
     return {
       name: fetched.name, start: at - before, end: at + after, seconds: fetched.seconds, early: fetched.early, slow: fetched.slow ?? null,

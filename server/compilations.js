@@ -10,7 +10,7 @@ import { suggestTitles } from '../src/ai/suggestTitle.js';
 import { isId, readMatch } from '../src/cards/match.js';
 import { buildDescription, fansIn } from '../src/compilation/description.js';
 import { automaticSounds, isSoundFileName, listSoundFiles, soundSeconds } from '../src/compilation/sounds.js';
-import { compilationDir, deleteCompilation, listCompilations, newCompilationId, readTimeline, saveTimeline } from '../src/compilation/timeline.js';
+import { compilationDir, deleteCompilation, itemsAsRead, listCompilations, newCompilationId, readTimeline, saveTimeline } from '../src/compilation/timeline.js';
 import { probe } from '../src/probe.js';
 import { creditPictures } from '../src/pictures.js';
 import { creditLinks, readSources } from '../src/sources.js';
@@ -52,7 +52,9 @@ export function addCompilationRoutes(app, { dataDir, inDir, soundsDir, jobs, res
   const readMade = async (dir) => {
     try {
       const made = JSON.parse(await readFile(path.join(dir, 'made.json'), 'utf8'));
-      return Array.isArray(made?.items) && Array.isArray(made?.from) ? made : null;
+      // The timeline it was made from is read as timelines are read today, so a field added since
+      // (a card's goal video, 2026-12-09) does not make every older video look out of date.
+      return Array.isArray(made?.items) && Array.isArray(made?.from) ? { ...made, from: itemsAsRead(made.from) } : null;
     } catch {
       return null; // a video made before this was kept: its chapters come back with the next Generate
     }
