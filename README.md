@@ -301,7 +301,7 @@ For a match that is on now, when you want each streamer's clip of a goal minutes
 
 - **A recording ends by itself**: when the stream ends, when you press Stop, after 3 hours, or when less than 1.5 GB of disk is left. What was recorded is kept until you delete it.
 - **It holds only what was shown after it began.** Start before kickoff. A stream cannot be joined late and caught up (not built).
-- **About 2.5 GB for two hours** at 1080p (16 to 21 MB a minute on the two streams measured). At most 8 streams at once, and none is started with less than 4 GB free.
+- **About 2.5 GB for two hours** at 1080p (16 to 21 MB a minute on the two streams measured). At most 15 streams at once (15 for two hours is nearly 40 GB), and none is started with less than 4 GB free; a recording is ended when less than 1.5 GB is left. "Clips at a match time" takes up to 15 streams in one request too.
 - **It does not wait in the queue.** A recording is not a job: cuts, downloads and clips go on while it runs.
 - **Do not close or restart the dashboard while it records.** The recordings end with it. What they had is kept and can still be cut from; the list then says "the dashboard was closed".
 - **A recording that breaks off goes on by itself**, in a new file, while YouTube says the stream is still live. A connection that drops for a second is enough to end a recording, so over a match this can happen several times; each time the old row says "the connection was lost: it goes on in a new recording" and a new row is recording. The new file begins a little before the old one ended, so nothing between them is lost (up to about ten minutes back). If YouTube cannot be asked just then, because your connection is still down, it is asked again for about seven minutes (the row says "trying to go on") before the row says "it broke off and could not be started again"; then paste the link and press Record once more. Clips are looked for in every file of the stream.
@@ -315,7 +315,7 @@ First tried on 2026-11-30 on two streams of channels in the list, for a few minu
 
 The next section of the Download page is for a match that several of your channels watched: it gives you every streamer's reaction to every goal without your looking for any of them.
 
-1. Paste the links of the **finished streams**, or of streams you are **recording** (see above), one on each line (up to 12).
+1. Paste the links of the **finished streams**, or of streams you are **recording** (see above), one on each line (up to 15).
 2. For each goal, penalty, red card or second yellow, press "Add an action" and give its exact time on the match clock, such as `21:08`, and a text for the start of the files' names, such as the score after it (`10`).
 3. Press "Get the clips". Every stream gives one clip for every action, from 5 seconds before that time to 25 seconds after. Change the seconds under "Seconds before and after".
 

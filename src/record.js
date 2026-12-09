@@ -26,8 +26,12 @@ import { agreedSourceOf } from './sources.js';
 
 /** A recording ends by itself after this long, whatever the stream does. */
 export const MAX_RECORD_SECONDS = 3 * 3600;
-/** How many streams are recorded at once, at most. */
-export const MAX_RECORDINGS = 8;
+/**
+ * How many streams are recorded at once, at most. Eight until 2026-12-09, when the owner, who had
+ * tried ten the evening before, asked for 15. Each is about 20 MB a minute, so 15 for two hours
+ * is nearly 40 GB of disk.
+ */
+export const MAX_RECORDINGS = 15;
 // A recording is not started with less free disk than this, and one that is running is ended
 // when less than STOP_FREE is left: 1080p came to about 21 MB a minute on 2026-11-30.
 const START_FREE = 4_000_000_000;
@@ -171,7 +175,7 @@ const stamp = (at) => {
 export function createRecorder({ dir, sources, downloader = ytDlp(), record = recordLive, freeSpace = diskFree, every = 30_000, stalled = STALLED, retryWaits = RETRY_WAITS }) {
   /** What is being recorded now: id -> its state and how to stop it. */
   const live = new Map();
-  // One stream is asked about at a time, so six started together do not all ask YouTube at once.
+  // One stream is asked about at a time, so fifteen started together do not all ask YouTube at once.
   let asking = Promise.resolve();
   let watcher = null;
   // Set when the dashboard is closing: nothing is started again after that.

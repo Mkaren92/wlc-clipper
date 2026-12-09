@@ -12,7 +12,7 @@ export const SURELY_SECOND = 60 * 60;
 /** The longest time a match timer can show here: extra time and what is added to it. */
 export const MAX_MATCH_SECONDS = 150 * 60;
 /** How many streams and how many actions one request may hold. */
-export const MAX_TIMER_STREAMS = 12;
+export const MAX_TIMER_STREAMS = 15;
 export const MAX_TIMER_ACTIONS = 20;
 /** A clip starts this long before the action's time and ends this long after (the owner's choice, 2026-11-29). */
 export const TIMER_BEFORE = 5;

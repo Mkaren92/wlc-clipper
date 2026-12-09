@@ -367,7 +367,7 @@ describe('clips at match times', () => {
     const ask = (more) => clipsAtMatchTimes({ urls: [link(A)], actions: [goals[0]], sources, outDir: path.join(dir, 'never'), downloader, reader, ...more });
     await expect(ask({ urls: [] })).rejects.toThrow(/at least one stream/);
     await expect(ask({ urls: [link(A), 'https://example.com/watch?v=x'] })).rejects.toThrow(/^Stream 2: /);
-    await expect(ask({ urls: Array.from({ length: 13 }, (_, n) => link(`aaaaaaaaa${String(n).padStart(2, '0')}`)) })).rejects.toThrow(/At most 12 streams/);
+    await expect(ask({ urls: Array.from({ length: 16 }, (_, n) => link(`aaaaaaaaa${String(n).padStart(2, '0')}`)) })).rejects.toThrow(/At most 15 streams/);
     await expect(ask({ actions: [] })).rejects.toThrow(/at least one action/);
     await expect(ask({ actions: [{ time: 1268, half: 'second' }] })).rejects.toThrow(/Action 1: 21:08 cannot be in the second half/);
     await expect(ask({ actions: [{ time: 1268, half: 'both' }] })).rejects.toThrow(/which half/);
