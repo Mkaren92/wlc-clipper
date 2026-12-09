@@ -68,7 +68,8 @@ describe('recording live streams', () => {
   /** A recorder over made-up streams: `streams[id]` is what YouTube says about it. */
   function standIns(streams, { free = 50e9 } = {}) {
     const dir = path.join(root, `recordings${++folders}`);
-    const state = { free, asked: [], recorded: [], backs: [], ends: new Map(), picture: null, down: false };
+    // `offset` moves the recorder's clock on, as a PC that slept finds it moved on when it wakes.
+    const state = { free, asked: [], recorded: [], backs: [], ends: new Map(), picture: null, down: false, offset: 0 };
     const idOf = (url) => new URL(url).searchParams.get('v');
     const downloader = {
       isInstalled: async () => true,
@@ -99,7 +100,7 @@ describe('recording live streams', () => {
         });
       });
     };
-    const recorder = createRecorder({ dir, sources: async () => sources, downloader, record, freeSpace: async () => state.free, every: 20, stalled: 60_000, retryWaits: [0.05, 0.05] });
+    const recorder = createRecorder({ dir, sources: async () => sources, downloader, record, freeSpace: async () => state.free, every: 20, stalled: 60_000, retryWaits: [0.05, 0.05], now: () => Date.now() + state.offset });
     return { dir, state, recorder };
   }
 
@@ -210,6 +211,35 @@ describe('recording live streams', () => {
     expect(state.backs[0]).toBe(0);
     expect(state.backs[1]).toBeGreaterThanOrEqual(30);
     recorder.stop(again.find((one) => one.status === 'recording').id);
+    await until(() => recorder.count() === 0);
+  });
+
+  it('gives every recording time to go on by itself after the PC slept, and starts one that does not as far back as before', async () => {
+    // On 2026-12-08 the PC slept for 34 minutes with eight streams recording. When it woke, four
+    // ffmpegs went on by themselves; every file had stood still for 34 minutes, and the first look
+    // must not end those for it.
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const { dir, state, recorder } = standIns({ [A]: {}, [B]: {} });
+    const a = await recorder.start({ url: link(A) });
+    const b = await recorder.start({ url: link(B) });
+    await until(() => state.ends.get(a.id) && state.ends.get(b.id));
+    await wait(80); // the watch has seen both files
+    state.offset += 34 * 60_000; // asleep
+    await wait(120); // several looks after waking
+    expect((await recorder.list()).map((one) => one.status)).toEqual(['recording', 'recording']);
+
+    // A goes on by itself; B's ffmpeg stays frozen. Time passes in steps now, as it does awake.
+    for (let step = 0; step < 8; step++) {
+      await appendFile(path.join(dir, `${a.id}.ts`), 'more');
+      state.offset += 10_000;
+      await wait(50);
+    }
+    expect(await until(async () => (await recorder.list()).find((one) => one.id === b.id && one.why === 'restarted'))).toMatchObject({ status: 'ended' });
+    // As far back as it may go: counted from when its file last grew, before the sleep, not from the waking.
+    expect(state.backs.at(-1)).toBe(300);
+    expect((await recorder.list()).find((one) => one.id === a.id)).toMatchObject({ status: 'recording', why: null });
+
+    for (const one of await recorder.list()) if (one.status === 'recording') recorder.stop(one.id);
     await until(() => recorder.count() === 0);
   });
 

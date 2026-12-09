@@ -171,13 +171,16 @@ const stamp = (at) => {
  * @param {number} [options.every]                   how often the running recordings are looked at, in milliseconds
  * @param {number} [options.stalled]                 how long a file may stand still before its recording is taken as lost, in milliseconds
  * @param {number[]} [options.retryWaits]            the waits before YouTube is asked again about a stream that broke off, in seconds
+ * @param {() => number} [options.now]               the clock, in milliseconds; replaced in tests, to make a PC that slept
  */
-export function createRecorder({ dir, sources, downloader = ytDlp(), record = recordLive, freeSpace = diskFree, every = 30_000, stalled = STALLED, retryWaits = RETRY_WAITS }) {
+export function createRecorder({ dir, sources, downloader = ytDlp(), record = recordLive, freeSpace = diskFree, every = 30_000, stalled = STALLED, retryWaits = RETRY_WAITS, now = Date.now }) {
   /** What is being recorded now: id -> its state and how to stop it. */
   const live = new Map();
   // One stream is asked about at a time, so fifteen started together do not all ask YouTube at once.
   let asking = Promise.resolve();
   let watcher = null;
+  // When the watch last looked at the recordings, to tell when the PC was asleep (see `watch`).
+  let lookedAt = 0;
   // Set when the dashboard is closing: nothing is started again after that.
   let closing = false;
   const pause = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000).unref?.());
@@ -210,11 +213,21 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
   }
 
   async function watch() {
+    // A watch that has not looked for longer than a file may stand still was frozen with everything
+    // else: the PC was asleep (34 minutes on 2026-12-08, with eight streams recording). On waking,
+    // every file has stood still that long, and without this each one would be ended at the first
+    // look. But four of the eight that night went on by themselves and read the minutes they had
+    // missed from YouTube, further back than a new recording goes (MAX_BACK). So each recording is
+    // given `stalled` again from now to go on by itself. `grewAt` is left alone: one that does not go
+    // on is started again as far back as before.
+    const at = now();
+    if (lookedAt && at - lookedAt > stalled) for (const entry of live.values()) entry.wokeAt = at;
+    lookedAt = at;
     for (const entry of live.values()) {
       const size = await stat(fileOf(entry.id)).then((file) => file.size, () => 0);
       if (size > entry.size) {
         entry.size = size;
-        entry.grewAt = Date.now();
+        entry.grewAt = now();
         // The picture that was asked for is the picture that is being recorded, or the recording
         // is thrown away and started again: a small picture must never pass for the stream.
         if (size >= CHECK_FROM && entry.height && !entry.checked) {
@@ -225,7 +238,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
             continue;
           }
         }
-      } else if (Date.now() - entry.grewAt > stalled) {
+      } else if (now() - Math.max(entry.grewAt, entry.wokeAt) > stalled) {
         end(entry, 'failed');
         continue;
       }
@@ -280,12 +293,13 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
     let id = base;
     for (let n = 2; names.includes(`${id}.ts`) || names.includes(`${id}.json`); n++) id = `${base}_${n}`;
     const entry = {
-      id, stopper: new AbortController(), why: null, size: 0, grewAt: startedAt, restarts, resumes, quick, height: 0, checked: false,
+      id, stopper: new AbortController(), why: null, size: 0, grewAt: now(), wokeAt: 0, restarts, resumes, quick, height: 0, checked: false,
       facts: { url: checked.url, videoId: checked.fileId, channel: source.name, title: String(stream.title ?? '').slice(0, 200), startedAt, endedAt: null, status: 'recording', why: null },
     };
     live.set(id, entry);
     await note(entry);
     if (!watcher) {
+      lookedAt = 0; // a watch that begins now has not been asleep
       watcher = setInterval(() => watch().catch(() => {}), every);
       watcher.unref?.();
     }
@@ -314,7 +328,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
           // new recording takes to begin (measured: started 10 pieces back, it began 5 s after the
           // old one's end). A piece is a second or more, so this many pieces is at least that long;
           // what the two files both hold does no harm.
-          back: why === 'wrong-picture' ? 0 : Math.min(MAX_BACK, 30 + Math.ceil((Date.now() - entry.grewAt) / 1000)),
+          back: why === 'wrong-picture' ? 0 : Math.min(MAX_BACK, 30 + Math.ceil((now() - entry.grewAt) / 1000)),
         };
         const allowed = broke && !closing && (why === 'wrong-picture' ? entry.restarts < MAX_RESTARTS : entry.resumes < MAX_RESUMES && again.quick < 3);
         const say = async (reason) => {
