@@ -3,10 +3,10 @@
 // folder (`in/`), from a channel in the sources list. The engine does every check that counts (src/fetch.js);
 // this page runs the same link and range checks first (src/fetchLink.js), so a
 // mistake shows while typing instead of after the job starts.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { checkFetchRange, fileLabel, MAX_FETCH_SECONDS, MAX_FILE_LABEL, MAX_WHOLE_SECONDS, videoLink } from '../../../src/fetchLink.js';
 import { formatClock, parseTime } from '../../../src/time.js';
-import { formatMatchTime, HALF_TIME, halfOf, halfProblem, MAX_TIMER_ACTIONS, MAX_TIMER_STREAMS, parseMatchTime, TIMER_AFTER, TIMER_BEFORE } from '../../../src/timer/matchTime.js';
+import { formatMatchTime, HALF_TIME, halfOf, halfProblem, MAX_TIMER_ACTIONS, MAX_TIMER_STREAMS, parseTypedTime, TIMER_AFTER, TIMER_BEFORE } from '../../../src/timer/matchTime.js';
 import { api } from '../api.js';
 import Icon from '../components/Icon.vue';
 import { describe, isActive, jobs, refresh as refreshJobs, track } from '../jobs.js';
@@ -204,7 +204,10 @@ async function stopClips() {
 // below can cut a goal out of the recording minutes after it. A recording is not a job: it
 // runs beside the queue, and the server holds its state, which is asked for while this page
 // is on screen.
-const recordLinks = ref('');
+// One box of links for each match (see `match` below): what is recorded under a match goes into
+// that match's clips form by itself, so the two panels stay on the same match.
+const recordBoxes = ref(['', '']);
+const recordLinks = computed({ get: () => recordBoxes.value[match.value] ?? '', set: (text) => { recordBoxes.value[match.value] = text; } });
 const recordings = ref([]);
 const recordLimits = ref({ max: 8, maxSeconds: 3 * 3600 });
 const recordErrors = ref([]);
@@ -261,18 +264,23 @@ async function record() {
   recordErrors.value = [];
   recordStarting.value = true;
   const left = [];
+  // The match these streams are recorded for: the one on the screen when Record was pressed,
+  // whatever the owner looks at while they start.
+  const forMatch = match.value;
   // One after another: each stream is looked up before its recording starts.
   for (const url of recordUrls.value) {
     try {
       await api.startRecording(url);
+      // It goes into that match's clips form by itself (asked for on 2026-12-10), unless a match has it already.
+      if (matchOf(url) === -1) addStreams(forms.value[forMatch], [url]);
     } catch (e) {
       recordErrors.value.push(`${url}: ${e.message}`);
       left.push(url);
     }
     await loadRecordings();
   }
-  // What could not be started stays in the box, to try again.
-  recordLinks.value = left.join('\n');
+  // What could not be started stays in that match's box, to try again.
+  recordBoxes.value[forMatch] = left.join('\n');
   recordStarting.value = false;
 }
 async function stopRecording(id) {
@@ -303,9 +311,9 @@ const sizeOf = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${
 /** Put the streams that are recorded into the clips form below: those recording now, or else every one in the list. */
 function useRecorded() {
   const from = recordingNow.value.length > 0 ? recordingNow.value : recordings.value;
-  const have = new Set(timerUrls.value);
-  const more = [...new Set(from.map((one) => one.url))].filter((url) => !have.has(url));
-  timerLinks.value = [timerLinks.value.trim(), ...more].filter(Boolean).join('\n');
+  // Not the streams the other match already has: with two matches recorded, each form takes its own.
+  const have = new Set([...timerUrls.value, ...otherUrls.value]);
+  addStreams(forms.value[match.value], [...new Set(from.map((one) => one.url))].filter((url) => !have.has(url)));
 }
 
 // --- Clips at a match time -------------------------------------------------------
@@ -320,8 +328,34 @@ let nextAction = 1;
 // `own`: a streamer's own time for the action, as typed, by the stream's link (2026-12-10: some
 // streamers' timers are behind what they watch, so they react at 11:45 on their timer to a goal at 11:15).
 const newAction = () => ({ id: nextAction++, time: '', half: 'auto', label: '', own: {} });
-const timerLinks = ref('');
-const timerActions = ref([newAction()]);
+// Two matches at once (asked for on 2026-12-10: eight Champions League games start together and
+// the owner wants the reactions to two of them). Each has its own links and actions, kept
+// together in the one draft, so one tab holds both and a reload loses neither. Until then two
+// matches meant two tabs writing over each other's draft.
+const MATCHES = 2;
+// A match's streams, one row each (asked for on 2026-12-10, in place of one box of links): the
+// link, and how many seconds that streamer's timer is from the match clock when they react. A
+// goal at 11:35 that a streamer reacts to when his timer shows 12:10 is 35; one who reacts before
+// his timer shows the time has a minus number. It is typed once for a stream and used for every action.
+// `delay2` is the same for the second half, when it differs: some streamers stop their timer at
+// the break and start it again, so the first half is 20 seconds late and the second is right
+// (the owner's example, the same day). Empty, the second half takes the first half's seconds.
+let nextStream = 1;
+const newStream = (url = '', delay = '', delay2 = '') => ({ id: nextStream++, url, delay, delay2 });
+const newForm = () => ({ streams: [newStream()], actions: [newAction()] });
+/** Put links into a match's rows: into its empty rows first, then as new rows. */
+function addStreams(form, urls) {
+  for (const url of urls) {
+    const empty = form.streams.find((stream) => !stream.url.trim());
+    if (empty) empty.url = url;
+    else form.streams.push(newStream(url));
+  }
+}
+const forms = ref(Array.from({ length: MATCHES }, newForm));
+const match = ref(0); // which match's form is on the screen
+// The form on the screen. The rest of the page reads and writes these two, whichever match it is.
+const timerStreamRows = computed(() => forms.value[match.value].streams);
+const timerActions = computed({ get: () => forms.value[match.value].actions, set: (list) => { forms.value[match.value].actions = list; } });
 const timerBefore = ref(TIMER_BEFORE);
 const timerAfter = ref(TIMER_AFTER);
 const timerError = ref('');
@@ -330,72 +364,149 @@ const readerInstalled = ref(true);
 try {
   const kept = JSON.parse(localStorage.getItem(TIMER_DRAFT) ?? 'null');
   if (kept && typeof kept === 'object') {
-    if (typeof kept.links === 'string') timerLinks.value = kept.links;
-    if (Array.isArray(kept.actions) && kept.actions.length > 0) {
-      timerActions.value = kept.actions.slice(0, MAX_TIMER_ACTIONS).map((action) => ({
-        id: nextAction++, time: String(action?.time ?? ''), half: ['first', 'second'].includes(action?.half) ? action.half : 'auto', label: String(action?.label ?? ''),
-        own: Object.fromEntries(Object.entries(action?.own && typeof action.own === 'object' ? action.own : {}).map(([url, text]) => [url, String(text ?? '')])),
-      }));
-    }
+    const read = (one) => {
+      const form = newForm();
+      // A draft kept when the links were one box of text has `links`; each becomes a row.
+      const rows = Array.isArray(one?.streams) ? one.streams.map((stream) => [String(stream?.url ?? ''), String(stream?.delay ?? ''), String(stream?.delay2 ?? '')])
+        : typeof one?.links === 'string' ? one.links.split(/\s+/).filter(Boolean).map((url) => [url, '', '']) : [];
+      if (rows.length > 0) form.streams = rows.slice(0, MAX_TIMER_STREAMS * 2).map(([url, delay, delay2]) => newStream(url, delay, delay2));
+      if (Array.isArray(one?.actions) && one.actions.length > 0) {
+        form.actions = one.actions.slice(0, MAX_TIMER_ACTIONS).map((action) => ({
+          id: nextAction++, time: String(action?.time ?? ''), half: ['first', 'second'].includes(action?.half) ? action.half : 'auto', label: String(action?.label ?? ''),
+          own: Object.fromEntries(Object.entries(action?.own && typeof action.own === 'object' ? action.own : {}).map(([url, text]) => [url, String(text ?? '')])),
+        }));
+      }
+      return form;
+    };
+    // A draft kept before there were two matches is the first match's.
+    const several = Array.isArray(kept.matches) ? kept.matches : [kept];
+    forms.value = Array.from({ length: MATCHES }, (_, index) => read(several[index]));
+    if (Number.isInteger(kept.match) && kept.match >= 0 && kept.match < MATCHES) match.value = kept.match;
     if (Number.isFinite(kept.before)) timerBefore.value = kept.before;
     if (Number.isFinite(kept.after)) timerAfter.value = kept.after;
   }
 } catch {
   // No storage here, or not what this page wrote: the form starts empty.
 }
-watch([timerLinks, timerActions, timerBefore, timerAfter], () => {
+watch([forms, match, timerBefore, timerAfter], () => {
   try {
     localStorage.setItem(TIMER_DRAFT, JSON.stringify({
-      links: timerLinks.value, actions: timerActions.value.map(({ time, half, label, own }) => ({ time, half, label, own })), before: timerBefore.value, after: timerAfter.value,
+      matches: forms.value.map((form) => ({ streams: form.streams.map(({ url, delay, delay2 }) => ({ url, delay, delay2 })), actions: form.actions.map(({ time, half, label, own }) => ({ time, half, label, own })) })),
+      match: match.value, before: timerBefore.value, after: timerAfter.value,
     }));
   } catch {
     // Not kept; it still applies to this request.
   }
 }, { deep: true });
 
-// Every link, checked as the engine will check it. Links may stand one on a line or with spaces between.
-const timerStreams = computed(() => timerLinks.value.split(/\s+/).filter(Boolean).map((text, index) => {
+/** The streams a match's rows name, each once; a link that cannot be read is left out. */
+const urlsIn = (form) => [...new Set(form.streams.flatMap((stream) => {
   try {
-    return { url: videoLink(text).url, error: '' };
+    return stream.url.trim() ? [videoLink(stream.url.trim()).url] : [];
+  } catch {
+    return [];
+  }
+}))];
+/** Which match a stream belongs to, by its link: 0 or 1, or -1 when it is in neither match's links. */
+const matchOf = (url) => forms.value.findIndex((form) => urlsIn(form).includes(url));
+/** How many streams each match has, for its button. */
+const matchStreams = computed(() => forms.value.map((form) => urlsIn(form).length));
+/** The streams of the matches that are not on the screen. */
+const otherUrls = computed(() => forms.value.flatMap((form, index) => (index === match.value ? [] : urlsIn(form))));
+
+// Every row, checked as the engine will check it: its link, and its timer's seconds from the match clock.
+const DELAY_REACH = 600;
+const timerStreams = computed(() => timerStreamRows.value.map((row, index) => {
+  const text = row.url.trim();
+  const [typed, typed2] = [String(row.delay ?? '').trim(), String(row.delay2 ?? '').trim()];
+  const first = typed === '' ? 0 : Number(typed);
+  // The second half's seconds are the first half's unless they were typed.
+  const second = typed2 === '' ? first : Number(typed2);
+  const fits = (seconds) => Number.isFinite(seconds) && Math.abs(seconds) <= DELAY_REACH;
+  const delayError = fits(first) && fits(second) ? '' : `Stream ${index + 1}: give the seconds as a number between -${DELAY_REACH} and ${DELAY_REACH}.`;
+  const delay = delayError ? { first: 0, second: 0 } : { first: Math.round(first), second: Math.round(second) };
+  if (!text) return { id: row.id, url: null, delay, empty: true, error: typed === '' && typed2 === '' ? '' : `Stream ${index + 1}: paste its link.` };
+  try {
+    return { id: row.id, url: videoLink(text).url, delay, empty: false, error: delayError };
   } catch (e) {
-    return { url: null, error: `Link ${index + 1}: ${e.message}` };
+    return { id: row.id, url: null, delay, empty: false, error: `Stream ${index + 1}: ${e.message}` };
   }
 }));
 // The same stream pasted twice is fetched once.
 const timerUrls = computed(() => [...new Set(timerStreams.value.filter((stream) => stream.url).map((stream) => stream.url))]);
+/** Each stream's seconds from the match clock in each half, by its link: the first row's, when a stream stands twice. */
+const timerDelays = computed(() => Object.fromEntries(timerStreams.value.filter((stream) => stream.url).reverse().map((stream) => [stream.url, stream.delay])));
+function addStreamRow() {
+  timerStreamRows.value.push(newStream());
+}
+function removeStreamRow(index) {
+  timerStreamRows.value.splice(index, 1);
+  if (timerStreamRows.value.length === 0) timerStreamRows.value.push(newStream());
+}
+/** Several links pasted into one row go a row each, so a list copied from elsewhere still works. */
+function pasteStreams(event, index) {
+  const pasted = (event.clipboardData?.getData('text') ?? '').split(/\s+/).filter(Boolean);
+  if (pasted.length < 2) return; // one link: pasted into the box as usual
+  event.preventDefault();
+  const rows = timerStreamRows.value;
+  if (!rows[index].url.trim()) rows[index].url = pasted.shift();
+  addStreams(forms.value[match.value], pasted);
+}
 // Every action, with its time read and its half settled. A row left empty is not an action.
 const timerRows = computed(() => timerActions.value.map((action) => {
   const empty = !action.time.trim() && !action.label.trim();
   if (!action.time.trim()) return { ...action, empty, seconds: null, settled: null, error: empty ? '' : 'Give the time of this action on the match clock, such as 21:08.' };
   try {
-    const seconds = parseMatchTime(action.time);
-    const settled = action.half === 'auto' ? halfOf(seconds) : action.half;
-    return { ...action, empty, seconds, settled, error: halfProblem(seconds, settled) };
+    // Added time typed as football writes it ("45+2") says its half itself, whatever the list says.
+    const typed = parseTypedTime(action.time);
+    const { seconds } = typed;
+    const settled = typed.half ?? (action.half === 'auto' ? halfOf(seconds) : action.half);
+    return { ...action, empty, seconds, settled, saidHalf: typed.half, error: halfProblem(seconds, settled) };
   } catch (e) {
     return { ...action, empty, seconds: null, settled: null, error: e.message };
   }
 }));
-// Each stream's own time for each action, read; empty means the action's own time.
+// Each stream's own time for each action: the time typed for it under the action, or else the
+// action's time moved by the stream's seconds from the match clock, or else none (the action's time).
+// `typed` says which, and `from` is what the stream's seconds alone would give, for the box's hint.
 const timerOwn = computed(() => timerRows.value.map((row) => timerUrls.value.map((url) => {
   const text = (row.own?.[url] ?? '').trim();
-  if (!text) return { url, text, seconds: null, error: '' };
+  // The seconds of the half the action is in.
+  const delay = timerDelays.value[url]?.[row.settled === 'second' ? 'second' : 'first'] ?? 0;
+  const from = row.seconds !== null && delay !== 0 ? row.seconds + delay : null;
+  if (!text) {
+    if (from === null) return { url, text, typed: false, from, seconds: null, error: '' };
+    if (from < 0) return { url, text, typed: false, from: null, seconds: null, error: `${-delay} s before ${formatMatchTime(row.seconds)} is before the kickoff.` };
+    return { url, text, typed: false, from, seconds: from, error: row.settled ? halfProblem(from, row.settled) : '' };
+  }
   try {
-    const seconds = parseMatchTime(text);
-    return { url, text, seconds, error: row.settled ? halfProblem(seconds, row.settled) : '' };
+    const { seconds } = parseTypedTime(text);
+    return { url, text, typed: true, from, seconds, error: row.settled ? halfProblem(seconds, row.settled) : '' };
   } catch (e) {
-    return { url, text, seconds: null, error: e.message };
+    return { url, text, typed: true, from, seconds: null, error: e.message };
   }
 })));
+/** The channel of a stream that is or was recorded here, or nothing. */
+const streamChannel = (url) => recordings.value.find((one) => one.url === url)?.channel ?? '';
 /** What to call a stream in the boxes for its own time: its channel when it is being recorded, else its link. */
 const streamName = (url) => recordings.value.find((one) => one.url === url)?.channel ?? url.replace('https://', '').replace('www.', '');
-const ownCount = (index) => timerOwn.value[index]?.filter((one) => one.seconds !== null).length ?? 0;
+const ownCount = (index) => timerOwn.value[index]?.filter((one) => one.typed && one.seconds !== null).length ?? 0;
 const timerAsked = computed(() => timerRows.value.filter((row) => !row.empty));
 // One clip for each action from each stream.
 const timerCount = computed(() => timerUrls.value.length * timerAsked.value.length);
 const timerSecondsOk = computed(() => Number.isFinite(timerBefore.value) && timerBefore.value >= 0 && timerBefore.value <= 120 && Number.isFinite(timerAfter.value) && timerAfter.value >= 1 && timerAfter.value <= 120);
 const timerJobs = computed(() => jobs.list.filter((job) => job.kind === 'timer-clips'));
-const timerRunning = computed(() => timerJobs.value.find(isActive));
-const lastTimer = computed(() => timerRunning.value ?? timerJobs.value.at(-1));
+// Which match a request was made for: by the tab that made it, while it runs; afterwards by its
+// streams, which are in one match's links or the other's. A request nobody here knows is shown
+// with whichever match is on the screen, as before there were two.
+const startedFor = reactive({});
+function ofThisMatch(job) {
+  if (startedFor[job.id] !== undefined) return startedFor[job.id] === match.value;
+  const urls = job.result?.streams?.map((stream) => stream.url) ?? [];
+  return urls.length === 0 || urls.some((url) => timerUrls.value.includes(url)) || !urls.some((url) => otherUrls.value.includes(url));
+}
+const timerRunning = computed(() => timerJobs.value.find((job) => isActive(job) && ofThisMatch(job)));
+const lastTimer = computed(() => timerRunning.value ?? timerJobs.value.filter(ofThisMatch).at(-1));
 const timerReady = computed(() => installed.value && readerInstalled.value && channels.value.length > 0
   && timerUrls.value.length > 0 && timerUrls.value.length <= MAX_TIMER_STREAMS && timerStreams.value.every((stream) => !stream.error)
   && timerAsked.value.length > 0 && timerAsked.value.every((row) => !row.error)
@@ -410,7 +521,7 @@ function removeAction(index) {
   if (timerActions.value.length === 0) timerActions.value.push(newAction());
 }
 function clearTimerForm() {
-  timerLinks.value = '';
+  forms.value[match.value].streams = [newStream()];
   timerActions.value = [newAction()];
   timerError.value = '';
 }
@@ -425,6 +536,7 @@ async function getTimerClips() {
       }),
       before: timerBefore.value, after: timerAfter.value,
     });
+    startedFor[job.id] = match.value;
     await track(job).catch(() => {});
   } catch (e) {
     timerError.value = e.message;
@@ -439,6 +551,7 @@ async function askSkippedAgain() {
   const { actions, before, after } = lastTimer.value.result;
   try {
     const job = await api.clipsAtMatchTimes({ urls: skippedStreams.value.map((stream) => stream.url), actions, before, after });
+    startedFor[job.id] = match.value;
     await track(job).catch(() => {});
   } catch (e) {
     timerError.value = e.message;
@@ -570,7 +683,18 @@ async function stopTimerClips() {
         in a format that can be read while it is still being written, which the browser does not play. The clips cut from
         them do go into your videos.
       </p>
-      <label for="rec-links">Links to the live streams, one on each line</label>
+      <!-- The same two matches as in "Clips at a match time" below: one switch, shown in both panels. -->
+      <div class="row middle matches" role="tablist" aria-label="Which match">
+        <button
+          v-for="(count, index) in matchStreams" :key="index" class="fixed" :class="{ primary: match === index }"
+          role="tab" :aria-selected="match === index" @click="match = index"
+        >
+          Match {{ index + 1 }}{{ count ? ` · ${count} ${count === 1 ? 'stream' : 'streams'}` : '' }}
+        </button>
+        <span class="muted">For two matches at the same time: what you record here for a match goes into that match's clips form below by itself.</span>
+      </div>
+
+      <label for="rec-links">Links to the live streams of match {{ match + 1 }}, one on each line</label>
       <textarea
         id="rec-links" v-model="recordLinks" rows="3" autocomplete="off" spellcheck="false"
         placeholder="https://www.youtube.com/watch?v=...&#10;https://www.youtube.com/watch?v=..."
@@ -593,6 +717,7 @@ async function stopTimerClips() {
           <div class="row middle">
             <span v-if="one.status === 'recording'" class="chip good fixed"><span class="spinner" aria-hidden="true" /> recording</span>
             <span v-else class="chip fixed" :class="one.why === 'failed' || one.why === 'disk' || one.why === 'closed' ? 'warn' : ''">ended: {{ WHY[one.why] ?? 'it ended' }}</span>
+            <span v-if="matchOf(one.url) !== -1" class="chip fixed">Match {{ matchOf(one.url) + 1 }}</span>
             <strong class="fixed">{{ one.channel }}</strong>
             <span class="muted title">{{ one.title }}</span>
             <span class="muted fixed numbers">{{ recordedFor(one) }} · {{ sizeOf(one.bytes) }}</span>
@@ -624,12 +749,47 @@ async function stopTimerClips() {
         open this page again.
       </p>
 
-      <label for="tc-links">Links to the streams, one on each line</label>
-      <textarea
-        id="tc-links" v-model="timerLinks" rows="4" autocomplete="off" spellcheck="false"
-        placeholder="https://www.youtube.com/watch?v=...&#10;https://www.youtube.com/watch?v=..."
-      />
-      <p v-for="stream in timerStreams.filter((one) => one.error)" :key="stream.error" class="error" role="alert">{{ stream.error }}</p>
+      <!-- Two matches played at the same time: each has its own links, actions and result. -->
+      <div class="row middle matches" role="tablist" aria-label="Which match">
+        <button
+          v-for="(count, index) in matchStreams" :key="index" class="fixed" :class="{ primary: match === index }"
+          role="tab" :aria-selected="match === index" @click="match = index"
+        >
+          Match {{ index + 1 }}{{ count ? ` · ${count} ${count === 1 ? 'stream' : 'streams'}` : '' }}
+        </button>
+        <span class="muted">For two matches at the same time: each has its own links, actions and result. The same switch as in "Record live streams" above.</span>
+      </div>
+
+      <!-- One row for each stream: its link, and its timer's seconds from the match clock. -->
+      <div v-for="(row, index) in timerStreamRows" :key="row.id" class="stream-row">
+        <div class="row">
+          <div class="wide">
+            <label :for="`tc-link-${row.id}`">Stream {{ index + 1 }} of match {{ match + 1 }}{{ timerStreams[index]?.url && streamChannel(timerStreams[index].url) ? `: ${streamChannel(timerStreams[index].url)}` : '' }}</label>
+            <input
+              :id="`tc-link-${row.id}`" v-model="row.url" type="text" autocomplete="off" spellcheck="false"
+              placeholder="https://www.youtube.com/watch?v=..." @paste="pasteStreams($event, index)"
+            />
+          </div>
+          <div class="delay">
+            <label :for="`tc-delay-${row.id}`">Timer late by, 1st half (s)</label>
+            <input :id="`tc-delay-${row.id}`" v-model="row.delay" type="number" step="1" :min="-DELAY_REACH" :max="DELAY_REACH" placeholder="0" class="numbers" />
+          </div>
+          <div class="delay">
+            <label :for="`tc-delay2-${row.id}`">2nd half (s)</label>
+            <input :id="`tc-delay2-${row.id}`" v-model="row.delay2" type="number" step="1" :min="-DELAY_REACH" :max="DELAY_REACH" :placeholder="String(row.delay ?? '').trim() === '' ? '0' : `${row.delay} (as the 1st)`" class="numbers" />
+          </div>
+          <button class="fixed small icon-only go" :aria-label="`Remove stream ${index + 1}`" title="Remove this stream" @click="removeStreamRow(index)"><Icon name="cross" /></button>
+        </div>
+        <p v-if="timerStreams[index]?.error" class="error" role="alert">{{ timerStreams[index].error }}</p>
+      </div>
+      <p class="hint">
+        “Late by”: when a streamer reacts to a goal at 11:35 while <strong>their</strong> timer shows 12:10, type 35. Their clip
+        of every action is then cut 35 seconds later than the time you give below. Type a minus number for a streamer who
+        reacts before their timer shows the time, and leave it empty when their timer is right. The second box is for a
+        streamer whose timer is different after the break: left empty, the second half takes the first half's seconds;
+        type 0 there when only the first half is late. Several links pasted at once go a row each.
+      </p>
+      <p class="after"><button class="small" :disabled="timerStreamRows.length >= MAX_TIMER_STREAMS * 2" @click="addStreamRow"><Icon name="plus" /> Add a stream</button></p>
       <p v-if="timerUrls.length > MAX_TIMER_STREAMS" class="error" role="alert">At most {{ MAX_TIMER_STREAMS }} streams at a time; there are {{ timerUrls.length }}.</p>
       <p v-else-if="timerUrls.length" class="muted length">{{ timerUrls.length }} {{ timerUrls.length === 1 ? 'stream' : 'streams' }}</p>
       <p v-if="recordings.length" class="after"><button class="small" @click="useRecorded"><Icon name="plus" /> Use the streams {{ recordingNow.length ? 'being recorded' : 'that were recorded' }}</button></p>
@@ -638,7 +798,7 @@ async function stopTimerClips() {
         <div class="row">
           <div class="narrow">
             <label :for="`tc-time-${action.id}`">Time on the match clock</label>
-            <input :id="`tc-time-${action.id}`" v-model="timerActions[index].time" type="text" placeholder="21:08" class="numbers" autocomplete="off" />
+            <input :id="`tc-time-${action.id}`" v-model="timerActions[index].time" type="text" placeholder="21:08 or 45+2:10" class="numbers" autocomplete="off" />
           </div>
           <div class="half">
             <label :for="`tc-half-${action.id}`">Half</label>
@@ -655,25 +815,37 @@ async function stopTimerClips() {
           <button class="fixed small icon-only go" :aria-label="`Remove action ${index + 1}`" title="Remove this action" @click="removeAction(index)"><Icon name="cross" /></button>
         </div>
         <p v-if="action.error" class="error" role="alert">{{ action.error }}</p>
-        <p v-else-if="action.half === 'auto' && action.seconds !== null && action.seconds >= HALF_TIME && action.seconds < HALF_TIME + 600" class="hint">
-          {{ formatMatchTime(action.seconds) }} is taken as the second half. If it was in the time added to the first half, choose “1st half”.
+        <p v-else-if="action.saidHalf" class="hint">
+          Added time of the {{ action.saidHalf === 'first' ? '1st' : '2nd' }} half: {{ formatMatchTime(action.seconds) }} on a clock that runs on.
         </p>
-        <details v-if="timerUrls.length" class="own" :open="ownCount(index) > 0">
-          <summary>Each streamer's own time{{ ownCount(index) ? ` (${ownCount(index)} set)` : '' }}</summary>
+        <p v-else-if="action.seconds !== null && action.time.includes('+')" class="hint">
+          That is {{ formatMatchTime(action.seconds) }} on the match clock, in the {{ action.settled === 'first' ? '1st' : '2nd' }} half.
+        </p>
+        <p v-else-if="action.half === 'auto' && action.seconds !== null && action.seconds >= HALF_TIME && action.seconds < HALF_TIME + 600" class="hint">
+          {{ formatMatchTime(action.seconds) }} is taken as the <strong>second half</strong>.
+          <button class="small" @click="timerActions[index].half = 'first'">It was added time of the 1st half</button>
+          (or type it as 45+{{ Math.floor((action.seconds - HALF_TIME) / 60) }}:{{ String(action.seconds % 60).padStart(2, '0') }})
+        </p>
+        <p v-else-if="action.half === 'first' && action.seconds !== null && action.seconds >= HALF_TIME" class="hint">
+          {{ formatMatchTime(action.seconds) }} in the time added to the 1st half.
+          <button class="small" @click="timerActions[index].half = 'auto'">No, it is the 2nd half</button>
+        </p>
+        <details v-if="timerUrls.length" class="own" :open="ownCount(index) > 0 || timerOwn[index]?.some((one) => one.error)">
+          <summary>Each streamer's own time for this action{{ ownCount(index) ? ` (${ownCount(index)} set)` : '' }}</summary>
           <p class="hint">
-            For a streamer whose timer is not in step with what they watch: the time on <strong>their</strong> timer when the
-            action happens for them (they react at 11:45 to a goal at 11:15: type 11:45). Empty: {{ action.seconds !== null ? formatMatchTime(action.seconds) : 'the time above' }}.
+            Only for an action where a streamer's timer is somewhere else than their “late by” seconds say: the time on
+            <strong>their</strong> timer when it happens for them. Empty: the time above, moved by that stream's seconds (shown in each box).
           </p>
           <div v-for="one in timerOwn[index]" :key="one.url" class="own-row">
             <label :for="`tc-own-${action.id}-${one.url}`" class="own-name">{{ streamName(one.url) }}</label>
-            <input :id="`tc-own-${action.id}-${one.url}`" v-model="timerActions[index].own[one.url]" type="text" :placeholder="action.seconds !== null ? formatMatchTime(action.seconds) : '21:08'" class="numbers" autocomplete="off" />
+            <input :id="`tc-own-${action.id}-${one.url}`" v-model="timerActions[index].own[one.url]" type="text" :placeholder="one.from !== null ? formatMatchTime(one.from) : action.seconds !== null ? formatMatchTime(action.seconds) : '21:08'" class="numbers" autocomplete="off" />
             <span v-if="one.error" class="error">{{ one.error }}</span>
           </div>
         </details>
       </div>
       <div class="row middle actions-end">
         <button class="fixed" :disabled="timerActions.length >= MAX_TIMER_ACTIONS" @click="addAction"><Icon name="plus" /> Add an action</button>
-        <button class="fixed" :disabled="!timerLinks && timerRows.every((row) => row.empty)" @click="clearTimerForm">Clear the form</button>
+        <button class="fixed" :disabled="timerStreams.every((stream) => stream.empty) && timerRows.every((row) => row.empty)" @click="clearTimerForm">Clear match {{ match + 1 }}</button>
         <span />
         <button class="fixed primary" :disabled="!timerReady" @click="getTimerClips">
           <Icon name="download" /> {{ timerCount ? `Get ${timerCount} ${timerCount === 1 ? 'clip' : 'clips'}` : 'Get the clips' }}
@@ -682,7 +854,7 @@ async function stopTimerClips() {
       <p class="hint">
         Your text goes in front of the name the tool gives each file, so all the clips of one action start alike:
         <code>{{ fileLabel(timerAsked[0]?.label ?? '') || '10' }} channel_videoid_45m33s-46m03s.mp4</code>. Letters and digits are kept, anything else becomes a dash.
-        What you type here is kept in this browser until you clear it, so a reload does not lose it.
+        What you type here, for both matches, is kept in this browser until you clear it, so a reload does not lose it.
       </p>
       <details class="more">
         <summary>Seconds before and after</summary>
@@ -895,6 +1067,9 @@ async function stopTimerClips() {
 summary { cursor: pointer; font-weight: 600; }
 .names { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 /* Clips at a match time: one row for each action, and the result stream by stream. */
+.matches { gap: 8px; margin-bottom: 12px; }
+.stream-row { margin-top: 8px; }
+.stream-row .delay { flex: 0 0 170px; }
 .action { margin-top: 12px; }
 .own { margin-top: 6px; }
 .own-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }

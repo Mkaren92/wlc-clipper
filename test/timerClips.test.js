@@ -9,7 +9,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { run } from '../src/run.js';
 import { parseSources } from '../src/sources.js';
-import { agreedOffset, formatMatchTime, halfOf, halfProblem, parseMatchTime } from '../src/timer/matchTime.js';
+import { agreedOffset, formatMatchTime, halfOf, halfProblem, parseMatchTime, parseTypedTime } from '../src/timer/matchTime.js';
 import { boxAround, changingDigit, timerReader, timerValue, timerWords } from '../src/timer/read.js';
 import { checkTimerRequest, clipsAtMatchTimes } from '../src/timer/timerClips.js';
 
@@ -23,6 +23,21 @@ describe('a time on the match clock', () => {
     for (const wrong of ['', '21', '21:8', '21:60', '1:02:03', 'half time', '999:00']) {
       expect(() => parseMatchTime(wrong), wrong).toThrow(/not a time on the match clock/);
     }
+  });
+
+  it('is read as football writes added time too, which says its half', () => {
+    expect(parseTypedTime('21:08')).toEqual({ seconds: 1268, half: null });
+    expect(parseTypedTime('47:00')).toEqual({ seconds: 2820, half: null });
+    // 45+2 is 47:00 on a clock that runs on, and it is the first half whatever 47:00 would be taken for.
+    expect(parseTypedTime('45+2')).toEqual({ seconds: 2820, half: 'first' });
+    expect(parseTypedTime(' 45 + 1:40 ')).toEqual({ seconds: 2800, half: 'first' });
+    expect(parseTypedTime('90+3')).toEqual({ seconds: 5580, half: 'second' });
+    expect(parseTypedTime('90+2:15')).toEqual({ seconds: 5535, half: 'second' });
+    expect(halfProblem(parseTypedTime('45+2').seconds, 'first')).toBe('');
+    // Any minute can have time added to it; only 45 and 90 say the half.
+    expect(parseTypedTime('77+2:31')).toEqual({ seconds: 79 * 60 + 31, half: null });
+    expect(parseTypedTime('44+2')).toEqual({ seconds: 46 * 60, half: null });
+    for (const wrong of ['45+', '45+2:7', '45+2:60', '45+30', '+2', '90+3:00:00', '45:10+2', '149+5']) expect(() => parseTypedTime(wrong), wrong).toThrow(/not a time on the match clock/);
   });
 
   it('belongs to the second half from 45:00, unless the owner says it was added to the first', () => {
@@ -387,7 +402,7 @@ describe('clips at match times', () => {
     const ask = (more) => clipsAtMatchTimes({ urls: [link(A)], actions: [goals[0]], sources, outDir: path.join(dir, 'never'), downloader, reader, ...more });
     await expect(ask({ urls: [] })).rejects.toThrow(/at least one stream/);
     await expect(ask({ urls: [link(A), 'https://example.com/watch?v=x'] })).rejects.toThrow(/^Stream 2: /);
-    await expect(ask({ urls: Array.from({ length: 16 }, (_, n) => link(`aaaaaaaaa${String(n).padStart(2, '0')}`)) })).rejects.toThrow(/At most 15 streams/);
+    await expect(ask({ urls: Array.from({ length: 21 }, (_, n) => link(`aaaaaaaaa${String(n).padStart(2, '0')}`)) })).rejects.toThrow(/At most 20 streams/);
     await expect(ask({ actions: [] })).rejects.toThrow(/at least one action/);
     await expect(ask({ actions: [{ time: 1268, half: 'second' }] })).rejects.toThrow(/Action 1: 21:08 cannot be in the second half/);
     await expect(ask({ actions: [{ time: 1268, half: 'both' }] })).rejects.toThrow(/which half/);

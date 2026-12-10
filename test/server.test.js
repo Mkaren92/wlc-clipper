@@ -674,7 +674,7 @@ describe('sources and fetching', () => {
 
   it('records a live stream beside the jobs: started, listed, stopped and removed by name', async () => {
     const start = (body, headers) => api('/api/recordings', { method: 'POST', body, headers });
-    expect((await api('/api/recordings')).data).toEqual({ recordings: [], max: 15, maxSeconds: 3 * 3600 });
+    expect((await api('/api/recordings')).data).toEqual({ recordings: [], max: 20, maxSeconds: 3 * 3600 });
     expect((await start({})).status).toBe(400);
     expect((await start({ url: link, anything: true })).status).toBe(400);
     expect((await start({ url: 'https://example.com/video' })).status).toBe(400);

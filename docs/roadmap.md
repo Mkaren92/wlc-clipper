@@ -64,7 +64,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-697 tests pass (on the home PC on 2026-12-10, Linux under WSL, ffmpeg 4.4.2, Tesseract 4.1.1). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in). Four of them read a timer off a generated video with Tesseract and are skipped on a PC without it.
+698 tests pass (on the work PC on 2026-12-10, Linux, ffmpeg 4.4.2, Tesseract 4.1.1). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in). Four of them read a timer off a generated video with Tesseract and are skipped on a PC without it.
 
 ## Waiting on the owner
 
@@ -111,6 +111,8 @@ Found at the first match recorded live, on the home PC on 2026-12-02:
 
 ## Not verified
 
+- A stream's seconds from the match clock, and a row for each stream (2026-12-10), on a real stream: driven in Chrome on a scratch dashboard with stand-ins only, and its look was not seen.
+- Two matches in "Record live streams" and "Clips at a match time", and twenty recordings (2026-12-10). The two panels were driven in Chrome on a scratch dashboard with a stand-in downloader (its look was not seen: the screenshot timed out); twenty streams at once were not tried, and twelve already left two recordings behind and one with picture and sound apart.
 - Each streamer's own time for an action (2026-12-10), on a real stream. Held by a test with stand-in streams, and the page was driven in a hidden Chrome on a scratch dashboard; the owner has not used it yet.
 
 - A fragmented video (many downloaded videos are) read from the middle anywhere but as a second video: a cut on the cutting screen, or a compilation video with a start typed, could lose seconds of picture as the goal video did on 2026-12-09. Not seen there; not checked.

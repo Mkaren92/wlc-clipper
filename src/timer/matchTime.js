@@ -12,7 +12,7 @@ export const SURELY_SECOND = 60 * 60;
 /** The longest time a match timer can show here: extra time and what is added to it. */
 export const MAX_MATCH_SECONDS = 150 * 60;
 /** How many streams and how many actions one request may hold. */
-export const MAX_TIMER_STREAMS = 15;
+export const MAX_TIMER_STREAMS = 20;
 export const MAX_TIMER_ACTIONS = 20;
 /** A clip starts this long before the action's time and ends this long after (the owner's choice, 2026-11-29). */
 export const TIMER_BEFORE = 5;
@@ -31,6 +31,28 @@ export function parseMatchTime(text) {
     throw new Error(`"${String(text ?? '').trim()}" is not a time on the match clock. Write minutes and seconds, such as 21:08 or 68:55.`);
   }
   return seconds;
+}
+
+/**
+ * Read a time as the owner types it: a time on the match clock, or added time the way football
+ * writes it, "45+2" or "45+1:40" for the first half and "90+3" or "90+2:15" for the second
+ * (asked for on 2026-12-10: "45+2 ... if I paste 47:00 it will move to second half"). Added time
+ * says which half it is in; a plain time does not. 45+1:40 is 46:40 on a clock that runs on.
+ * Any other minute can have time added to it the same way ("77+2:31" is 79:31; the owner typed
+ * that the same day), and says nothing about the half.
+ *
+ * @param {unknown} text
+ * @returns {{ seconds: number, half: 'first' | 'second' | null }} `half` is null when the text does not say
+ */
+export function parseTypedTime(text) {
+  const typed = String(text ?? '').trim().replace(/\s+/g, '');
+  if (!typed.includes('+')) return { seconds: parseMatchTime(text), half: null };
+  const added = /^(\d{1,3})\+(\d{1,2})(?::([0-5]\d))?$/.exec(typed);
+  const seconds = added ? Number(added[1]) * 60 + Number(added[2]) * 60 + Number(added[3] ?? 0) : NaN;
+  if (!added || Number(added[2]) > 20 || seconds > MAX_MATCH_SECONDS) {
+    throw new Error(`"${typed}" is not a time on the match clock. Added time is written as 45+2 or 45+1:40: a minute, a plus, and up to 20 minutes more.`);
+  }
+  return { seconds, half: added[1] === '45' ? 'first' : added[1] === '90' ? 'second' : null };
 }
 
 /** @param {number} seconds @returns {string} "21:08" */

@@ -758,7 +758,7 @@ async function generate() {
                 </label>
                 <template v-if="item.goalBeside && !item.beside">
                   <span v-if="item.goalAt !== null" class="chip good fixed">goal marked at {{ item.goalAt.toFixed(2) }} s</span>
-                  <span v-else class="chip warn fixed">not marked: the timer's guess{{ goalGuess(item) === null ? '' : ` (${goalGuess(item).toFixed(1)} s)` }}, a second or three off</span>
+                  <span v-else class="chip fixed">goal at {{ goalGuess(item) === null ? '…' : `${goalGuess(item).toFixed(2)} s` }}: the usual place, 25 s before the clip's end</span>
                 </template>
                 <span />
               </div>
@@ -776,8 +776,15 @@ async function generate() {
                       <button class="fixed primary" @click="clipGoalHere(item)">The streamer sees the goal here</button>
                       <button class="small fixed" title="One frame earlier" @click="goalStep(item, -FRAME)">−1 frame</button>
                       <button class="small fixed" title="One frame later" @click="goalStep(item, FRAME)">+1 frame</button>
-                      <button class="small fixed" title="Show the marked moment, or the timer's guess, in the player" @click="clipGoalShow(item)">Go to the {{ item.goalAt === null ? 'guess' : 'mark' }}</button>
-                      <button v-if="item.goalAt !== null" class="small fixed" title="Forget the mark and use the timer's guess" @click="item.goalAt = null">Clear</button>
+                      <button class="small fixed" title="Show the goal's moment in the player" @click="clipGoalShow(item)">Go to the goal</button>
+                      <button v-if="item.goalAt !== null" class="small fixed" title="Forget the mark and use the usual place, 25 s before the clip's end" @click="item.goalAt = null">Back to the usual place</button>
+                      <!-- The goal's second in this clip, as a number: the usual place until it is marked or typed. -->
+                      <label :for="`clip-goal-${item.id}`" class="fixed inline">Goal at (s)</label>
+                      <input
+                        :id="`clip-goal-${item.id}`" class="fixed numbers goal-second" type="number" min="0" step="0.1"
+                        :value="(item.goalAt ?? goalGuess(item))?.toFixed(2) ?? ''"
+                        @change="item.goalAt = $event.target.value === '' ? null : Math.max(0, hundredth(Number($event.target.value)))"
+                      />
                       <span class="fixed muted numbers">now at {{ (goalNow[item.id] ?? 0).toFixed(2) }} s</span>
                     </div>
                     <p v-if="goalAbove[item.id].at === null" class="hint">Waiting for the goal's second on the card above.</p>
@@ -792,9 +799,10 @@ async function generate() {
                       <template v-else>It begins after the goal's video is over, so it is shown alone.</template>
                     </p>
                     <p class="hint">
-                      Play the clip and stop on the moment the streamer sees the goal (the first shout or jump), then press the
-                      button. The goal in the goal's video is put on that frame. Without a mark the tool uses the streamer's
-                      on-screen timer, which is a second or three away from his reaction.
+                      The goal is taken to be 25 s before the clip's end, where "Clips at a match time" puts it (the start
+                      of a clip is not exact, its end is). That is right when the clip was cut by the streamer's own timer,
+                      with their "late by" seconds. To move it, play the clip, stop where the streamer sees the goal and press
+                      the button, or type the second.
                     </p>
                   </div>
                 </div>
@@ -932,9 +940,8 @@ async function generate() {
                       {{ item.goal.after }} s after the goal. Then the streamer fills the screen.
                     </p>
                     <p class="hint">
-                      The player shows the part of the picture that will show. On each clip below, mark the moment the
-                      streamer sees the goal: until then the tool goes by the streamer's on-screen timer, which is a second
-                      or three away from his reaction.
+                      The player shows the part of the picture that will show. In each clip below the goal is taken to
+                      be 25 s before the clip's end; mark it on a clip only where the streamer reacts somewhere else.
                     </p>
                   </div>
                 </div>
@@ -1173,6 +1180,8 @@ async function generate() {
 .goal-side { flex: 1 1 320px; min-width: 0; }
 .goal-side .marks { align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .goal-side input[type='range'] { width: 100%; }
+.goal-side label.inline { margin: 0; }
+.goal-side input.goal-second { width: 90px; }
 .joined { display: flex; }
 .joined select { border-radius: var(--radius) 0 0 var(--radius); min-width: 0; }
 .joined button { flex: none; border-left: 0; border-radius: 0 var(--radius) var(--radius) 0; white-space: nowrap; }

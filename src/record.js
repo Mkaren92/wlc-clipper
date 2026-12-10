@@ -28,10 +28,10 @@ import { agreedSourceOf } from './sources.js';
 export const MAX_RECORD_SECONDS = 3 * 3600;
 /**
  * How many streams are recorded at once, at most. Eight until 2026-12-09, when the owner, who had
- * tried ten the evening before, asked for 15. Each is about 20 MB a minute, so 15 for two hours
- * is nearly 40 GB of disk.
+ * tried ten the evening before, asked for 15, and 20 the day after, for two matches played at the
+ * same time. Each is about 20 MB a minute, so 20 for two hours is nearly 50 GB of disk.
  */
-export const MAX_RECORDINGS = 15;
+export const MAX_RECORDINGS = 20;
 // A recording is not started with less free disk than this, and one that is running is ended
 // when less than STOP_FREE is left: 1080p came to about 21 MB a minute on 2026-11-30.
 const START_FREE = 4_000_000_000;
@@ -176,7 +176,7 @@ const stamp = (at) => {
 export function createRecorder({ dir, sources, downloader = ytDlp(), record = recordLive, freeSpace = diskFree, every = 30_000, stalled = STALLED, retryWaits = RETRY_WAITS, now = Date.now }) {
   /** What is being recorded now: id -> its state and how to stop it. */
   const live = new Map();
-  // One stream is asked about at a time, so fifteen started together do not all ask YouTube at once.
+  // One stream is asked about at a time, so twenty started together do not all ask YouTube at once.
   let asking = Promise.resolve();
   let watcher = null;
   // When the watch last looked at the recordings, to tell when the PC was asleep (see `watch`).
@@ -238,7 +238,11 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
             continue;
           }
         }
-      } else if (now() - Math.max(entry.grewAt, entry.wokeAt) > stalled) {
+      // Measured from when this look began, not from the clock now: a look that the PC fell
+      // asleep in the middle of goes on after waking, and by the clock every file it has not
+      // come to yet has stood still for the whole sleep. The next look sees the sleep and gives
+      // them their time (found on 2026-12-10: the sleep test failed on a busy PC for this).
+      } else if (at - Math.max(entry.grewAt, entry.wokeAt) > stalled) {
         end(entry, 'failed');
         continue;
       }
