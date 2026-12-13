@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { soundKindOf } from '../src/cards/config.js';
 import { saveCardPng, saveMatch } from '../src/cards/match.js';
 import { buildCompilation, creditLayout, creditSubtitles } from '../src/compilation/build.js';
-import { goalInClip, lineUpGoal } from '../src/compilation/goal.js';
+import { goalInClip, goalSourceOf, lineUpGoal } from '../src/compilation/goal.js';
 import { buildDescription, cardTitle, chapterProblem, chaptersOf, chapterTime, countHashtags, DEFAULT_POST, fansIn, matchStory, MAX_TAGS_LENGTH, MAX_TITLE_IDEAS, suggestHashtags, suggestTags, tagsLength, tagsOf, titleIdeas } from '../src/compilation/description.js';
 import { automaticSounds, CARD_KINDS, isSoundChoice, listSoundFiles, resolveSound, soundSeconds } from '../src/compilation/sounds.js';
 import { deleteCompilation, itemsAsRead, listCompilations, newCompilationId, parseTimeline, readTimeline, saveTimeline } from '../src/compilation/timeline.js';
@@ -551,11 +551,23 @@ describe('buildCompilation', () => {
     }, 60_000);
 
     it('works out where the two meet, and starts the clip later when the goal\'s video has too little before the goal', () => {
-      // A clip from "Clips at a match time" ends 25 s after the goal, however early it began.
+      // A clip found by the match timer (until 2026-12-13) ends 25 s after the goal, however early it began.
       expect(goalInClip({}, 30)).toBe(5);
+      // One made from the owner's mark says so in its name, and ends 20 s after the goal.
+      expect(goalInClip({ name: '1-0 papillon_pkStu8LFpq8_mark-h1-21m43s.mp4' }, 25.3)).toBe(5.3);
+      expect(goalInClip({ name: '1-0 papillon_pkStu8LFpq8_live-h1-21m43s.mp4' }, 30.3)).toBe(5.3);
       expect(goalInClip({ goalAt: null }, 32.4)).toBe(7.4);
       expect(goalInClip({ goalAt: 3 }, 32.4)).toBe(3);
       expect(goalInClip({}, 12)).toBe(0);
+      // A clip made from a mark since 2026-12-13 keeps the mark in its file: that is used as it is,
+      // unless the owner marked the goal on the Compilations page; a mark outside the clip is not.
+      const marked = '1-0 papillon_pkStu8LFpq8_mark-h1-21m43s.mp4';
+      expect(goalInClip({ name: marked }, 25.3, 5.12)).toBe(5.12);
+      expect(goalInClip({ name: marked, goalAt: 6 }, 25.3, 5.12)).toBe(6);
+      expect(goalInClip({ name: marked }, 25.3, 40)).toBe(5.3);
+      expect(goalInClip({ name: marked }, 25.3, null)).toBe(5.3);
+      expect([goalSourceOf({ name: marked }, 25.3, 5.12), goalSourceOf({ goalAt: 6 }, 25.3, 5.12), goalSourceOf({ name: marked }, 25.3, null)]).toEqual(['file', 'marked', 'usual']);
+      expect(lineUpGoal({ goal: { at: 8, after: 10 }, goalSeconds: 40, clip: { name: marked }, clipSeconds: 25.3, clipMark: 5.12 })).toMatchObject({ start: 0, from: 2.88, meet: 5.12 });
       const goal = { at: 8, after: 10 };
       // Enough before the goal: the goal's video starts 5 s before it, and the two meet 5 s in.
       expect(lineUpGoal({ goal, goalSeconds: 40, clip: {}, clipSeconds: 30 })).toEqual({ start: 0, later: 0, from: 3, to: 18, seconds: 15, meet: 5 });

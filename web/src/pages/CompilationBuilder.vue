@@ -4,7 +4,8 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { goalType, isIcon, minuteLabel, soundKindOf, THUMBNAIL_SIZE } from '../../../src/cards/config.js';
 import { matchScore, thumbnail } from '../../../src/cards/templates.js';
 import { COMBINE_SIZES, halves } from '../../../src/combine/layout.js';
-import { goalInClip, GOAL_SHOWN_AFTER, lineUpGoal } from '../../../src/compilation/goal.js';
+import { goalInClip, GOAL_SHOWN_AFTER, goalSourceOf, lineUpGoal } from '../../../src/compilation/goal.js';
+import { afterGoal } from '../../../src/marks/sums.js';
 import { buildDescription, chapterProblem, chaptersOf, countHashtags, creditsOf, fansIn, MAX_DESCRIPTION_BYTES, MAX_HASHTAGS, MAX_TAGS_LENGTH, MAX_TITLE, STANDING_POST, suggestHashtags, suggestTags, tagsLength, tagsOf, titleIdeas } from '../../../src/compilation/description.js';
 import { madeName } from '../../../src/fetchLink.js';
 import { api } from '../api.js';
@@ -39,6 +40,7 @@ const combinedNames = reactive({}); // a combination's id -> the name the owner 
 /** What a video is called on the page: a combined video by its combination's name, anything else by its file name. */
 const shownName = (folder, name) => (folder === 'combined' ? combinedNames[name] ?? name : name);
 const lengths = reactive({}); // "folder/name" -> seconds, for the running total
+const fileMarks = reactive({}); // "folder/name" -> the mark kept in a clip made from a mark, in seconds, or null
 const error = ref('');
 const note = ref('');
 const uploading = ref('');
@@ -143,7 +145,10 @@ async function remove(id) {
 async function learnLength(item) {
   if (lengths[key(item)] !== undefined) return;
   try {
-    lengths[key(item)] = (await api.videoInfo(item.library, item.name)).duration;
+    const info = await api.videoInfo(item.library, item.name);
+    // A clip made in "Mark goals by hand" carries the owner's mark: where its goal is.
+    fileMarks[key(item)] = typeof info.goalMark === 'number' ? info.goalMark : null;
+    lengths[key(item)] = info.duration;
   } catch {
     lengths[key(item)] = null; // the file is gone; Generate will say so
   }
@@ -261,9 +266,14 @@ function lined(item) {
   if (!goal || item.beside || item.goalBeside === false || goal.at === null) return null;
   const [clipSeconds, goalSeconds] = [lengths[key(item)], lengths[key(goal)]];
   if (typeof clipSeconds !== 'number' || typeof goalSeconds !== 'number') return null;
-  return lineUpGoal({ goal, goalSeconds, clip: item, clipSeconds });
+  return lineUpGoal({ goal, goalSeconds, clip: item, clipSeconds, clipMark: fileMarks[key(item)] ?? null });
 }
-const goalGuess = (item) => (typeof lengths[key(item)] === 'number' ? goalInClip({}, lengths[key(item)]) : null);
+/** Where the goal is in a clip when it is not marked on this page: the mark kept in the clip, or the usual place. */
+const goalGuess = (item) => (typeof lengths[key(item)] === 'number' ? goalInClip({ name: item.name }, lengths[key(item)], fileMarks[key(item)] ?? null) : null);
+/** Whether that comes from the mark kept in the clip ('file') or from counting back from its end ('usual'). */
+const guessSource = (item) => (typeof lengths[key(item)] === 'number' ? goalSourceOf({ name: item.name }, lengths[key(item)], fileMarks[key(item)] ?? null) : 'usual');
+/** How far before its end the usual place is, for the page to say (20 s for a clip made from a mark, 25 for older ones). */
+const usualAfter = (item) => afterGoal(item.name);
 /** How many videos a card's goal video goes beside. */
 function goalCount(card) {
   const items = current.value.items;
@@ -749,7 +759,8 @@ async function generate() {
               </div>
             </div>
             <!-- Under a card that has a goal's video: this clip gets it by itself, lined up on the goal.
-                 The timer only guesses where the streamer sees the goal; the owner marks it here. -->
+                 Where the streamer sees the goal: a mark made here, else the one the clip keeps from
+                 "Mark goals by hand", else a guess counted back from the clip's end. -->
             <div v-if="item.kind === 'video' && goalAbove[item.id]" class="beside">
               <div class="row middle">
                 <label class="check fixed">
@@ -758,13 +769,14 @@ async function generate() {
                 </label>
                 <template v-if="item.goalBeside && !item.beside">
                   <span v-if="item.goalAt !== null" class="chip good fixed">goal marked at {{ item.goalAt.toFixed(2) }} s</span>
-                  <span v-else class="chip fixed">goal at {{ goalGuess(item) === null ? '…' : `${goalGuess(item).toFixed(2)} s` }}: the usual place, 25 s before the clip's end</span>
+                  <span v-else-if="guessSource(item) === 'file'" class="chip good fixed">goal at {{ goalGuess(item).toFixed(2) }} s: where you marked it in "Mark goals by hand"</span>
+                  <span v-else class="chip fixed">goal at {{ goalGuess(item) === null ? '…' : `${goalGuess(item).toFixed(2)} s` }}: the usual place, {{ usualAfter(item) }} s before the clip's end</span>
                 </template>
                 <span />
               </div>
               <template v-if="item.goalBeside && !item.beside">
                 <div class="goal">
-                  <!-- The clip itself, opened on the timer's guess: stop where the streamer sees the goal. -->
+                  <!-- The clip itself, opened where its goal is taken to be: stop where the streamer sees the goal. -->
                   <video
                     :key="key(item)" :ref="(el) => { if (el) goalPlayers[item.id] = el; else delete goalPlayers[item.id]; }"
                     class="whole" :src="mediaUrl(item)" controls preload="metadata" playsinline
@@ -777,7 +789,13 @@ async function generate() {
                       <button class="small fixed" title="One frame earlier" @click="goalStep(item, -FRAME)">−1 frame</button>
                       <button class="small fixed" title="One frame later" @click="goalStep(item, FRAME)">+1 frame</button>
                       <button class="small fixed" title="Show the goal's moment in the player" @click="clipGoalShow(item)">Go to the goal</button>
-                      <button v-if="item.goalAt !== null" class="small fixed" title="Forget the mark and use the usual place, 25 s before the clip's end" @click="item.goalAt = null">Back to the usual place</button>
+                      <button
+                        v-if="item.goalAt !== null" class="small fixed"
+                        :title="guessSource(item) === 'file' ? 'Forget this mark and use where you marked the goal in &quot;Mark goals by hand&quot;' : `Forget the mark and use the usual place, ${usualAfter(item)} s before the clip's end`"
+                        @click="item.goalAt = null"
+                      >
+                        {{ guessSource(item) === 'file' ? 'Back to my first mark' : 'Back to the usual place' }}
+                      </button>
                       <!-- The goal's second in this clip, as a number: the usual place until it is marked or typed. -->
                       <label :for="`clip-goal-${item.id}`" class="fixed inline">Goal at (s)</label>
                       <input
@@ -798,11 +816,18 @@ async function generate() {
                       <template v-if="lined(item).seconds > 0">The goal's video is beside it for the first {{ clock(lined(item).seconds) }}.</template>
                       <template v-else>It begins after the goal's video is over, so it is shown alone.</template>
                     </p>
-                    <p class="hint">
-                      The goal is taken to be 25 s before the clip's end, where "Clips at a match time" puts it (the start
-                      of a clip is not exact, its end is). That is right when the clip was cut by the streamer's own timer,
-                      with their "late by" seconds. To move it, play the clip, stop where the streamer sees the goal and press
-                      the button, or type the second.
+                    <p v-if="item.goalAt !== null" class="hint">
+                      The goal is where you marked it here. To move it, play the clip, stop where the streamer sees the goal and
+                      press the button, or type the second.
+                    </p>
+                    <p v-else-if="guessSource(item) === 'file'" class="hint">
+                      The goal is where you marked it in "Mark goals by hand"; the clip keeps that mark. To move it, play the
+                      clip, stop where the streamer sees the goal and press the button, or type the second.
+                    </p>
+                    <p v-else class="hint">
+                      The goal is taken to be {{ usualAfter(item) }} s before the clip's end (the start of a clip is not exact,
+                      its end is). To move it, play the clip, stop where the streamer sees the goal and press the button, or
+                      type the second.
                     </p>
                   </div>
                 </div>

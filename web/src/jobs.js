@@ -19,7 +19,6 @@ const STEP_NAMES = {
   checking: 'checking the result',
   thinking: 'waiting for the AI service',
   listening: 'measuring where the voice gets loud',
-  timer: 'finding the match timer on the screen',
   uploading: 'sending the video to YouTube',
   thumbnail: 'setting the thumbnail',
 };
@@ -112,7 +111,8 @@ export function describe(job) {
     chat: `Fetching the chat of ${job.label}`,
     'chat-check': `Checking the chat moments of ${job.label}`,
     'chat-clips': `Getting ${job.label}`,
-    'timer-clips': `Getting ${job.label}`,
+    'mark-window': `Downloading ${job.label}`,
+    'mark-clip': `Cutting ${job.label}`,
     upload: `Uploading ${job.label} to YouTube`,
   }[job.kind] ?? job.label;
   if (job.status === 'queued') return `${what}: waiting for the job before it`;
@@ -145,6 +145,7 @@ export function describe(job) {
     'chat-clips': `${job.result?.clips?.filter((clip) => clip.name).length ?? 0} clips are in your videos${job.result?.words?.length ? `, ${job.result.matched} with your words` : ''}.`,
     'chat-check': job.result?.error ? `The chat check for ${job.label} did not work: ${job.result.error}` : `The chat moments of ${job.label} are checked.`,
     upload: `${job.label} is on YouTube, on ${job.result?.channelTitle}${job.result?.publishAt ? ', private until its publish time' : ` (${job.result?.privacy})`}.${job.result?.thumbnail === 'refused' ? ` Its thumbnail was not taken: ${job.result.thumbnailError}` : ''}`,
-    'timer-clips': `${job.result?.made ?? 0} of ${job.result?.asked ?? 0} clips at match times are in your videos.${job.result?.skipped ? ` ${job.result.skipped} ${job.result.skipped === 1 ? 'stream was' : 'streams were'} skipped as not ready yet: ask again for ${job.result.skipped === 1 ? 'it' : 'them'} later on the Download page.` : ''}`,
+    'mark-window': `${job.label} is ready to look through on the Download page.`,
+    'mark-clip': `${job.result?.name} is in your videos${job.result?.replaced ? ', in place of the one made before' : ''}.`,
   }[job.kind];
 }

@@ -1,5 +1,7 @@
 # Plan: clips while the match is still on
 
+> Since 2026-12-13 the clips are no longer found by the streamer's timer: "Clips at a match time" and `src/timer/`, named below, were replaced by "Mark goals by hand" (`src/marks/`; see `docs/decisions.md`).
+>
 > Status (2026-12-02): way A, recording each stream, was built on 2026-11-30 as "Record live streams" on the Download page (`src/record.js`; see the rules in `CLAUDE.md`). Way B was not built. What follows is the plan as written before that, kept for its reasoning and measurements.
 
 Written 2026-11-29, at the owner's request, after the streams of one match sat in YouTube's "still preparing" state (`post_live`), three of them for longer than the 45 minutes they were watched, while another channel had its reaction up 46 minutes after the match. Nothing here is built or chosen. Two ways are planned side by side, A (record each stream whole) and B (fetch each goal's part while the stream is live), so the owner can choose; a mix of the two is at the end.

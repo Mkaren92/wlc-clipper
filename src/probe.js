@@ -1,4 +1,5 @@
 import { access } from 'node:fs/promises';
+import { readGoalTag } from './marks/sums.js';
 import { run } from './run.js';
 
 /** @typedef {import('./types.js').VideoInfo} VideoInfo */
@@ -50,6 +51,7 @@ export function readProbeJson(file, data) {
   const sideways = Math.abs(readRotation(video)) % 180 === 90;
   const width = sideways ? video.height : video.width;
   const height = sideways ? video.width : video.height;
+  const goalMark = readGoalTag(data.format?.tags?.comment ?? data.format?.tags?.COMMENT);
 
   return {
     path: file,
@@ -59,6 +61,8 @@ export function readProbeJson(file, data) {
     duration,
     audioStreams: streams.filter((s) => s.codec_type === 'audio').length,
     isVertical: height > width,
+    // Only a clip made from a mark has one (src/marks/sums.js); other videos look as before.
+    ...(goalMark === null ? {} : { goalMark }),
   };
 }
 

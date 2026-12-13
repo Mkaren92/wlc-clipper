@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../server/app.js';
+import { MAX_RECORDINGS } from '../src/record.js';
 import { isStopped, run } from '../src/run.js';
 
 let dir;
@@ -96,8 +97,8 @@ beforeAll(async () => {
     ai: fakeAi,
     downloader: fakeDownloader,
     liveRecord: fakeRecord,
-    // Stands in for reading a match timer off the picture (Tesseract): it finds no timer anywhere.
-    timerReader: { isInstalled: async () => true, async* places() {}, read: async (file, { from, count }) => Array.from({ length: count }, (_, k) => ({ t: from + k, readings: [] })) },
+    // The pictures and pieces for marking goals go in the test's own folder, never the dashboard's.
+    marksDir: path.join(dir, 'marks-temp'),
     // Sync is tried against a repository in a folder, never GitHub, and only when a test asks.
     syncAnyAddress: true,
     // Stands in for fetching a picture: any address gives the test video's first frame as a picture.
@@ -526,7 +527,7 @@ describe('sources and fetching', () => {
   const source = (status) => [{ id: 'a', name: 'Agreed Channel', url: 'https://www.youtube.com/@agreed', status, note: '' }];
 
   it('keeps the sources list, and fetches only from a channel marked as agreed', async () => {
-    expect((await api('/api/sources')).data).toEqual({ sources: [], version: expect.any(String), pictures: {}, subscribers: {}, prefixes: {}, downloaderInstalled: true, timerReaderInstalled: true });
+    expect((await api('/api/sources')).data).toEqual({ sources: [], version: expect.any(String), pictures: {}, subscribers: {}, prefixes: {}, downloaderInstalled: true });
     expect((await api('/api/sources', { method: 'PUT', body: [{ id: 'a', name: 'X', url: 'https://example.com/@x' }] })).status).toBe(400);
 
     // Asked, but not agreed yet: the fetch is refused and nothing is written.
@@ -644,27 +645,44 @@ describe('sources and fetching', () => {
     await api('/api/sources', { method: 'PUT', body: [] });
   }, 60_000);
 
-  it('asks for clips at match times: checked before anything is queued, then one job for all the streams', async () => {
-    const ask = (body, headers) => api('/api/timer-clips', { method: 'POST', body, headers });
-    const goal = { time: 21 * 60 + 8, half: 'first', label: '10' };
-    // Said at once, not when the job's turn comes: no action, a link that is not a video's, a time in the wrong half, a made-up field.
-    expect((await ask({ urls: [link] })).status).toBe(400);
-    expect((await ask({ urls: ['https://example.com/video'], actions: [goal] })).data.error).toMatch(/^Stream 1: /);
-    expect((await ask({ urls: [link], actions: [{ ...goal, half: 'second' }] })).data.error).toMatch(/21:08 cannot be in the second half/);
-    expect((await ask({ urls: [link], actions: [goal], anything: true })).status).toBe(400);
-    expect((await ask({ urls: [link], actions: [goal] }, { Origin: 'https://example.com' })).status).toBe(403);
-    expect((await api('/api/jobs')).data.some((job) => job.kind === 'timer-clips')).toBe(false);
+  it('looks through a stretch of a finished stream for a goal by hand: pictures, a piece, and a clip refused when the stretch is too short', async () => {
+    const window = (body, headers) => api('/api/marks/window', { method: 'POST', body, headers });
+    // Checked before anything is queued: a made-up field, another site's page.
+    expect((await window({ url: link, at: 600, anything: true })).status).toBe(400);
+    expect((await window({ url: link, at: 600 }, { Origin: 'https://example.com' })).status).toBe(403);
+    // A source the desk does not know, by either kind, and a path in place of a name.
+    expect((await api('/api/marks/source/rec/agreed-channel_dQw4w9WgXcQ_rec-20200101-000000')).status).toBe(404);
+    expect((await api('/api/marks/source/win/w000000000000')).status).toBe(404);
+    expect((await api('/api/marks/source/file/..%2F..%2Fsecret')).status).toBe(404);
+    expect((await api('/api/marks/frame/rec/..%2F..%2Fsecret/0')).status).toBe(404);
+    expect((await api('/api/marks/clip', { method: 'POST', body: { kind: 'win', id: 'w000000000000', at: 5, time: 1268, half: 'first' } })).status).toBe(404);
+    expect((await fetch(`${base}/media/marks/..%2F..%2Fsecret.mp4`)).status).toBe(404);
 
     await api('/api/sources', { method: 'PUT', body: source('agreed') });
     try {
-      // The same stream given twice is one stream. The stand-in reader finds no timer on it,
-      // which is this stream's answer and not a failed job.
-      const asked = await ask({ urls: [link, `${link}&t=90s`], actions: [goal] });
-      expect(asked.status).toBe(202);
-      expect(asked.data).toMatchObject({ kind: 'timer-clips', label: '1 clip at match times' });
+      // The stretch comes by the ordinary fetch, as a job; the stand-in download is one second long.
+      const asked = await window({ url: `${link}&t=90s`, at: 600 });
+      expect(asked.data).toMatchObject({ kind: 'mark-window' });
       const done = await finished(asked.data.id);
-      expect(done).toMatchObject({ status: 'done', result: { asked: 1, made: 0, streams: [{ url: link, clips: [], error: expect.stringMatching(/No running match timer was found/) }] } });
-      // The pieces it looked at were not left among the videos.
+      expect(done).toMatchObject({ status: 'done', result: { window: expect.stringMatching(/^w[0-9a-f]{12}$/), offset: 300, channel: 'Agreed Channel' } });
+      const { window: id } = done.result;
+      expect((await api(`/api/marks/source/win/${id}`)).data).toMatchObject({ kind: 'win', id, offset: 300, running: false, channel: 'Agreed Channel', url: link });
+      // Nothing of it is among the videos.
+      expect((await api('/api/videos')).data.map((video) => video.name)).toEqual(['game.mp4']);
+
+      const picture = await fetch(`${base}/api/marks/frame/win/${id}/0`);
+      expect(picture.status).toBe(200);
+      expect(picture.headers.get('content-type')).toMatch(/image\/jpeg/);
+      expect((await api(`/api/marks/frame/win/${id}/30`)).status).toBe(416);
+
+      const piece = await api('/api/marks/piece', { method: 'POST', body: { kind: 'win', id, at: 0.4 } });
+      expect(piece.data).toMatchObject({ name: expect.stringMatching(/^piece-[0-9a-f]{16}\.mp4$/), start: 0 });
+      expect((await fetch(`${base}/media/marks/${piece.data.name}`)).status).toBe(200);
+
+      // A clip 20 s past the goal needs more than this stretch holds: refused, and nothing is made.
+      const clip = await api('/api/marks/clip', { method: 'POST', body: { kind: 'win', id, at: 0.4, time: 1268, half: 'first', label: '10' } });
+      expect(clip.data).toMatchObject({ kind: 'mark-clip', label: 'the clip of 21:08 from Agreed Channel' });
+      expect(await finished(clip.data.id)).toMatchObject({ status: 'failed', error: expect.stringMatching(/ends \d+ s too soon for a clip 20 s past the goal/) });
       expect((await api('/api/videos')).data.map((video) => video.name)).toEqual(['game.mp4']);
     } finally {
       await jobs.idle();
@@ -674,7 +692,7 @@ describe('sources and fetching', () => {
 
   it('records a live stream beside the jobs: started, listed, stopped and removed by name', async () => {
     const start = (body, headers) => api('/api/recordings', { method: 'POST', body, headers });
-    expect((await api('/api/recordings')).data).toEqual({ recordings: [], max: 20, maxSeconds: 3 * 3600 });
+    expect((await api('/api/recordings')).data).toEqual({ recordings: [], max: MAX_RECORDINGS, maxSeconds: 3 * 3600 });
     expect((await start({})).status).toBe(400);
     expect((await start({ url: link, anything: true })).status).toBe(400);
     expect((await start({ url: 'https://example.com/video' })).status).toBe(400);

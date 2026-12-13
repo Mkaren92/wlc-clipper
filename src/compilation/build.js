@@ -236,8 +236,10 @@ async function planVideo(item, resolveVideo, pictures = {}, goal = null) {
   const info = await probe(source);
   // Under a card with a goal's video, the clip is lined up with it: the goal at the same moment
   // in both. A video with a second video of its own keeps that one, and one the owner unticked
-  // is shown alone. Without a goal's video everything here is exactly as before.
-  const lined = goal && !item.beside && item.goalBeside !== false ? lineUpGoal({ goal, goalSeconds: goal.info.duration, clip: item, clipSeconds: info.duration }) : null;
+  // is shown alone. Without a goal's video everything here is exactly as before. A clip made from
+  // a mark carries that mark (`goalMark`), which is where its goal is unless marked here.
+  const lined = goal && !item.beside && item.goalBeside !== false
+    ? lineUpGoal({ goal, goalSeconds: goal.info.duration, clip: item, clipSeconds: info.duration, clipMark: info.goalMark ?? null }) : null;
   if (lined && 'problem' in lined) throw new Error(`"${item.name}": ${lined.problem}.`);
   const start = lined ? lined.start : item.start ?? 0;
   const end = item.end ?? info.duration;

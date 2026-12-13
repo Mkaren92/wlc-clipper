@@ -77,6 +77,7 @@ const diskFree = (dir) => statfs(dir).then((disk) => disk.bavail * disk.bsize, (
  * @param {number} [options.start]    seconds into the video; not used with `whole`
  * @param {number} [options.end]
  * @param {boolean} [options.whole]   the whole video, up to MAX_WHOLE_SECONDS
+ * @param {boolean} [options.upToEnd]   a range that reaches past the video's end stops at its end, instead of being refused
  * @param {string} [options.label]    the owner's own name for the file, put in front of the name the tool makes
  * @param {Source[]} options.sources
  * @param {string} options.outDir   the videos folder
@@ -87,7 +88,7 @@ const diskFree = (dir) => statfs(dir).then((disk) => disk.bavail * disk.bsize, (
  * @returns {Promise<{ name: string, file: string, seconds: number, early: number, source: Source, title: string, slow: string | null }>}
  *   `early` is how many seconds before the asked start the file begins; `slow` says why it came the slow way, if it did
  */
-export async function fetchVideo({ url, start, end, whole = false, label = '', sources, outDir, downloader = ytDlp(), onStep = () => {}, freeSpace = diskFree }) {
+export async function fetchVideo({ url, start, end, whole = false, upToEnd = false, label = '', sources, outDir, downloader = ytDlp(), onStep = () => {}, freeSpace = diskFree }) {
   const checked = videoLink(url);
   const link = checked.url;
   const site = checked.site === 'twitch' ? 'Twitch' : 'YouTube';
@@ -119,7 +120,10 @@ export async function fetchVideo({ url, start, end, whole = false, label = '', s
     start = 0;
     end = checkWholeLength(video.duration);
   } else if (video.duration && end > video.duration + 1) {
-    throw new Error(`The video is only ${formatClock(video.duration)} long, but the end is set to ${formatClock(end)}.`);
+    // A stretch looked through for a goal (src/marks/) is centred on a place the owner gave, so
+    // near the end of a stream it may reach past it: it then ends where the video does.
+    if (!upToEnd || start >= video.duration - 1) throw new Error(`The video is only ${formatClock(video.duration)} long, but the end is set to ${formatClock(end)}.`);
+    end = video.duration;
   }
 
   const dir = path.resolve(outDir);

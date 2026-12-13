@@ -12,6 +12,7 @@
  * @property {number} duration   seconds
  * @property {number} audioStreams
  * @property {boolean} isVertical   taller than wide
+ * @property {number} [goalMark]   a clip made from a mark: where the owner marked the goal, in seconds into the clip
  */
 
 /**

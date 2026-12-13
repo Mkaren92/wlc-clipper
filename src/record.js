@@ -29,9 +29,13 @@ export const MAX_RECORD_SECONDS = 3 * 3600;
 /**
  * How many streams are recorded at once, at most. Eight until 2026-12-09, when the owner, who had
  * tried ten the evening before, asked for 15, and 20 the day after, for two matches played at the
- * same time. Each is about 20 MB a minute, so 20 for two hours is nearly 50 GB of disk.
+ * same time; 30 on 2026-12-13, for three matches, once each recording downloaded about what it
+ * keeps (pickLiveStreams). Each is about 20 MB a minute, so 30 for two hours is about 72 GB of
+ * disk, and each ffmpeg holds about 140 MB of memory (about 4 GB for 30, of the 7.7 GB WSL has on
+ * the home PC). Thirty at once have not been tried: the "behind" mark on each recording shows
+ * whether the internet line keeps up.
  */
-export const MAX_RECORDINGS = 20;
+export const MAX_RECORDINGS = 30;
 // A recording is not started with less free disk than this, and one that is running is ended
 // when less than STOP_FREE is left: 1080p came to about 21 MB a minute on 2026-11-30.
 const START_FREE = 4_000_000_000;
@@ -69,9 +73,15 @@ const CHECK_FROM = 500_000;
  * @property {'recording' | 'ended'} status
  * @property {string | null} why  'stream-ended', 'stopped', 'cap', 'disk', 'failed', 'retrying', 'restarted' or 'closed'
  * @property {number} bytes
+ * @property {number | null} behind  while recording: how many seconds behind the stream it has fallen, as last measured
  */
 
-const NAME = /^[a-z0-9][a-z0-9-]{0,79}_[\w-]{11}_rec-\d{8}-\d{6}(?:_\d+)?$/;
+// The channel's part is what `filePrefix` makes of its name: letters of any alphabet in lower case,
+// digits and dashes. Until 2026-12-13 only a to z were taken, and "yummy_2 야미" was recorded into a
+// file this check refused: the recording ran for hours unlisted, and could not be stopped or cut from.
+// A letter is never a slash or a dot, so a name still cannot reach outside the folder.
+const LETTER = String.raw`(?![\p{Lu}\p{Lt}])[\p{L}\p{N}]`;
+const NAME = new RegExp(String.raw`^${LETTER}(?:${LETTER}|-){0,79}_[\w-]{11}_rec-\d{8}-\d{6}(?:_\d+)?$`, 'u');
 
 /** Whether `id` is a recording's name without its ending, as this tool makes it. */
 export const isRecordingId = (id) => typeof id === 'string' && NAME.test(id);
@@ -101,7 +111,16 @@ export function checkLiveManifest(address) {
 /**
  * Which picture and which sound to take from a live playlist, from ffprobe's list of its
  * streams: the largest picture up to 1080p (the one with the most data when two are as large)
- * and the sound with the most data.
+ * and the sound of the same version of the stream.
+ *
+ * In YouTube's live playlists every version (240p, 1080p, 4K) carries its own copy of the sound,
+ * and ffprobe labels that sound with the whole version's data rate. Until 2026-12-13 the sound
+ * with the most data was taken, which is the one inside the largest version, and ffmpeg then
+ * downloaded that whole version for its sound alone: on 2026-12-12 one recording took in 41
+ * Mbit/s to save 1, nineteen filled the line together, and six fell 20 to 35 minutes behind the
+ * stream. Taken from the picture's own version, nothing else is downloaded after the first look
+ * (measured on a playlist served on this computer: docs/decisions.md). Only a playlist whose
+ * picture's version has no sound of its own falls back to the fullest sound.
  *
  * @param {Array<{ index: number, codec_type: string, height?: number, tags?: Record<string, string> }>} streams
  * @returns {{ video: string, audio: string | null, height: number }}
@@ -113,7 +132,9 @@ export function pickLiveStreams(streams) {
   if (pictures.length === 0) throw new Error('This stream offers no picture this tool can record.');
   const video = pictures.reduce((best, one) => (one.height > best.height || (one.height === best.height && rate(one) > rate(best)) ? one : best));
   const sounds = (streams ?? []).filter((stream) => stream.codec_type === 'audio');
-  const audio = sounds.length === 0 ? null : sounds.reduce((best, one) => (rate(one) > rate(best) ? one : best));
+  const version = video.tags?.variant_bitrate;
+  const own = /^\d+$/.test(version ?? '') ? sounds.find((sound) => sound.tags?.variant_bitrate === version) : undefined;
+  const audio = own ?? (sounds.length === 0 ? null : sounds.reduce((best, one) => (rate(one) > rate(best) ? one : best)));
   // A stream is named to ffmpeg by the data rate its playlist states, not by its place in the
   // list: on 2026-11-30 the 1080p picture was third in ffprobe's list and a 240p one stood there
   // when ffmpeg read the same address a moment later, and 240p was recorded. A rate that is not
@@ -137,8 +158,7 @@ export function pickLiveStreams(streams) {
  *   on after a break (ffmpeg begins three back by itself, and at the oldest piece there is when asked for more than there are)
  */
 export async function recordLive({ manifest, agent, file, seconds, back = 0, onPicked = () => {} }) {
-  // Only https, so a playlist cannot point ffmpeg at a file on this computer.
-  const input = ['-protocol_whitelist', 'https,tls,tcp,crypto', ...(agent ? ['-user_agent', agent] : []), '-i', manifest];
+  const input = liveInput(manifest, agent);
   const { stdout } = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', ...input], { timeout: 3 * 60 * 1000 });
   const chosen = pickLiveStreams(JSON.parse(stdout).streams);
   onPicked({ height: chosen.height });
@@ -147,6 +167,32 @@ export async function recordLive({ manifest, agent, file, seconds, back = 0, onP
     '-map', chosen.video, ...(chosen.audio === null ? [] : ['-map', chosen.audio]),
     '-c', 'copy', '-t', String(seconds), '-f', 'mpegts', file,
   ]);
+}
+
+/**
+ * How ffprobe and ffmpeg are pointed at a live playlist.
+ *
+ * Only https, so a playlist cannot point ffmpeg at a file on this computer.
+ *
+ * Answers are asked for compressed (2026-12-13). A stream set to YouTube's low latency is cut
+ * into 1-second pieces and its playlist names the last hour of them, 4 to 5 MB of text, which
+ * ffmpeg reads again for about every piece. Measured that evening on eight recordings: the four
+ * with 1-second pieces took 29 to 55 Mbit/s each to save 1 to 2, the PC took in 211 Mbit/s in
+ * all, and two of them fell 14 and 16 minutes behind and kept falling. Asked for gzip, YouTube
+ * sent the same 5 MB playlist as 69 KB, and ffmpeg 4.4.2 read it unpacked and recorded 40 s of
+ * one of those streams whole. The header goes with every request, the pieces' too, which YouTube
+ * sends as they are.
+ *
+ * @param {string} manifest
+ * @param {string} [agent]
+ */
+export function liveInput(manifest, agent) {
+  return [
+    '-protocol_whitelist', 'https,tls,tcp,crypto',
+    ...(agent ? ['-user_agent', agent] : []),
+    '-headers', 'Accept-Encoding: gzip\r\n',
+    '-i', manifest,
+  ];
 }
 
 /** Free bytes on the disk that holds `dir`, or null when it cannot be told. */
@@ -172,8 +218,9 @@ const stamp = (at) => {
  * @param {number} [options.stalled]                 how long a file may stand still before its recording is taken as lost, in milliseconds
  * @param {number[]} [options.retryWaits]            the waits before YouTube is asked again about a stream that broke off, in seconds
  * @param {() => number} [options.now]               the clock, in milliseconds; replaced in tests, to make a PC that slept
+ * @param {(file: string) => Promise<number>} [options.measure]   how many seconds of the stream a file holds; replaced in tests
  */
-export function createRecorder({ dir, sources, downloader = ytDlp(), record = recordLive, freeSpace = diskFree, every = 30_000, stalled = STALLED, retryWaits = RETRY_WAITS, now = Date.now }) {
+export function createRecorder({ dir, sources, downloader = ytDlp(), record = recordLive, freeSpace = diskFree, every = 30_000, stalled = STALLED, retryWaits = RETRY_WAITS, now = Date.now, measure = recordedSeconds }) {
   /** What is being recorded now: id -> its state and how to stop it. */
   const live = new Map();
   // One stream is asked about at a time, so twenty started together do not all ask YouTube at once.
@@ -228,6 +275,18 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
       if (size > entry.size) {
         entry.size = size;
         entry.grewAt = now();
+        // How far the recording has fallen behind the stream: the time it has been writing against
+        // the stream it holds. A recording that cannot download as fast as the stream plays falls
+        // further behind by the minute (Papillon on 2026-12-12: 19 minutes, and nothing on the page
+        // said so), and the owner can then stop a less important one to give it room. Counted from
+        // the recording's start: ffmpeg's few seconds of starting are about the few seconds of the
+        // stream it begins with, and a recording that goes on further back only shows as on time.
+        // The time is read when the file has been measured, not when the look began: the files are
+        // measured one after another (ffprobe each), so with many recordings the look's own time was
+        // older than the length it was compared with, and "behind" came out short (a test caught it
+        // giving 0 for 480 on a busy PC, 2026-12-13).
+        const held = await measure(fileOf(entry.id)).catch(() => null);
+        if (held !== null) entry.behind = Math.max(0, Math.round((now() - entry.facts.startedAt) / 1000 - held));
         // The picture that was asked for is the picture that is being recorded, or the recording
         // is thrown away and started again: a small picture must never pass for the stream.
         if (size >= CHECK_FROM && entry.height && !entry.checked) {
@@ -396,6 +455,8 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
       // the two: read before the look at the file, a recording that ended during that look was
       // still "recording" in its facts and no longer running, and was called "closed".
       const running = live.has(id);
+      // Seconds behind the stream, as the last look measured it; only for one that is recording.
+      const behind = running ? (live.get(id).behind ?? null) : null;
       const facts = live.get(id)?.facts ?? ended.get(id) ?? await readFile(noteOf(id), 'utf8').then(JSON.parse).catch(() => null);
       if (!facts || typeof facts.videoId !== 'string') continue;
       // Marked as recording but not running here: the dashboard was closed while it ran.
@@ -403,7 +464,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
       all.push({
         id, name: `${id}.ts`, url: String(facts.url ?? ''), videoId: facts.videoId, channel: String(facts.channel ?? ''), title: String(facts.title ?? ''),
         startedAt: Number(facts.startedAt) || 0, endedAt: closed ? (file ? Math.round(file.mtimeMs) : null) : (facts.endedAt ?? null),
-        status: running ? 'recording' : 'ended', why: closed ? 'closed' : (facts.why ?? null), bytes: file?.size ?? 0,
+        status: running ? 'recording' : 'ended', why: closed ? 'closed' : (facts.why ?? null), bytes: file?.size ?? 0, behind,
       });
     }
     return all.sort((a, b) => b.startedAt - a.startedAt);
@@ -424,14 +485,16 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
   }
 
   /**
-   * The recordings of one stream that have a file, the newest first, for cutting clips from.
+   * One recording that has a file, by its id, for marking a goal in it (src/marks/): what the
+   * list says of it, where its file is, and whether it is still being recorded.
    *
-   * @param {string} videoId
-   * @returns {Promise<Array<{ id: string, file: string, channel: string, title: string, running: () => boolean }>>}
+   * @param {string} id
+   * @returns {Promise<(Recording & { file: string, running: () => boolean }) | null>}
    */
-  async function ofVideo(videoId) {
-    return (await list()).filter((one) => one.videoId === videoId && one.bytes > 0)
-      .map((one) => ({ id: one.id, file: fileOf(one.id), channel: one.channel, title: one.title, running: () => live.has(one.id) }));
+  async function withFile(id) {
+    if (!isRecordingId(id)) return null;
+    const one = (await list()).find((entry) => entry.id === id && entry.bytes > 0);
+    return one ? { ...one, file: fileOf(id), running: () => live.has(id) } : null;
   }
 
   /** End every running recording, when the dashboard is closing. Resolves once they have gone. */
@@ -441,7 +504,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
     for (let waited = 0; live.size > 0 && waited < 6000; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100));
   }
 
-  return { start, stop, list, remove, ofVideo, stopAll, count: () => live.size };
+  return { start, stop, list, remove, withFile, stopAll, count: () => live.size };
 }
 
 /**

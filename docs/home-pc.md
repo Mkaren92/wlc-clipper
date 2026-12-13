@@ -24,13 +24,7 @@ If the project is in another folder, `cd` there instead. Then open http://127.0.
 
 - `git status` should say `nothing to commit, working tree clean`. If it lists changed files, or says `Your branch is ahead of 'origin/main'`, there is work on the home PC that was never pushed. Do not delete the folder or clone again. Open Claude Code in that folder and write: **"I have work here that was never pushed. Get the latest main from GitHub, put it together with my work here, run the tests, and commit-push."**
 - `npm run setup` is **not** needed.
-- **One program is new since 2026-11-29, once on each PC: Tesseract**, which reads the match timer on a streamer's screen for "Clips at a match time" on the Download page. The home PC has it since that day. On a PC that does not, `tesseract --version` says "command not found"; install it with:
-
-  ```bash
-  sudo apt install tesseract-ocr
-  ```
-
-  Without it everything else works, and that section of the Download page says what is missing. If the sudo password is forgotten, set a new one from a Windows PowerShell window with `wsl -d Ubuntu -u root passwd <your Ubuntu user name>`; it does not ask for the old one.
+- **Tesseract is no longer used** (since 2026-12-13, when "Clips at a match time" became "Mark goals by hand"). A PC that has it can keep it or remove it (`sudo apt remove tesseract-ocr`); nothing reads it.
 
 ## Uploading to YouTube (since 2026-12-01): do this once at home
 
@@ -45,7 +39,7 @@ npm install
 npm test
 ```
 
-It should end with `Tests  698 passed`.
+It should end with `Tests  688 passed`.
 
 **2. Put the two Google lines in the home PC's `.env`.** They are the same two lines as in the work PC's `.env`: `YOUTUBE_CLIENT_ID=...` and `YOUTUBE_CLIENT_SECRET=...`. `.env` does not sync and is never on GitHub, so carry the two lines yourself (a USB stick, or your password manager). Do not send them by chat or email: the secret is a password. If you no longer have the secret, Google Cloud does not show an old one again: open the client there (APIs & Services, Clients) and add a new secret.
 
@@ -81,18 +75,18 @@ Good to know:
 
 - If the Upload page shows "Set up once: your own Google project", the two lines are not in `.env`, or the dashboard was not started again after adding them.
 - What was uploaded from one PC is listed on that PC only. A video uploaded at work is not marked "uploaded" at home, so mind not to send the same one twice.
-- An upload uses the same queue as cuts: while a big compilation uploads, a cut or clips at a match time wait.
+- An upload uses the same queue as cuts: while a big compilation uploads, a cut or the clip of a marked goal waits.
 - The whole of it, and what to do when something fails, is in `docs/youtube-upload.md`.
 
 ## Recording a match live (since 2026-11-30)
 
-Nothing new to install: it uses ffmpeg, the downloader and Tesseract, which the home PC has. After `git pull`, run `npm test` once (see the count under "Do these once"); it should end with `Tests  698 passed`.
+Nothing new to install: it uses ffmpeg and the downloader, which the home PC has. After `git pull`, run `npm test` once (see the count under "Do these once"); it should end with `Tests  688 passed`.
 
 On match day, on the **Download** page:
 
 1. **About ten minutes before kickoff**, in "Record live streams", press "Add the channels live now" (or paste the streams' links) and press **Record**. Each stream takes a few seconds to start. Wait until every row says "recording" and its size is growing.
 2. Check the disk: six streams for two hours need about 15 GB. A recording is not started with less than 4 GB free, and stops when less than 1.5 GB is left.
-3. In "Clips at a match time", press "Use the streams being recorded". After each goal, add its time on the match clock and its text, and press the button. Only the new clips are made; the ones from earlier goals say "already in your videos".
+3. In "Mark goals by hand", press "Use the streams that are recorded". After each goal, add its time on the match clock and its text, then press **Mark** in each stream's cell, find the goal in the strip and the player, and press **The goal is here**. Each clip is cut from 5 s before the mark to 20 s after. A row that says a recording is minutes behind cannot give that goal yet; stop a stream you need less if several are far behind.
 4. **Do not close or restart the dashboard, and do not let the PC sleep, until the match is over.** The recordings end with the dashboard.
 5. After the match, press Stop on each recording that is still running (they also stop when the stream ends, or after 3 hours). Delete the recordings when the clips are made: they are large.
 
@@ -113,7 +107,7 @@ This pull changes the cards, removes the intro and adds the thumbnail, the title
    npm test
    ```
 
-   It should end with `Tests  698 passed` (607 when this was written; the number grows). If anything fails, open Claude Code in that folder and write: **"npm test fails after the pull of 2026-11-25. Show me what fails and fix it."**
+   It should end with `Tests  688 passed` (607 when this was written; the number changes). If anything fails, open Claude Code in that folder and write: **"npm test fails after the pull of 2026-11-25. Show me what fails and fix it."**
 2. **Save every match once.** Open **Cards**, choose a match, press **Save match and cards**; do it for each match. This redraws its cards in the new look and saves the two extra pictures the leaning logo needs. A match that had an intro card opens without it. Until a match is saved, its cards in a compilation are the old pictures and its logos stand still.
 3. **Look through each compilation's timeline.**
    - An item that was an **intro card** now says its card was deleted from the match. Remove that item.

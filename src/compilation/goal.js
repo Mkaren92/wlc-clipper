@@ -7,7 +7,7 @@
 //
 // Nothing here touches a file or a program, so the engine (build.js) and the Compilations page
 // both use it, and the page does none of this arithmetic itself.
-import { TIMER_AFTER } from '../timer/matchTime.js';
+import { afterGoal } from '../marks/sums.js';
 
 /** How long after the goal its video stays beside a reaction, until the owner says otherwise. */
 export const GOAL_SHOWN_AFTER = 10;
@@ -19,15 +19,36 @@ const milli = (seconds) => Math.round(seconds * 1000) / 1000;
  * streamer sees the goal. Without a mark it is only a guess from the streamer's on-screen timer,
  * a second or three off: the timer shows whole seconds, and a streamer's scoreboard is not in
  * step with the picture he watches (measured on nine of the owner's clips on 2026-12-09: the
- * shout came from 1 s before to 2 s after the timer's moment). The guess is worked out from the file's length: "Clips at a match time" ends a clip
- * 25 seconds after the goal (`TIMER_AFTER`) but begins it a little before the 5 seconds asked
- * for, on a keyframe, so the end is the side to count from.
+ * shout came from 1 s before to 2 s after the timer's moment). The guess is worked out from the file's length: a clip is
+ * cut to end a set time after the goal but begins a little before the time asked for, on a
+ * keyframe, so the end is the side to count from. That time is 20 seconds for a clip made from
+ * the owner's mark (its name says so, `afterGoal`) and 25 for the clips found by the match timer
+ * before 2026-12-13. For a clip made from a mark the guess is the mark itself.
  *
- * @param {{ goalAt?: number | null }} clip
+ * Since 2026-12-13 a clip made from a mark also carries the mark in the file (`goalMark`, read by
+ * `probe` from its tag; asked for so the mark made in "Mark goals by hand" is used as it is, and
+ * only the goal's own video is marked in the compilation). That comes after a mark made on the
+ * Compilations page and before counting back from the end.
+ *
+ * @param {{ goalAt?: number | null, name?: string }} clip
  * @param {number} clipSeconds   the file's length
+ * @param {number | null} [fileMark]   the mark kept in the clip's file, if it has one
  */
-export function goalInClip(clip, clipSeconds) {
-  return typeof clip.goalAt === 'number' ? clip.goalAt : milli(Math.max(0, clipSeconds - TIMER_AFTER));
+export function goalInClip(clip, clipSeconds, fileMark = null) {
+  if (typeof clip.goalAt === 'number') return clip.goalAt;
+  if (typeof fileMark === 'number' && Number.isFinite(fileMark) && fileMark >= 0 && fileMark <= clipSeconds) return milli(fileMark);
+  return milli(Math.max(0, clipSeconds - afterGoal(clip.name)));
+}
+
+/**
+ * Where the goal's moment in a clip comes from, for the page to say: the owner's mark on the
+ * Compilations page, the mark kept in the clip, or the usual place counted back from its end.
+ *
+ * @returns {'marked' | 'file' | 'usual'}
+ */
+export function goalSourceOf(clip, clipSeconds, fileMark = null) {
+  if (typeof clip.goalAt === 'number') return 'marked';
+  return typeof fileMark === 'number' && Number.isFinite(fileMark) && fileMark >= 0 && fileMark <= clipSeconds ? 'file' : 'usual';
 }
 
 /**
@@ -44,16 +65,17 @@ export function goalInClip(clip, clipSeconds) {
  * @param {number} given.goalSeconds                   the goal video's length
  * @param {{ start?: number | null, end?: number | null, goalAt?: number | null }} given.clip
  * @param {number} given.clipSeconds                   the clip's length
+ * @param {number | null} [given.clipMark]              the mark kept in the clip's file, if any (`goalInClip`)
  * @returns {{ problem: string } | { start: number, later: number, from: number, to: number, seconds: number, meet: number }}
  *   `start`: where the clip begins, in its own seconds; `later`: how much later that is than
  *   was asked; `from`, `to`: the part of the goal's video shown; `seconds`: how long the screen
  *   is split (0: this clip begins after the goal's video is over, and is shown alone);
  *   `meet`: the moment of the segment where the goal is
  */
-export function lineUpGoal({ goal, goalSeconds, clip, clipSeconds }) {
+export function lineUpGoal({ goal, goalSeconds, clip, clipSeconds, clipMark = null }) {
   if (typeof goal?.at !== 'number') return { problem: 'the goal\'s second in its video is not set yet' };
   if (goal.at > goalSeconds + 0.05) return { problem: `the goal's second (${goal.at}) is after the end of its video, which is ${milli(goalSeconds)} s long` };
-  const inClip = goalInClip(clip, clipSeconds);
+  const inClip = goalInClip(clip, clipSeconds, clipMark);
   const asked = clip.start ?? 0;
   const end = Math.min(clip.end ?? clipSeconds, clipSeconds);
   // The clip may begin no earlier than the goal video's first frame would be.

@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { mkdir, readdir, rm, stat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { z } from 'zod';
@@ -23,8 +25,10 @@ import { addCombinationRoutes } from './combinations.js';
 import { addCompilationRoutes } from './compilations.js';
 import { HttpError } from './http.js';
 import { createJobs } from './jobs.js';
+import { createMarkDesk } from '../src/marks/marks.js';
 import { createRecorder } from '../src/record.js';
 import { readSources } from '../src/sources.js';
+import { addMarkRoutes } from './marks.js';
 import { addRecordingRoutes } from './recordings.js';
 import { addSourceRoutes } from './sources.js';
 import { addSyncRoutes } from './sync.js';
@@ -138,7 +142,8 @@ const suggestRequest = z.strictObject({
  * @param {import('../src/ai/client.js').Ai} [options.ai]   replaced in tests
  * @param {import('../src/fetch.js').Downloader} [options.downloader]   replaced in tests
  * @param {(address: string) => Promise<Buffer>} [options.pictureDownload]   replaced in tests
- * @param {import('../src/timer/read.js').TimerReader} [options.timerReader]   replaced in tests
+ * @param {string} [options.marksDir]   where the pictures and pieces for marking goals are kept for now; a folder of
+ *   the system's own for this data folder when not given, emptied when the dashboard starts
  * @param {{ clientId?: string, clientSecret?: string, fetch?: typeof fetch, pause?: (ms: number) => Promise<void> }} [options.youtube]
  *   the owner's Google client for uploads, from .env; without it uploading says it is not set up.
  *   Tests give a stand-in `fetch`, so they never reach Google.
@@ -146,7 +151,7 @@ const suggestRequest = z.strictObject({
  *   milliseconds. 0, the default, never looks by itself: the real dashboard passes a minute.
  * @param {boolean} [options.syncAnyAddress]   for tests, which sync with a folder and not with GitHub
  */
-export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), recordingsDir = path.join(dataDir, '..', 'recordings'), liveRecord, webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, timerReader, youtube = {}, syncEvery = 0, syncAnyAddress = false }) {
+export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), recordingsDir = path.join(dataDir, '..', 'recordings'), liveRecord, webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, marksDir, youtube = {}, syncEvery = 0, syncAnyAddress = false }) {
   const app = express();
   const jobs = createJobs();
 
@@ -494,7 +499,10 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
   // Live streams being recorded (src/record.js). Not jobs: they run beside the queue.
   const recorder = createRecorder({ dir: recordingsDir, sources: () => readSources(dataDir), ...(downloader ? { downloader } : {}), ...(liveRecord ? { record: liveRecord } : {}) });
   addRecordingRoutes(app, { recorder, jobs });
-  addSourceRoutes(app, { dataDir, inDir, jobs, downloader, pictureDownload, timerReader, recorder, cacheDir: path.join(outDir, '.cache'), transcriber: () => transcriber ?? getTranscriber() });
+  // Goal clips marked by hand (src/marks/), from the recordings or from stretches of finished streams.
+  const desk = createMarkDesk({ recorder, outDir: inDir, tempDir: marksDir ?? path.join(os.tmpdir(), `clipper-marks-${createHash('sha256').update(path.resolve(dataDir)).digest('hex').slice(0, 12)}`) });
+  addMarkRoutes(app, { desk, jobs, dataDir, ...(downloader ? { downloader } : {}) });
+  addSourceRoutes(app, { dataDir, inDir, jobs, downloader, pictureDownload, cacheDir: path.join(outDir, '.cache'), transcriber: () => transcriber ?? getTranscriber() });
   addChatRoutes(app, { dataDir, outDir, inDir, jobs, videoPath, ai, ...(downloader ? { downloader } : {}) });
 
   // --- Uploading to the owner's YouTube channels (server/youtube.js) -------------
