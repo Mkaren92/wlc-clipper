@@ -335,6 +335,20 @@ async function check(upload) {
 }
 const watchUrl = (id) => `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
 const studioUrl = (id) => `https://studio.youtube.com/video/${encodeURIComponent(id)}/edit`;
+// Taking an upload off this list (asked for on 2026-12-13). Asked in the page first; the video
+// stays on YouTube, and the same file can then go up again without the warning.
+const confirmingUpload = ref('');
+const forgetError = ref('');
+async function forgetUpload(videoId) {
+  try {
+    info.value.uploads = (await api.youtubeForgetUpload(videoId)).uploads;
+    delete states[videoId];
+    forgetError.value = '';
+  } catch (e) {
+    forgetError.value = e.message;
+  }
+  confirmingUpload.value = '';
+}
 const uploadedOnce = (kindOf, name) => info.value.uploads.some((upload) => upload.kind === kindOf && upload.name === name);
 </script>
 
@@ -548,11 +562,21 @@ const uploadedOnce = (kindOf, name) => info.value.uploads.some((upload) => uploa
             <span v-if="one.thumbnail === 'refused'" class="chip warn fixed">no thumbnail</span>
             <a class="fixed" :href="studioUrl(one.videoId)" target="_blank" rel="noopener">Studio</a>
             <button v-if="info.configured" class="small fixed" @click="check(one)"><Icon name="refresh" /> Check</button>
+            <button v-if="confirmingUpload !== one.videoId" class="small fixed" @click="confirmingUpload = one.videoId"><Icon name="cross" /> Remove</button>
+          </div>
+          <div v-if="confirmingUpload === one.videoId" class="confirm" role="alertdialog" :aria-label="`Remove ${one.title} from this list?`">
+            <span>
+              Take “{{ one.title }}” off this list? The video stays on YouTube; to delete it there, use Studio. Once it is off
+              the list, the same file can be uploaded again without the warning.
+            </span>
+            <button class="small danger" @click="forgetUpload(one.videoId)">Remove</button>
+            <button class="small" @click="confirmingUpload = ''">Keep</button>
           </div>
           <p v-if="states[one.videoId]" class="hint">On YouTube now: {{ states[one.videoId] }}</p>
         </li>
       </ul>
-      <p class="hint">What is shown here is what was sent. A video changed or deleted later on YouTube is not updated here until you press Check.</p>
+      <p v-if="forgetError" class="error">{{ forgetError }}</p>
+      <p class="hint">What is shown here is what was sent. A video changed or deleted later on YouTube is not updated here until you press Check. Remove takes a video off this list only.</p>
     </section>
   </div>
 </template>

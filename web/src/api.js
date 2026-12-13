@@ -101,6 +101,7 @@ export const api = {
   youtubeLanguages: (channel) => request(`/api/youtube/languages?channel=${enc(channel)}`),
   youtubeUpload: (options) => request('/api/youtube/upload', { method: 'POST', body: options }),
   youtubeCheck: (videoId) => request(`/api/youtube/uploads/${enc(videoId)}/check`, { method: 'POST' }),
+  youtubeForgetUpload: (videoId) => request(`/api/youtube/uploads/${enc(videoId)}`, { method: 'DELETE' }),
   recordings: () => request('/api/recordings'),
   startRecording: (url) => request('/api/recordings', { method: 'POST', body: { url } }),
   stopRecording: (id) => request(`/api/recordings/${enc(id)}/stop`, { method: 'POST' }),

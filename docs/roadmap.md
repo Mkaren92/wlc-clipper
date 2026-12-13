@@ -6,6 +6,7 @@ Last updated 2026-12-13. Update this file when something here changes.
 
 Version 1 of the spec is complete: all three "evenings".
 
+- "Remove" on the Upload page's list of uploads (2026-12-13): takes one video off the record on this PC, after a question in the page; the video stays on YouTube. Driven in Chrome on a scratch dashboard with two made-up uploads; not tried on the owner's own list.
 - Mark goals by hand (2026-12-13), on the Download page, in place of reading the match timer: for each goal and each stream, a strip of pictures and a two-minute piece in the player, "The goal is here", and the clip is cut from 5 s before to 20 s after; from a recording, or from 10 minutes of a finished stream downloaded around a place typed; the next goal of a stream opens where the match clock says it should be
 - Live playlists asked for compressed (2026-12-13): a low-latency stream's playlist (1-second pieces, an hour of them, 4 to 5 MB read again every second) took 29 to 55 Mbit/s a recording and left two of eight recordings 14 and 16 minutes behind; compressed it is about 70 KB
 - A clip from "Mark goals by hand" keeps the mark in its file (2026-12-13), and a compilation takes it as the moment the streamer sees the goal, so for a match marked by hand only the goal's own video is marked in the compilation; the Compilations page also stopped saying 25 s for clips that end 20 s after their goal

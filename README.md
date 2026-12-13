@@ -419,7 +419,7 @@ It needs a Google Cloud project of your own, set up once: [docs/youtube-upload.m
 - **Category and children:** the category list is YouTube's own. Every video is declared "not made for children" unless you tick the box.
 - **While it uploads:** it is shown under Activity with how much has been sent, and can be stopped there. It waits its turn behind a cut or a compilation being made. After a broken connection it goes on from where it was.
 - **The same video twice:** a file that already went to a channel is not sent there again unless you tick "Upload it again".
-- **Uploaded from this computer:** the list at the bottom has a link to each video and to its page in YouTube Studio. "Check" asks YouTube how the video stands now: an upload that arrived can still be turned down afterwards.
+- **Uploaded from this computer:** the list at the bottom has a link to each video and to its page in YouTube Studio. "Check" asks YouTube how the video stands now: an upload that arrived can still be turned down afterwards. "Remove" takes a video off this list, after a question in the page: the video stays on YouTube (delete it there in Studio), and the same file can then be uploaded again without the warning.
 
 Limits, as read from Google's pages on 2026-12-01: 100 uploads a day, a title of 100 characters, a description of 5000 bytes.
 

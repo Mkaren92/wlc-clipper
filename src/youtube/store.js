@@ -117,3 +117,16 @@ export async function recordUpload(dataDir, entry) {
   await writeJson(path.join(dataDir, UPLOADS_FILE), [upload, ...others].slice(0, KEEP_UPLOADS));
   return upload;
 }
+
+/**
+ * Take one upload off the record on this machine (asked for on 2026-12-13). The video stays on
+ * YouTube; only this list forgets it, and with it the warning before that file goes up again.
+ * Returns whether it was there.
+ */
+export async function forgetUpload(dataDir, videoId) {
+  const uploads = await readUploads(dataDir);
+  const kept = uploads.filter((upload) => upload.videoId !== videoId);
+  if (kept.length === uploads.length) return false;
+  await writeJson(path.join(dataDir, UPLOADS_FILE), kept);
+  return true;
+}

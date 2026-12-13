@@ -14,7 +14,7 @@ import { compilationDir, readTimeline } from '../src/compilation/timeline.js';
 import { readClip } from '../src/cut.js';
 import { STOPPED, stopSignalHere } from '../src/run.js';
 import { CHANNEL_ID, GoogleError, LANGUAGE, proofPair, VIDEO_ID } from '../src/youtube/google.js';
-import { connectedChannels, forgetChannel, readUploads, recordUpload, refreshTokenOf, saveChannel } from '../src/youtube/store.js';
+import { connectedChannels, forgetChannel, forgetUpload, readUploads, recordUpload, refreshTokenOf, saveChannel } from '../src/youtube/store.js';
 import { checkDetails, isThumbnail, MAX_THUMBNAIL_BYTES, PRIVACIES, setThumbnail, uploadVideo } from '../src/youtube/upload.js';
 import { HttpError } from './http.js';
 
@@ -294,6 +294,15 @@ export function addYoutubeRoutes(app, { dataDir, jobs, google, clipPath, pause }
       throw new HttpError(502, error.message);
     });
     res.json(state);
+  });
+
+  // Takes one upload off the list on this computer. The video stays on YouTube: nothing is sent
+  // to Google. Refused while a job runs, since an upload writes this record as it finishes.
+  app.delete('/api/youtube/uploads/:videoId', async (req, res) => {
+    if (!VIDEO_ID.test(req.params.videoId)) throw new HttpError(404, 'No such upload.');
+    if (jobs.busy()) throw new HttpError(409, 'Something is being made or uploaded right now. Try again when it has finished.');
+    if (!(await forgetUpload(dataDir, req.params.videoId))) throw new HttpError(404, 'This video is not on the list.');
+    res.json({ ok: true, uploads: await readUploads(dataDir) });
   });
 }
 

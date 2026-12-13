@@ -483,6 +483,18 @@ describe('the upload routes', () => {
     expect(fake.videos).toHaveLength(2);
     expect((await api('/api/youtube/uploads/video000001/check', { method: 'POST' })).data).toEqual({ upload: 'processed', rejected: null, failed: null, privacy: 'private', publishAt: '2030-01-01T10:00:00Z' });
     expect((await api('/api/youtube/uploads/video999999/check', { method: 'POST' })).status).toBe(404);
+
+    // An upload can be taken off the list on this computer; nothing is sent to Google for it.
+    const asked = fake.calls.length;
+    const before = (await api('/api/youtube')).data.uploads.map((upload) => upload.videoId);
+    expect(before).toContain('video000001');
+    const removed = await api('/api/youtube/uploads/video000001', { method: 'DELETE' });
+    expect(removed.status).toBe(200);
+    expect(removed.data.uploads.map((upload) => upload.videoId)).toEqual(before.filter((id) => id !== 'video000001'));
+    expect((await api('/api/youtube')).data.uploads.map((upload) => upload.videoId)).not.toContain('video000001');
+    expect(fake.calls).toHaveLength(asked);
+    expect((await api('/api/youtube/uploads/video000001', { method: 'DELETE' })).status).toBe(404);
+    expect((await api('/api/youtube/uploads/not-an-id!', { method: 'DELETE' })).status).toBe(404);
   });
 
   it('uploads a compilation with a title and description changed on the page, and leaves the compilation as it was', async () => {
