@@ -118,7 +118,7 @@ describe('recording live streams', () => {
         });
       });
     };
-    const recorder = createRecorder({ dir, sources: async () => sources, downloader, record, freeSpace: async () => state.free, every: 20, stalled: 60_000, retryWaits: [0.05, 0.05], now: () => Date.now() + state.offset,
+    const recorder = createRecorder({ dir, sources: async () => sources, downloader, record: (job) => record(job), freeSpace: async () => state.free, every: 20, stalled: 60_000, retryWaits: [0.05, 0.05], now: () => Date.now() + state.offset,
       measure: async () => {
         if (state.held === null) throw new Error('The recording could not be read yet.');
         return state.held;
@@ -151,6 +151,57 @@ describe('recording live streams', () => {
     // Once it has ended, nothing is said.
     recorder.stop(started.id);
     expect(await until(async () => (await recorder.list()).find((one) => one.status === 'ended'))).toMatchObject({ behind: null });
+  });
+
+  it('starts a recording that stays behind its stream again, from where its file ends, and leaves one that catches up alone', async () => {
+    const { dir, state, recorder } = standIns({ [A]: {} });
+    const grow = (one) => appendFile(path.join(dir, `${one.id}.ts`), 'more');
+    const first = await recorder.start({ url: link(A) });
+    await until(() => state.ends.get(first.id));
+    // 300 s of the stream's time have gone by, and the file holds 100 of them.
+    state.offset = 300_000;
+    state.held = 100;
+    await grow(first);
+    await until(async () => (await recorder.list())[0].behind >= 200);
+    // Two minutes later it has caught up by 50 s: slow, but on its way. It goes on.
+    state.offset = 430_000;
+    state.held = 280;
+    await grow(first);
+    await until(async () => (await recorder.list())[0].behind <= 155);
+    expect(recorder.count()).toBe(1);
+    expect(state.backs).toEqual([0]);
+    // Two more minutes, and it is no nearer: started again, back to where the file ends and a little more.
+    state.offset = 560_000;
+    state.held = 400;
+    await grow(first);
+    const all = await until(async () => {
+      const list = await recorder.list();
+      return list.length === 2 && list.some((one) => one.why === 'reconnected') ? list : null;
+    });
+    expect(all.map((one) => one.status).sort()).toEqual(['ended', 'recording']);
+    expect(state.backs[1]).toBeGreaterThanOrEqual(190);
+    expect(state.backs[1]).toBeLessThanOrEqual(195);
+    recorder.stop(all.find((one) => one.status === 'recording').id);
+    await until(() => recorder.count() === 0);
+  });
+
+  it('does not start slow recordings again when most are behind: then it is the line', async () => {
+    const { dir, state, recorder } = standIns({ [A]: {}, [B]: {} });
+    const both = [await recorder.start({ url: link(A) }), await recorder.start({ url: link(B) })];
+    await until(() => both.every((one) => state.ends.get(one.id)));
+    const look = async (offset, held) => {
+      Object.assign(state, { offset, held });
+      for (const one of both) await appendFile(path.join(dir, `${one.id}.ts`), 'more');
+      await until(async () => (await recorder.list()).every((one) => one.behind >= offset / 1000 - held && one.behind <= offset / 1000 - held + 5));
+    };
+    // Both fall behind together, look by look, for far longer than one alone would be given.
+    await look(90_000, 80);
+    await look(200_000, 120);
+    await look(290_000, 160);
+    await look(380_000, 180);
+    expect(recorder.count()).toBe(2);
+    expect(state.backs).toEqual([0, 0]);
+    await recorder.stopAll();
   });
 
   it('records a live stream of a channel in the list into a file named by the tool, until it is stopped', async () => {
@@ -288,7 +339,7 @@ describe('recording live streams', () => {
     }
     expect(await until(async () => (await recorder.list()).find((one) => one.id === b.id && one.why === 'restarted'))).toMatchObject({ status: 'ended' });
     // As far back as it may go: counted from when its file last grew, before the sleep, not from the waking.
-    expect(state.backs.at(-1)).toBe(300);
+    expect(state.backs.at(-1)).toBe(600);
     expect((await recorder.list()).find((one) => one.id === a.id)).toMatchObject({ status: 'recording', why: null });
 
     for (const one of await recorder.list()) if (one.status === 'recording') recorder.stop(one.id);

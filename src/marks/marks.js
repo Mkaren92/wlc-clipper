@@ -59,7 +59,7 @@ export function markName({ label = '', channel, fileId, seconds, half }) {
 export function createMarkDesk({ recorder, outDir, tempDir = path.join(os.tmpdir(), 'clipper-marks'), measure = recordedSeconds }) {
   /** @type {Map<string, { id: string, url: string, file: string, offset: number, seconds: number, channel: string, fileId: string, title: string }>} */
   const windows = new Map();
-  /** @type {Map<string, { seconds: number, at: number }>} */
+  /** @type {Map<string, { seconds: number, at: number, growing: boolean }>} */
   const lengths = new Map();
   const pieces = [];
   let ready = null;
@@ -74,12 +74,16 @@ export function createMarkDesk({ recorder, outDir, tempDir = path.join(os.tmpdir
     return ready;
   };
 
-  /** How long a file is so far, measured at most every few seconds. */
+  /**
+   * How long a file is so far, measured at most every few seconds while it grows. A length taken
+   * while it grew is not the length of the finished file, so it is measured once more at the end:
+   * on 2026-12-16 a recording of 45 minutes stayed at the 17 it had when it was last looked at.
+   */
   async function lengthOf(file, growing) {
     const known = lengths.get(file);
-    if (known && (!growing || Date.now() - known.at < LENGTH_FOR)) return known.seconds;
+    if (known && (growing ? Date.now() - known.at < LENGTH_FOR : !known.growing)) return known.seconds;
     const seconds = await measure(file);
-    lengths.set(file, { seconds, at: Date.now() });
+    lengths.set(file, { seconds, at: Date.now(), growing });
     return seconds;
   }
 

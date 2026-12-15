@@ -18,8 +18,9 @@ import { mkdir, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'n
 import path from 'node:path';
 import { filePrefix, removeHiddenLeadIn, ytDlp } from './fetch.js';
 import { videoLink } from './fetchLink.js';
+import { startLiveRelay } from './liveRelay.js';
 import { probe } from './probe.js';
-import { run, withStop } from './run.js';
+import { isStopped, run, withStop } from './run.js';
 import { agreedSourceOf } from './sources.js';
 
 /** @typedef {import('./sources.js').Source} Source */
@@ -54,9 +55,17 @@ const QUICK = 30_000;
 // When YouTube cannot be asked whether the stream is still live (the connection is still down),
 // it is asked again after these waits, in seconds, before the stream is given up.
 const RETRY_WAITS = [5, 15, 30, 60, 60, 120, 120];
-// A recording that goes on starts this many pieces of the stream back at most (a piece is a
-// second or two), to cover what was lost while nothing was recorded.
-const MAX_BACK = 300;
+// A recording that goes on starts this many seconds of the stream back at most, to cover what
+// was lost while nothing was recorded.
+const MAX_BACK = 600;
+// A recording further behind its stream than SLOW_BEHIND seconds that has not caught up by
+// SLOW_GAIN seconds within SLOW_FOR is started again from a fresh lookup, where its file ends
+// (the owner's word on 2026-12-16, after Papillon's fell 20 minutes behind during a match). So
+// many times for one stream at most.
+const SLOW_BEHIND = 60;
+const SLOW_GAIN = 10;
+const SLOW_FOR = 120_000;
+const MAX_SLOW = 6;
 // Once a recording's file is this large, its picture is checked against the one that was asked for.
 const CHECK_FROM = 500_000;
 
@@ -71,7 +80,7 @@ const CHECK_FROM = 500_000;
  * @property {number} startedAt   milliseconds
  * @property {number | null} endedAt
  * @property {'recording' | 'ended'} status
- * @property {string | null} why  'stream-ended', 'stopped', 'cap', 'disk', 'failed', 'retrying', 'restarted' or 'closed'
+ * @property {string | null} why  'stream-ended', 'stopped', 'cap', 'disk', 'failed', 'slow', 'retrying', 'restarted', 'reconnected' or 'closed'
  * @property {number} bytes
  * @property {number | null} behind  while recording: how many seconds behind the stream it has fallen, as last measured
  */
@@ -153,24 +162,51 @@ export function pickLiveStreams(streams) {
  * would stay that much out for the whole recording.
  *
  * @param {{ manifest: string, agent?: string, file: string, seconds: number, back?: number, onPicked?: (chosen: { height: number }) => void }} job
- *   `onPicked` is told the height of the picture that was asked for, so the recording can be checked against it;
- *   `back`: how many pieces before the stream's newest one to begin at, for a recording that goes
- *   on after a break (ffmpeg begins three back by itself, and at the oldest piece there is when asked for more than there are)
+ *   `onPicked` is told the height of the picture that was asked for, so the recording can be checked against it,
+ *   and how many seconds before the stream's end it begins (`late`);
+ *   `back`: how many seconds before the stream's end to begin at, for a recording that goes on after a break
+ *   (ffmpeg begins three pieces back by itself, and at the oldest piece there is when asked for more than there are)
+ *
+ * The stream is read through the relay (liveRelay.js), which has the next pieces ready before
+ * ffmpeg asks for them. If the relay cannot read the stream, ffmpeg reads it from YouTube itself,
+ * as it did until 2026-12-16: slower, but a recording all the same.
  */
-export async function recordLive({ manifest, agent, file, seconds, back = 0, onPicked = () => {} }) {
-  const input = liveInput(manifest, agent);
-  const { stdout } = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', ...input], { timeout: 3 * 60 * 1000 });
-  const chosen = pickLiveStreams(JSON.parse(stdout).streams);
-  onPicked({ height: chosen.height });
-  await run('ffmpeg', [
-    '-y', '-hide_banner', '-loglevel', 'error', ...(back > 3 ? ['-live_start_index', String(-Math.round(back))] : []), ...input,
-    '-map', chosen.video, ...(chosen.audio === null ? [] : ['-map', chosen.audio]),
-    '-c', 'copy', '-t', String(seconds), '-f', 'mpegts', file,
-  ]);
+export async function recordLive({ manifest, agent, file, seconds, back = 0, onPicked = () => {}, openRelay = startLiveRelay }) {
+  const look = async (input) => pickLiveStreams(JSON.parse((await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', ...input], { timeout: 3 * 60 * 1000 })).stdout).streams);
+  let relay = null;
+  try {
+    let input = null;
+    let chosen;
+    try {
+      relay = await openRelay(manifest, { agent });
+      input = relayInput(relay.url);
+      chosen = await look(input);
+    } catch (error) {
+      await relay?.close();
+      relay = null;
+      if (isStopped()) throw error;
+      input = liveInput(manifest, agent);
+      chosen = await look(input);
+    }
+    relay?.begin();
+    // A piece is a second or more, so without the relay to count them this many is at least that long.
+    const start = back <= 3 ? { pieces: 0, seconds: 0 } : (relay?.back(back) ?? { pieces: Math.round(back), seconds: back });
+    onPicked({ height: chosen.height, late: start.seconds });
+    await run('ffmpeg', [
+      '-y', '-hide_banner', '-loglevel', 'error', ...(start.pieces > 3 ? ['-live_start_index', String(-start.pieces)] : []), ...input,
+      '-map', chosen.video, ...(chosen.audio === null ? [] : ['-map', chosen.audio]),
+      '-c', 'copy', '-t', String(seconds), '-f', 'mpegts', file,
+    ]);
+  } finally {
+    await relay?.close();
+  }
 }
 
+/** How ffprobe and ffmpeg are pointed at the relay: a plain address on this machine, and nothing else may be opened. */
+export const relayInput = (url) => ['-protocol_whitelist', 'http,tcp', '-i', url];
+
 /**
- * How ffprobe and ffmpeg are pointed at a live playlist.
+ * How ffprobe and ffmpeg are pointed at a live playlist on YouTube itself, when the relay cannot be used.
  *
  * Only https, so a playlist cannot point ffmpeg at a file on this computer.
  *
@@ -259,6 +295,22 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
     entry.stopper.abort();
   }
 
+  /**
+   * Whether most recordings are behind, which is the internet line and not one stream's
+   * connection: starting one again would only download its missing part on top of the rest.
+   */
+  const lineIsFull = () => [...live.values()].filter((entry) => entry.behind > SLOW_BEHIND).length > Math.max(1, live.size / 2);
+
+  /** Whether a recording is far behind its stream and has not been catching up for a while. */
+  function isStuck(entry) {
+    if (!(entry.behind > SLOW_BEHIND)) {
+      entry.slow = null;
+      return false;
+    }
+    if (!entry.slow || entry.behind <= entry.slow.behind - SLOW_GAIN) entry.slow = { at: now(), behind: entry.behind };
+    return now() - entry.slow.at >= SLOW_FOR && entry.slows < MAX_SLOW;
+  }
+
   async function watch() {
     // A watch that has not looked for longer than a file may stand still was frozen with everything
     // else: the PC was asleep (34 minutes on 2026-12-08, with eight streams recording). On waking,
@@ -270,6 +322,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
     const at = now();
     if (lookedAt && at - lookedAt > stalled) for (const entry of live.values()) entry.wokeAt = at;
     lookedAt = at;
+    const full = lineIsFull();
     for (const entry of live.values()) {
       const size = await stat(fileOf(entry.id)).then((file) => file.size, () => 0);
       if (size > entry.size) {
@@ -286,7 +339,11 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
         // older than the length it was compared with, and "behind" came out short (a test caught it
         // giving 0 for 480 on a busy PC, 2026-12-13).
         const held = await measure(fileOf(entry.id)).catch(() => null);
-        if (held !== null) entry.behind = Math.max(0, Math.round((now() - entry.facts.startedAt) / 1000 - held));
+        if (held !== null) entry.behind = Math.max(0, Math.round(entry.late + (now() - entry.facts.startedAt) / 1000 - held));
+        if (isStuck(entry) && !full) {
+          end(entry, 'slow');
+          continue;
+        }
         // The picture that was asked for is the picture that is being recorded, or the recording
         // is thrown away and started again: a small picture must never pass for the stream.
         if (size >= CHECK_FROM && entry.height && !entry.checked) {
@@ -313,11 +370,11 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
   /**
    * Start recording a live stream.
    *
-   * @param {{ url: string, restarts?: number, resumes?: number, quick?: number, back?: number }} ask
+   * @param {{ url: string, restarts?: number, resumes?: number, quick?: number, slows?: number, back?: number }} ask
    *   all but `url` are the recorder's own, for a recording that goes on after a break
    * @returns {Promise<Recording>}
    */
-  async function start({ url, restarts = 0, resumes = 0, quick = 0, back = 0 }) {
+  async function start({ url, restarts = 0, resumes = 0, quick = 0, slows = 0, back = 0 }) {
     const checked = videoLink(url);
     if (checked.site !== 'youtube') throw new Error('Only a YouTube stream can be recorded.');
     const taken = () => {
@@ -356,7 +413,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
     let id = base;
     for (let n = 2; names.includes(`${id}.ts`) || names.includes(`${id}.json`); n++) id = `${base}_${n}`;
     const entry = {
-      id, stopper: new AbortController(), why: null, size: 0, grewAt: now(), wokeAt: 0, restarts, resumes, quick, height: 0, checked: false,
+      id, stopper: new AbortController(), why: null, size: 0, grewAt: now(), wokeAt: 0, restarts, resumes, quick, slows, late: 0, slow: null, height: 0, checked: false,
       facts: { url: checked.url, videoId: checked.fileId, channel: source.name, title: String(stream.title ?? '').slice(0, 200), startedAt, endedAt: null, status: 'recording', why: null },
     };
     live.set(id, entry);
@@ -367,8 +424,9 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
       watcher.unref?.();
     }
 
-    const onPicked = ({ height }) => {
+    const onPicked = ({ height, late = 0 }) => {
       entry.height = height;
+      entry.late = late;
     };
     withStop(entry.stopper.signal, () => record({ manifest, agent: stream.agent, file: fileOf(id), seconds: MAX_RECORD_SECONDS, back, onPicked }))
       // ffmpeg ended by itself and without complaint: the longest length was reached, the stream
@@ -380,18 +438,19 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
         const why = entry.why ?? how;
         // Ended by the owner, the limit, the disk or the closing dashboard: that is the end of it.
         // Anything else may be a break in a stream that is still live.
-        const broke = why === 'ended' || why === 'failed' || why === 'wrong-picture';
+        const broke = why === 'ended' || why === 'failed' || why === 'wrong-picture' || why === 'slow';
         const lasted = Date.now() - startedAt;
         const again = {
           url: checked.url,
           restarts: entry.restarts + (why === 'wrong-picture' ? 1 : 0),
           resumes: entry.resumes + (why === 'wrong-picture' ? 0 : 1),
           quick: lasted < QUICK ? entry.quick + 1 : 0,
-          // Far enough back to cover what was lost since the file last grew, and the half minute a
-          // new recording takes to begin (measured: started 10 pieces back, it began 5 s after the
-          // old one's end). A piece is a second or more, so this many pieces is at least that long;
-          // what the two files both hold does no harm.
-          back: why === 'wrong-picture' ? 0 : Math.min(MAX_BACK, 30 + Math.ceil((now() - entry.grewAt) / 1000)),
+          slows: entry.slows + (why === 'slow' ? 1 : 0),
+          // Far enough back, in seconds, to cover what was lost since the file last grew, and the
+          // half minute a new recording takes to begin (measured: started 10 pieces back, it began
+          // 5 s after the old one's end). What the two files both hold does no harm. One that was
+          // too slow goes on from where its file ends, however far back that is.
+          back: why === 'wrong-picture' ? 0 : why === 'slow' ? entry.behind + 30 : Math.min(MAX_BACK, 30 + Math.ceil((now() - entry.grewAt) / 1000)),
         };
         const allowed = broke && !closing && (why === 'wrong-picture' ? entry.restarts < MAX_RESTARTS : entry.resumes < MAX_RESUMES && again.quick < 3);
         const say = async (reason) => {
@@ -420,7 +479,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
         for (const wait of [0, ...retryWaits]) {
           if (wait > 0) await pause(wait);
           if (closing) return;
-          const outcome = await start(again).then(() => 'restarted', (error) => (error.notLive ? 'stream-ended' : error.lookup ? null : 'failed'));
+          const outcome = await start(again).then(() => (why === 'slow' ? 'reconnected' : 'restarted'), (error) => (error.notLive ? 'stream-ended' : error.lookup ? null : 'failed'));
           if (outcome === null) continue;
           if (why !== 'wrong-picture') await say(outcome);
           return;

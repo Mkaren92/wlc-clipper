@@ -1,6 +1,6 @@
 # Roadmap
 
-Last updated 2026-12-14. Update this file when something here changes.
+Last updated 2026-12-16. Update this file when something here changes.
 
 ## Built
 
@@ -8,6 +8,7 @@ Version 1 of the spec is complete: all three "evenings".
 
 - "Remove" on the Upload page's list of uploads (2026-12-13): takes one video off the record on this PC, after a question in the page; the video stays on YouTube. Driven in Chrome on a scratch dashboard with two made-up uploads; not tried on the owner's own list.
 - Mark goals by hand (2026-12-13), on the Download page, in place of reading the match timer: for each goal and each stream, a strip of pictures and a two-minute piece in the player, "The goal is here", and the clip is cut from 5 s before to 20 s after; from a recording, or from 10 minutes of a finished stream downloaded around a place typed; the next goal of a stream opens where the match clock says it should be
+- Live streams read through a relay that fetches the next pieces several at once, and a recording that stays behind started again by itself (2026-12-16, after Papillon fell 20 minutes behind): 14 times as fast as the stream plays against 3 on a low-latency stream, and eight real streams within 9 s for five minutes (`docs/decisions.md`)
 - Live playlists asked for compressed (2026-12-13): a low-latency stream's playlist (1-second pieces, an hour of them, 4 to 5 MB read again every second) took 29 to 55 Mbit/s a recording and left two of eight recordings 14 and 16 minutes behind; compressed it is about 70 KB
 - A clip from "Mark goals by hand" keeps the mark in its file (2026-12-13), and a compilation takes it as the moment the streamer sees the goal, so for a match marked by hand only the goal's own video is marked in the compilation; the Compilations page also stopped saying 25 s for clips that end 20 s after their goal
 - Three matches on the Download page and 30 recordings at once (2026-12-13); in the marking strip the picture of the part in the player is framed, and the place where the goal probably is has a dashed frame (until then the guess was framed whatever was shown)
@@ -69,11 +70,10 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-688 tests pass (on the home PC on 2026-12-13, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
+698 tests pass (on the home PC on 2026-12-16, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
 
 ## Waiting on the owner
 
-- **Starting a recording again when it keeps falling behind** (2026-12-13, late match). With the compressed playlist the line is no longer the cause, but YouTube's speed for one recording's connection varies, and two low-latency streams fell 4 minutes behind while a fresh connection to each read at 1.7 to 2.7 times real time (`docs/decisions.md`). Proposed: start it again from a fresh lookup, further back than its file ends, when it is over a minute behind and still falling and the line is not full. It changes the rule that "behind" is only shown; the owner has not answered.
 
 - **The penalty won card's look** (2026-12-03). Made quickly at the owner's word, with three choices of Claude's: the title says "PENALTY WON", the score (the one before the kick) is always shown, and the team's logo leans in a compilation as on a goal. Look at it on the Cards page and in a compilation, and say if any should change.
 - **The VAR reaction card's look, and cancelled goals** (2026-12-01). Three things were chosen without the owner: the card says "VAR REACTION" (not just "VAR"), it has no team, and the score is always shown. And a goal that VAR cancelled still counts in the score, the title ideas and the scorers while it has a goal card: should a goal card get a "cancelled by VAR" mark?
@@ -117,6 +117,7 @@ Found at the first match recorded live, on the home PC on 2026-12-02:
 - Mark goals by hand (2026-12-13) on a real match. Driven in a hidden Chrome on a scratch dashboard with a generated recording and a stand-in finished stream; the owner has not used it yet.
 - Taking only the sound of the picture's own version (2026-12-13) at a real match: measured with a local playlist of three versions, then on one real stream the same afternoon (Holly Cashin, 1080p): the PC took in 3 to 4 Mbit/s while the file grew by 0.8 to 1.7, against 41 to 1 for Papillon on 2026-12-12, and it stayed 1 to 9 s behind. Some is still downloaded twice (two connections took about the same amount); the stream's playlist was not read to see why.
 - The mark kept in a clip (2026-12-13): written and read back by a test on a generated recording with the real ffmpeg (same length, picture and sound from zero), and the Compilations page driven in a hidden Chrome on a scratch dashboard with a tagged clip and an untagged one. Not done: a compilation generated from a tagged clip (the engine reads the same `goalMark` the page does, through `lineUpGoal`), and a real match.
+- **The live relay and the automatic reconnect (2026-12-16) over a whole match**, with several low-latency streams at once. Do not call falling behind fixed before that has been seen.
 - The compressed playlist (2026-12-13) over a whole match. Tried after the matches: 40 s of Simz and 2 minutes of Saeed TV (low latency, through the recorder's own code: 2 to 3 Mbit/s in, against 54 before), and 3 minutes of Peak Fighter side by side with and without it (the same file both ways). In the dashboard at the late match the same night: eight recordings took 29 Mbit/s together, against over 200 earlier; two low-latency streams still fell behind, for another cause (under "Waiting on the owner").
 - Thirty recordings at once (2026-12-13). Not tried. Measured on the home PC: each ffmpeg holds about 140 MB (about 4 GB for 30, of the 7.7 GB WSL has, with 2 GB of swap), the processor and disk are far from their limits, and the internet line filled at about 250 Mbit/s on 2026-12-12; at 3 to 8 Mbit/s a recording, 30 come to about 90 to 240. The "behind" mark is how to see it at a match. Three matches on the Download page were checked by tests of the draft only.
 - Two matches (three since 2026-12-13) in "Record live streams" and "Mark goals by hand", and twenty recordings (2026-12-10). The two panels were driven in Chrome on a scratch dashboard with a stand-in downloader (its look was not seen: the screenshot timed out); twenty streams at once were not tried, and twelve already left two recordings behind and one with picture and sound apart.

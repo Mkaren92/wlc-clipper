@@ -212,6 +212,22 @@ describe('the marking desk, on a recording', () => {
     expect((await probe(path.join(outDir, made.name))).goalMark).toBe(again.goalAt);
   }, 60_000);
 
+  it('measures a recording again once it has ended, and then keeps that length', async () => {
+    let length = 17;
+    let measured = 0;
+    const fresh = createMarkDesk({ recorder, outDir, tempDir: path.join(root, 'fresh'), measure: async () => (measured++, length) });
+    running = true;
+    try {
+      expect((await fresh.source('rec', ID)).seconds).toBe(17);
+    } finally {
+      running = false;
+    }
+    length = 45;
+    expect(await fresh.source('rec', ID)).toMatchObject({ seconds: 45, running: false });
+    expect((await fresh.source('rec', ID)).seconds).toBe(45);
+    expect(measured).toBe(2);
+  });
+
   it('never cuts a clip short: one whose last second is not recorded yet waits', async () => {
     running = true;
     try {
