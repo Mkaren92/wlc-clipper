@@ -12,6 +12,31 @@ import { afterGoal } from '../marks/sums.js';
 /** How long after the goal its video stays beside a reaction, until the owner says otherwise. */
 export const GOAL_SHOWN_AFTER = 10;
 
+/**
+ * How much of the split screen the streamer has while the goal's video is beside it (asked for on
+ * 2026-12-19: "2/3, 1/2, 3/4 of screen and remaining for goal video"). Set on the card, for every
+ * video under it. Half is how it was before, and a card saved before has it.
+ */
+export const GOAL_SHARES = { '1/2': 1 / 2, '2/3': 2 / 3, '3/4': 3 / 4 };
+
+/**
+ * The two parts of the frame while a goal's video is beside a reaction. In a wide frame the
+ * streamer is on the left and the goal on the right; in a tall one the goal is on top and the
+ * streamer below. Both are a whole, even number of pixels and together fill the frame.
+ *
+ * @param {{ width: number, height: number }} size
+ * @param {keyof typeof GOAL_SHARES} [share]   the streamer's part
+ * @returns {{ wide: boolean, main: { width: number, height: number }, second: { width: number, height: number } }}
+ */
+export function goalSplit({ width, height }, share = '1/2') {
+  const wide = width >= height;
+  const whole = wide ? width : height;
+  const mainPart = Math.round((whole * (GOAL_SHARES[share] ?? 1 / 2)) / 2) * 2;
+  return wide
+    ? { wide, main: { width: mainPart, height }, second: { width: width - mainPart, height } }
+    : { wide, main: { width, height: mainPart }, second: { width, height: height - mainPart } };
+}
+
 const milli = (seconds) => Math.round(seconds * 1000) / 1000;
 
 /**

@@ -1,11 +1,12 @@
 # Roadmap
 
-Last updated 2026-12-16. Update this file when something here changes.
+Last updated 2026-12-19. Update this file when something here changes.
 
 ## Built
 
 Version 1 of the spec is complete: all three "evenings".
 
+- The streamer's part of the screen beside a goal's video (2026-12-19): half, 2/3 or 3/4, set on the card with the goal's video; the goal's video has the rest
 - "Remove" on the Upload page's list of uploads (2026-12-13): takes one video off the record on this PC, after a question in the page; the video stays on YouTube. Driven in Chrome on a scratch dashboard with two made-up uploads; not tried on the owner's own list.
 - Mark goals by hand (2026-12-13), on the Download page, in place of reading the match timer: for each goal and each stream, a strip of pictures and a two-minute piece in the player, "The goal is here", and the clip is cut from 5 s before to 20 s after; from a recording, or from 10 minutes of a finished stream downloaded around a place typed; the next goal of a stream opens where the match clock says it should be
 - Live streams read through a relay that fetches the next pieces several at once, and a recording that stays behind started again by itself (2026-12-16, after Papillon fell 20 minutes behind): 14 times as fast as the stream plays against 3 on a low-latency stream, and eight real streams within 9 s for five minutes (`docs/decisions.md`)
@@ -70,7 +71,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-698 tests pass (on the home PC on 2026-12-16, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
+699 tests pass (on the home PC on 2026-12-19, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
 
 ## Waiting on the owner
 
@@ -117,7 +118,8 @@ Found at the first match recorded live, on the home PC on 2026-12-02:
 - Mark goals by hand (2026-12-13) on a real match. Driven in a hidden Chrome on a scratch dashboard with a generated recording and a stand-in finished stream; the owner has not used it yet.
 - Taking only the sound of the picture's own version (2026-12-13) at a real match: measured with a local playlist of three versions, then on one real stream the same afternoon (Holly Cashin, 1080p): the PC took in 3 to 4 Mbit/s while the file grew by 0.8 to 1.7, against 41 to 1 for Papillon on 2026-12-12, and it stayed 1 to 9 s behind. Some is still downloaded twice (two connections took about the same amount); the stream's playlist was not read to see why.
 - The mark kept in a clip (2026-12-13): written and read back by a test on a generated recording with the real ffmpeg (same length, picture and sound from zero), and the Compilations page driven in a hidden Chrome on a scratch dashboard with a tagged clip and an untagged one. Not done: a compilation generated from a tagged clip (the engine reads the same `goalMark` the page does, through `lineUpGoal`), and a real match.
-- **The live relay and the automatic reconnect (2026-12-16) over a whole match**, with several low-latency streams at once. Do not call falling behind fixed before that has been seen.
+- **The live relay and the automatic reconnect (2026-12-16) over more than one match.** Seen over a whole match once, on 2026-12-19 on the home PC (Liverpool–Tottenham): thirteen streams, ten of them low-latency (1-second pieces), recorded for about two hours; none more than 25 s behind its stream (most within 15 s), no hole in any file, each file as long as the time it recorded, the dashboard's main thread at 30 to 50%, 35 to 45 Mbit/s in for 31 to 38 saved. One stream (Rich Footy) ended and went on in a new file four times, each new file overlapping the old by 21 to 53 s (compared by picture), so nothing was lost; why its ffmpeg ended is recorded nowhere. Seven streams ended by themselves after the match and were each found ended by YouTube. One match is not proof: keep watching the "behind" marks.
+- The streamer's part of the screen (2026-12-19) on the Compilations page: tested by rendering, used by the owner at the match on a second dashboard, not driven in a browser by Claude.
 - The compressed playlist (2026-12-13) over a whole match. Tried after the matches: 40 s of Simz and 2 minutes of Saeed TV (low latency, through the recorder's own code: 2 to 3 Mbit/s in, against 54 before), and 3 minutes of Peak Fighter side by side with and without it (the same file both ways). In the dashboard at the late match the same night: eight recordings took 29 Mbit/s together, against over 200 earlier; two low-latency streams still fell behind, for another cause (under "Waiting on the owner").
 - Thirty recordings at once (2026-12-13). Not tried. Measured on the home PC: each ffmpeg holds about 140 MB (about 4 GB for 30, of the 7.7 GB WSL has, with 2 GB of swap), the processor and disk are far from their limits, and the internet line filled at about 250 Mbit/s on 2026-12-12; at 3 to 8 Mbit/s a recording, 30 come to about 90 to 240. The "behind" mark is how to see it at a match. Three matches on the Download page were checked by tests of the draft only.
 - Two matches (three since 2026-12-13) in "Record live streams" and "Mark goals by hand", and twenty recordings (2026-12-10). The two panels were driven in Chrome on a scratch dashboard with a stand-in downloader (its look was not seen: the screenshot timed out); twenty streams at once were not tried, and twelve already left two recordings behind and one with picture and sound apart.
@@ -187,7 +189,7 @@ Nothing is decided. Ideas the owner has been offered:
 - For marking goals by hand: all the streams of one goal side by side, to mark them in one look
 - A waiting list for streams that are still live: the clips asked for wait, and download by themselves once YouTube has prepared the stream
 - Trying a part from a stream that has only just ended (`post_live`), which is refused today only out of caution; if it works, the wait after a stream's end goes
-- For recording live streams: keeping Windows awake by itself while something is recorded; joining a stream late and catching up from its beginning (about 4.6 times as fast as it plays; its file cannot be read until it is finished, so the clips would wait for the catch-up); a count of recordings in the side column; Twitch; 720p to halve the disk
+- For recording live streams: keeping the last lines of ffmpeg's error output and the relay's reason in a recording's note, so a recording that goes on in a new file says why (Rich Footy did four times on 2026-12-19); keeping Windows awake by itself while something is recorded; joining a stream late and catching up from its beginning (about 4.6 times as fast as it plays; its file cannot be read until it is finished, so the clips would wait for the catch-up); a count of recordings in the side column; Twitch; 720p to halve the disk
 
 - Refreshing an open Sources page by itself when a sync brings a change; now it shows the older list until reloaded, and refuses "Save the list"
 - Covering swear words in `post.txt` titles too, where YouTube is strictest; and turning the cover or the muffle on or off for a clip that is already made

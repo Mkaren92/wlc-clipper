@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { soundKindOf } from '../src/cards/config.js';
 import { saveCardPng, saveMatch } from '../src/cards/match.js';
 import { buildCompilation, creditLayout, creditSubtitles } from '../src/compilation/build.js';
-import { goalInClip, goalSourceOf, lineUpGoal } from '../src/compilation/goal.js';
+import { goalInClip, goalSourceOf, goalSplit, lineUpGoal } from '../src/compilation/goal.js';
 import { buildDescription, cardTitle, chapterProblem, chaptersOf, chapterTime, countHashtags, DEFAULT_POST, fansIn, matchStory, MAX_TAGS_LENGTH, MAX_TITLE_IDEAS, suggestHashtags, suggestTags, tagsLength, tagsOf, titleIdeas } from '../src/compilation/description.js';
 import { automaticSounds, CARD_KINDS, isSoundChoice, listSoundFiles, resolveSound, soundSeconds } from '../src/compilation/sounds.js';
 import { deleteCompilation, itemsAsRead, listCompilations, newCompilationId, parseTimeline, readTimeline, saveTimeline } from '../src/compilation/timeline.js';
@@ -637,6 +637,28 @@ describe('buildCompilation', () => {
       expect(plain.items.map((item) => item.reused)).toEqual([true, true]);
     }, 240_000);
 
+    it('gives the streamer the part of the screen set on the card, and the goal\'s video the rest', async () => {
+      expect(goalSplit({ width: 1920, height: 1080 })).toEqual({ wide: true, main: { width: 960, height: 1080 }, second: { width: 960, height: 1080 } });
+      expect(goalSplit({ width: 1920, height: 1080 }, '2/3')).toMatchObject({ main: { width: 1280 }, second: { width: 640 } });
+      expect(goalSplit({ width: 1920, height: 1080 }, '3/4')).toMatchObject({ main: { width: 1440 }, second: { width: 480 } });
+      // Tall: the goal on top, the streamer below.
+      expect(goalSplit({ width: 1080, height: 1920 }, '2/3')).toEqual({ wide: false, main: { width: 1080, height: 1280 }, second: { width: 1080, height: 640 } });
+
+      // With x at 0 the goal's video shows its left edge, where its red block is: in its part of
+      // the screen the block is the first 480 pixels whatever the part's width. Three strips of
+      // the frame tell the three apart. The reaction is black there.
+      const strips = async (share) => {
+        const built = await make([card({ at: 2, after: 1.5, x: 0, ...(share ? { share } : {}) }), reaction], { id: `goal-share-${share ? share.replace('/', '-') : 'none'}` });
+        return Promise.all(['100:ih:1100:0', '100:ih:1500:0', '100:ih:1800:0'].map(async (strip) => (await redness(built.file, 40, strip)) > 160));
+      };
+      expect(await strips('1/2')).toEqual([true, false, false]); // the goal from 960
+      expect(await strips('2/3')).toEqual([false, true, false]); // from 1280
+      expect(await strips('3/4')).toEqual([false, true, true]); // from 1440
+      // Half is how it was before the setting: a card saved before makes the very same segments.
+      const before = await make([card({ at: 2, after: 1.5, x: 0 }), reaction], { id: 'goal-share-1-2' });
+      expect(before.items.map((item) => item.reused)).toEqual([true, true]);
+    }, 240_000);
+
     it('says at the card what is wrong with its goal\'s video, before encoding anything', async () => {
       await expect(make([card({}), reaction])).rejects.toThrow(/Item 1: the goal's second in "goalflash.mp4" is not set yet/);
       await expect(make([card({ at: 9 }), reaction])).rejects.toThrow(/Item 1: "goalflash.mp4", the goal's video, is only 0:05.00 long/);
@@ -647,8 +669,9 @@ describe('buildCompilation', () => {
       expect(timeline().items[0].goal).toBeNull();
       expect(timeline().items[1]).toMatchObject({ goalAt: null, goalBeside: true });
       const saved = parseTimeline({ id: 'x', name: 'X', items: [card({})] }).items[0].goal;
-      expect(saved).toEqual({ library: 'in', name: 'goalflash.mp4', at: null, after: 10, x: 0.5, sound: 'low' });
+      expect(saved).toEqual({ library: 'in', name: 'goalflash.mp4', at: null, after: 10, x: 0.5, sound: 'low', share: '1/2' });
       expect(() => parseTimeline({ id: 'x', name: 'X', items: [card({ x: 2 })] })).toThrow(/not valid/);
+      expect(() => parseTimeline({ id: 'x', name: 'X', items: [card({ share: '1/3' })] })).toThrow(/not valid/);
       expect(() => parseTimeline({ id: 'x', name: 'X', items: [card({ path: '/etc/passwd' })] })).toThrow(/not valid/);
     });
 

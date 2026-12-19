@@ -17,7 +17,7 @@ import { probe } from '../probe.js';
 import { run } from '../run.js';
 import { formatAssTime, formatClock } from '../time.js';
 import { buildDescription, cardTitle } from './description.js';
-import { lineUpGoal } from './goal.js';
+import { goalSplit, lineUpGoal } from './goal.js';
 import { resolveSound } from './sounds.js';
 import { compilationDir, DEFAULT_CARD_SECONDS, PRESETS } from './timeline.js';
 
@@ -273,11 +273,15 @@ async function planVideo(item, resolveVideo, pictures = {}, goal = null) {
     recipe.push('beside-4', other, otherFile.size, Math.round(otherFile.mtimeMs), from, to, item.beside.sound);
   } else if (lined && lined.seconds > 0) {
     // The goal's video of the card above. A clip that begins after it is over is shown alone.
+    const share = goal.share ?? '1/2';
     beside = {
-      source: goal.source, start: lined.from, seconds: lined.seconds, x: goal.x,
+      source: goal.source, start: lined.from, seconds: lined.seconds, x: goal.x, share,
       hasAudio: goal.info.audioStreams > 0 && goal.sound !== 'off', sound: goal.sound,
     };
     recipe.push('beside-4', goal.source, goal.file.size, Math.round(goal.file.mtimeMs), lined.from, lined.to, goal.sound, 'shown-1', goal.x);
+    // The streamer's share of the screen goes in only when it is not half, so segments made
+    // before the setting existed are still good.
+    if (share !== '1/2') recipe.push('share-1', share);
   }
   // The number is for how a credit is drawn (2: on a plate with an edge and a shadow); change it when that changes.
   if (credit) recipe.push('credit-2');
@@ -404,8 +408,11 @@ async function makeSegment(plan, { name, size, workDir }) {
  * @returns {string[]}
  */
 function besideArgs(plan, { width, height }, after, length, badge = null) {
-  const wide = width >= height;
-  const half = wide ? `${width / 2}:${height}` : `${width}:${height / 2}`;
+  // Half and half, unless a goal's video gives the streamer more (`share`, goalSplit).
+  const split = goalSplit({ width, height }, plan.beside.share ?? '1/2');
+  const wide = split.wide;
+  const mainBox = `${split.main.width}:${split.main.height}`;
+  const secondBox = `${split.second.width}:${split.second.height}`;
   const until = plan.beside.seconds.toFixed(3);
   const shown = typeof plan.beside.x === 'number' ? `:(iw-ow)*${plan.beside.x.toFixed(3)}:(ih-oh)/2` : '';
   // The second video is read from its beginning and its start is cut in the graph, when the
@@ -421,10 +428,10 @@ function besideArgs(plan, { width, height }, after, length, badge = null) {
     `[0:v:0]fps=${OUT_FPS},split=2[whole][part]`,
     `[whole]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1[full]`,
     // The cropped copy of the main video is only needed while the split lasts.
-    `[part]trim=duration=${until},scale=${half}:force_original_aspect_ratio=increase,crop=${half},setsar=1[main]`,
+    `[part]trim=duration=${until},scale=${mainBox}:force_original_aspect_ratio=increase,crop=${mainBox},setsar=1[main]`,
     // The second video fills its half the same way: its middle, at full height. A goal's video
     // shows the part the owner chose for it instead (`x`: 0 the left, 1 the right).
-    `[1:v:0]${skip}fps=${OUT_FPS},scale=${half}:force_original_aspect_ratio=increase,crop=${half}${shown},setsar=1[second]`,
+    `[1:v:0]${skip}fps=${OUT_FPS},scale=${secondBox}:force_original_aspect_ratio=increase,crop=${secondBox}${shown},setsar=1[second]`,
     wide ? '[main][second]hstack=inputs=2[split]' : '[second][main]vstack=inputs=2[split]',
     // The split picture covers the whole one until the second video ends, to the frame.
     badge

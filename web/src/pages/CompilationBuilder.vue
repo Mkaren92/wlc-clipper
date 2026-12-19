@@ -3,8 +3,8 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { goalType, isIcon, minuteLabel, soundKindOf, THUMBNAIL_SIZE } from '../../../src/cards/config.js';
 import { matchScore, thumbnail } from '../../../src/cards/templates.js';
-import { COMBINE_SIZES, halves } from '../../../src/combine/layout.js';
-import { goalInClip, GOAL_SHOWN_AFTER, goalSourceOf, lineUpGoal } from '../../../src/compilation/goal.js';
+import { COMBINE_SIZES } from '../../../src/combine/layout.js';
+import { goalInClip, GOAL_SHARES, GOAL_SHOWN_AFTER, goalSourceOf, goalSplit, lineUpGoal } from '../../../src/compilation/goal.js';
 import { afterGoal } from '../../../src/marks/sums.js';
 import { buildDescription, chapterProblem, chaptersOf, countHashtags, creditsOf, fansIn, MAX_DESCRIPTION_BYTES, MAX_HASHTAGS, MAX_TAGS_LENGTH, MAX_TITLE, STANDING_POST, suggestHashtags, suggestTags, tagsLength, tagsOf, titleIdeas } from '../../../src/compilation/description.js';
 import { madeName } from '../../../src/fetchLink.js';
@@ -198,11 +198,11 @@ const FRAME = 1 / 30;
 const mediaUrl = (video) => (video.library === 'in' ? api.videoUrl(video.name)
   : video.library === 'parts' ? api.partUrl(video.name)
     : video.library === 'clips' ? api.clipUrl(video.name, 0) : api.combinedUrl(video.name, 0));
-/** The shape of the half the goal's video is shown in, for its player. */
-const goalShape = computed(() => {
-  const { width, height } = halves(COMBINE_SIZES[current.value?.preset ?? 'landscape']).right;
+/** The shape of the part the goal's video is shown in, for its player: it follows the card's share. */
+function goalShape(card) {
+  const { width, height } = goalSplit(COMBINE_SIZES[current.value?.preset ?? 'landscape'], card.goal?.share ?? '1/2').second;
   return `${width} / ${height}`;
-});
+}
 function toggleGoal(card, on) {
   if (!on) {
     card.goal = null;
@@ -210,7 +210,7 @@ function toggleGoal(card, on) {
   }
   const first = everyVideo.value[0];
   const at = first.indexOf('/');
-  card.goal = { library: first.slice(0, at), name: first.slice(at + 1), at: null, after: GOAL_SHOWN_AFTER, x: 0.5, sound: 'low' };
+  card.goal = { library: first.slice(0, at), name: first.slice(at + 1), at: null, after: GOAL_SHOWN_AFTER, x: 0.5, sound: 'low', share: '1/2' };
   learnLength(card.goal);
 }
 function setGoalVideo(card, value) {
@@ -934,6 +934,12 @@ async function generate() {
                       <option value="off">Off: only the streamer is heard</option>
                     </select>
                   </div>
+                  <div>
+                    <label :for="`goal-share-${item.id}`">The streamer's part of the screen</label>
+                    <select :id="`goal-share-${item.id}`" :value="item.goal.share ?? '1/2'" @change="item.goal.share = $event.target.value">
+                      <option v-for="(_, share) in GOAL_SHARES" :key="share" :value="share">{{ share === '1/2' ? 'Half (the goal has half)' : `${share} (the goal has the rest)` }}</option>
+                    </select>
+                  </div>
                 </div>
                 <div class="goal">
                   <!-- The video in the shape of its half, showing the part that will show: play it,
@@ -941,7 +947,7 @@ async function generate() {
                   <video
                     :key="key(item.goal)" :ref="(el) => { if (el) goalPlayers[item.id] = el; else delete goalPlayers[item.id]; }"
                     :src="mediaUrl(item.goal)" controls preload="metadata" playsinline
-                    :style="{ aspectRatio: goalShape, objectPosition: `${item.goal.x * 100}% 50%` }"
+                    :style="{ aspectRatio: goalShape(item), objectPosition: `${item.goal.x * 100}% 50%` }"
                     @timeupdate="goalNow[item.id] = $event.target.currentTime" @seeked="goalNow[item.id] = $event.target.currentTime"
                   />
                   <div class="goal-side">

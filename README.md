@@ -164,7 +164,7 @@ When every reaction under a goal card should have the goal itself beside it, set
 
 1. On the card in the timeline, tick "Show the goal's video beside every video under this card, lined up on the goal", and choose the goal's video (any video in the project).
 2. Play it in the small player, stop on the moment of the goal, and press **The goal is here**. "−1 frame" and "+1 frame" move it a frame at a time, and the second can also be typed in "The goal is at (seconds)".
-3. "Shown until (seconds after the goal)" says how long the goal's video stays; it starts at 10. The slider under the player chooses which part of its picture shows in its half, and the player shows that part.
+3. "Shown until (seconds after the goal)" says how long the goal's video stays; it starts at 10. "The streamer's part of the screen" says how the screen is shared: half and half (as a new card starts), 2/3 for the streamer and 1/3 for the goal, or 3/4 and 1/4. The slider under the player chooses which part of the goal's picture shows in its part, and the player, in that part's shape, shows it.
 
 Every video under the card, up to the next card, then gets the goal's video beside it by itself. Videos added under the card later get it too. Nothing is looked up: the tool uses the second you gave.
 
@@ -175,7 +175,7 @@ Every video under the card, up to the next card, then gets the goal's video besi
 - **A clip plays from its first second**, so clips are as long as their files: about 25 seconds for a clip marked by hand, 30 to 35 for one from the old timer reading.
 - **When the goal's video has less before the goal than the clip has** (say 3 seconds, and the clip has 5), the clip begins later, with the goal video's first frame. The row says by how much. Type a start on the clip, or use a goal video with more before the goal, to change that.
 - **One video without it:** untick "Show the goal's video beside it" on that video. A video with a second video of its own keeps that one.
-- The split screen, the sound choices and what happens when the goal's video ends are the same as for a second video above. The streamer's picture is always the middle of its picture.
+- The split screen, the sound choices and what happens when the goal's video ends are the same as for a second video above, except that the card can give the streamer more than half (2/3 or 3/4: in a wide compilation 1280 or 1440 of its 1920 pixels, in a tall one 1280 or 1440 of its 1920 rows, with the goal on top). The streamer's picture is always the middle of its picture.
 - Generate refuses, naming the card, while a card's goal video has no second set.
 
 It works on any card (a red card's foul, a penalty won), not only on a goal.

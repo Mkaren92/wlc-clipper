@@ -9,7 +9,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { isId } from '../cards/match.js';
 import { DEFAULT_POST } from './description.js';
-import { GOAL_SHOWN_AFTER } from './goal.js';
+import { GOAL_SHARES, GOAL_SHOWN_AFTER } from './goal.js';
 import { isSoundChoice } from './sounds.js';
 
 /** The two output shapes, both at 30 frames a second. */
@@ -49,12 +49,14 @@ const besideVideo = z.strictObject({
 // up to the next card, gets it beside it, lined up on the goal. `at` is the goal's second in
 // this video (null until the owner has pointed at it), `after` how long after the goal it is
 // shown, and `x` which part of its picture shows in its half: 0 the left, 0.5 the middle, 1 the right.
+// `share` is how much of the screen the streamer has; the goal's video has the rest (2026-12-19).
 const goalVideo = z.strictObject({
   library, name: videoName,
   at: seconds.default(null),
   after: z.number().min(1).max(120).default(GOAL_SHOWN_AFTER),
   x: z.number().min(0).max(1).default(0.5),
   sound: z.enum(BESIDE_SOUNDS).default('low'),
+  share: z.enum(/** @type {[keyof typeof GOAL_SHARES, ...Array<keyof typeof GOAL_SHARES>]} */ (Object.keys(GOAL_SHARES))).default('1/2'),
 });
 
 // A video is named by the folder it is in and its name there, never by a path.
