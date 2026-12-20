@@ -82,6 +82,7 @@ const CHECK_FROM = 500_000;
  * @property {'recording' | 'ended'} status
  * @property {string | null} why  'stream-ended', 'stopped', 'cap', 'disk', 'failed', 'slow', 'retrying', 'restarted', 'reconnected' or 'closed'
  * @property {number} bytes
+ * @property {number} late        how many seconds before the stream's live end its file begins (0 in a note from before 2026-12-20)
  * @property {number | null} behind  while recording: how many seconds behind the stream it has fallen, as last measured
  */
 
@@ -414,7 +415,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
     for (let n = 2; names.includes(`${id}.ts`) || names.includes(`${id}.json`); n++) id = `${base}_${n}`;
     const entry = {
       id, stopper: new AbortController(), why: null, size: 0, grewAt: now(), wokeAt: 0, restarts, resumes, quick, slows, late: 0, slow: null, height: 0, checked: false,
-      facts: { url: checked.url, videoId: checked.fileId, channel: source.name, title: String(stream.title ?? '').slice(0, 200), startedAt, endedAt: null, status: 'recording', why: null },
+      facts: { url: checked.url, videoId: checked.fileId, channel: source.name, title: String(stream.title ?? '').slice(0, 200), startedAt, late: 0, endedAt: null, status: 'recording', why: null },
     };
     live.set(id, entry);
     await note(entry);
@@ -424,9 +425,14 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
       watcher.unref?.();
     }
 
+    // Kept in the note too: with the time it was started, it says which moment the file begins at,
+    // which is how a goal marked in one recording is looked for in the others (src/marks/sums.js).
+    let noted = Promise.resolve();
     const onPicked = ({ height, late = 0 }) => {
       entry.height = height;
       entry.late = late;
+      entry.facts = { ...entry.facts, late };
+      noted = note(entry);
     };
     withStop(entry.stopper.signal, () => record({ manifest, agent: stream.agent, file: fileOf(id), seconds: MAX_RECORD_SECONDS, back, onPicked }))
       // ffmpeg ended by itself and without complaint: the longest length was reached, the stream
@@ -465,6 +471,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
           clearInterval(watcher);
           watcher = null;
         }
+        await noted; // never two notes of one recording written at once
         await note(entry);
         if (why === 'wrong-picture') {
           // The tool's own file, begun a moment ago with the wrong picture: not kept, so no clip is ever cut from it.
@@ -522,7 +529,7 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
       const closed = facts.status === 'recording' && !running;
       all.push({
         id, name: `${id}.ts`, url: String(facts.url ?? ''), videoId: facts.videoId, channel: String(facts.channel ?? ''), title: String(facts.title ?? ''),
-        startedAt: Number(facts.startedAt) || 0, endedAt: closed ? (file ? Math.round(file.mtimeMs) : null) : (facts.endedAt ?? null),
+        startedAt: Number(facts.startedAt) || 0, late: Number(facts.late) || 0, endedAt: closed ? (file ? Math.round(file.mtimeMs) : null) : (facts.endedAt ?? null),
         status: running ? 'recording' : 'ended', why: closed ? 'closed' : (facts.why ?? null), bytes: file?.size ?? 0, behind,
       });
     }

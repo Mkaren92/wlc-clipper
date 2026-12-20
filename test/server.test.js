@@ -664,7 +664,7 @@ describe('sources and fetching', () => {
       const asked = await window({ url: `${link}&t=90s`, at: 600 });
       expect(asked.data).toMatchObject({ kind: 'mark-window' });
       const done = await finished(asked.data.id);
-      expect(done).toMatchObject({ status: 'done', result: { window: expect.stringMatching(/^w[0-9a-f]{12}$/), offset: 300, channel: 'Agreed Channel' } });
+      expect(done).toMatchObject({ status: 'done', result: { window: expect.stringMatching(/^w[0-9a-f]{12}$/), offset: 300, at: 600, channel: 'Agreed Channel' } });
       const { window: id } = done.result;
       expect((await api(`/api/marks/source/win/${id}`)).data).toMatchObject({ kind: 'win', id, offset: 300, running: false, channel: 'Agreed Channel', url: link });
       // Nothing of it is among the videos.

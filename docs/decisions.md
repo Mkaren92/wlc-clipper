@@ -978,6 +978,15 @@ Each could have been mended (ignore small text, distrust readings over 100 minut
 - **The draft keeps where each goal was marked.** The page's form was already kept in the browser; each action now also holds its marks (stream, place, the clip's job, the clip's name), under a key of its own, so a reload during a match loses nothing, and a clip that finishes while the page is closed is shown as made when it opens again. A draft from the timer's form opens as before, without its seconds.
 - **Checked:** tests of the sums, the names and the desk on a generated recording; a test of the routes with a stand-in downloader; and the panel driven in a hidden Chrome on a scratch dashboard with a generated recording (a match clock drawn on it) and a stand-in finished stream: a goal marked in each, both clips made, the next goal opening at the right place, and the marks and clips still there after a reload. Not tried on a real match yet.
 
+## The first goal of each stream
+
+On 2026-12-20 the owner reported that the place of the first goal in a stream was not found, and that from the second goal on it was. Two causes:
+
+- **A finished stream forgot the place typed for it.** The place was used to download the ten minutes around it and then dropped; the player opened only on a guess, which needs a goal marked before. The stretch now opens at the typed place (`at`, sent back with it), also when it is opened again.
+- **A recording was guessed only from its own marks.** Recordings are made as the streams play, so the same goal is in all of them at about the same time of day. Each recording's beginning is known (when it was started, less how far back in the stream it began, `late`, now kept in its note), so a goal marked in one recording places it in the others (`guessMoment`). The streams' own delays differ by some seconds, which the two-minute piece covers. Marks of the same stream still come first. A note from before has no `late` and counts as 0: right within seconds for a recording started by the owner, up to some minutes early for one that went on in a new file.
+- **The first goal of a match still has no guess**: the tool does not know when the match kicked off. The page says to choose the picture.
+- **Checked** in a hidden Chrome on a scratch dashboard, with two generated recordings begun 230 s apart and a stand-in finished stream: each opened at the right place. Not tried on a real match.
+
 ## Low-latency streams, and the playlist asked for compressed
 
 On the evening of 2026-12-13 eight streams were recorded, and two (Overlap Daily, Simz) fell 16 and 14 minutes behind and went on falling, about 17 to 21 minutes an hour; the other six stayed within 20 s. Measured without stopping anything, over 20 s:

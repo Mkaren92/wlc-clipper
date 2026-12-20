@@ -217,6 +217,29 @@ export function guessPlace(action, marked) {
 }
 
 /**
+ * The moment a recording's file begins at, in seconds of the day's clock (since 1970): when it was
+ * started, less how far back in the stream it began.
+ *
+ * @param {{ startedAt: number, late?: number }} recording   `startedAt` in milliseconds
+ */
+export const beganAt = ({ startedAt, late = 0 }) => startedAt / 1000 - late;
+
+/**
+ * Where an action probably is in a recording of a stream that has no goal marked in it yet, from
+ * the goals marked in other recordings of the same match (asked for on 2026-12-20: the first goal
+ * of each stream opened nowhere). Recordings are made as the streams play, so the same goal is in
+ * all of them at about the same time of day, give or take each stream's own delay. The moment is
+ * guessed on that clock as `guessPlace` does on a stream's.
+ *
+ * @param {{ seconds: number, half: 'first' | 'second' }} action
+ * @param {Array<{ seconds: number, half: 'first' | 'second', at: number, began: number }>} marked   marks in recordings; `began` is `beganAt` of the recording
+ * @returns {number | null} seconds since 1970, or null when nothing is marked in any recording
+ */
+export function guessMoment(action, marked) {
+  return guessPlace(action, (marked ?? []).filter((one) => Number.isFinite(one?.began)).map((one) => ({ ...one, at: one.began + one.at })));
+}
+
+/**
  * Where a clip around a mark begins and ends in its stream, and how long it is: MARK_BEFORE before
  * the mark to MARK_AFTER after it, begun no earlier than the stream's start.
  *

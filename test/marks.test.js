@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createMarkDesk, markName } from '../src/marks/marks.js';
 import {
-  afterGoal, clipAround, formatMatchTime, formatPlace, goalTag, guessPlace, halfOf, halfProblem, isMarkedName, MARK_AFTER, MARK_BEFORE,
+  afterGoal, beganAt, clipAround, formatMatchTime, formatPlace, goalTag, guessMoment, guessPlace, halfOf, halfProblem, isMarkedName, MARK_AFTER, MARK_BEFORE,
   parseMatchTime, parsePlace, parseTypedTime, pieceAround, readGoalTag, stripPlaces, TIMER_AFTER, USUAL_BREAK,
 } from '../src/marks/sums.js';
 import { probe } from '../src/probe.js';
@@ -71,6 +71,22 @@ describe('times on the match clock and places in a stream', () => {
     expect(guessPlace({ seconds: 2835, half: 'first' }, [first])).toBe(1800 + (2835 - 1268));
     // Counted back from a second-half goal, the break is taken off, and the guess never goes before the start.
     expect(guessPlace({ seconds: 600, half: 'first' }, [{ seconds: 3000, half: 'second', at: 900 }])).toBe(0);
+  });
+
+  it('guesses the first goal of a recording from a goal marked in another recording of the match', () => {
+    const first = { seconds: 1268, half: 'first' };
+    // Started at 1000 s of the clock, 30 s back in its stream; the other 200 s later, at the live end.
+    const a = { startedAt: 1_000_000, late: 30 };
+    const b = { startedAt: 1_200_000 };
+    expect([beganAt(a), beganAt(b)]).toEqual([970, 1200]);
+    const marked = [{ ...first, at: 1800, began: beganAt(a) }];
+    // The same goal, at the same moment: 2770 of the clock, which is 1570 s into the other.
+    expect(guessMoment(first, marked)).toBe(2770);
+    expect(guessMoment(first, marked) - beganAt(b)).toBe(1570);
+    // Another goal, moved by the match clock; and nothing marked in any recording is no guess.
+    expect(guessMoment({ seconds: 1328, half: 'first' }, marked)).toBe(2830);
+    expect(guessMoment(first, [])).toBeNull();
+    expect(guessMoment(first, [{ ...first, at: 1800 }])).toBeNull();
   });
 
   it('knows a clip made from a mark by its name, and where its goal is', () => {

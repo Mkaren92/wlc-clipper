@@ -175,6 +175,7 @@ export function createMarkDesk({ recorder, outDir, tempDir = path.join(os.tmpdir
    * @param {import('../types.js').Source[]} given.sources
    * @param {import('../fetch.js').Downloader} [given.downloader]
    * @param {(step: string) => void} [given.onStep]
+   * @returns {Promise<object>} with `at`, the place asked for, where the page opens the stretch
    */
   async function window({ url, at, sources, downloader, onStep }) {
     const link = videoLink(url);
@@ -195,7 +196,7 @@ export function createMarkDesk({ recorder, outDir, tempDir = path.join(os.tmpdir
       windows.delete(oldest.id);
       await rm(path.dirname(oldest.file), { recursive: true, force: true });
     }
-    return { window: id, url: link.url, offset: windows.get(id).offset, seconds: fetched.seconds, channel: fetched.source.name, title: fetched.title, slow: fetched.slow };
+    return { window: id, url: link.url, at, offset: windows.get(id).offset, seconds: fetched.seconds, channel: fetched.source.name, title: fetched.title, slow: fetched.slow };
   }
 
   /**

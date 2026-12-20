@@ -103,7 +103,7 @@ describe('recording live streams', () => {
       state.backs.push(back);
       if (state.picture) {
         // A real picture, and what the recording said it asked for.
-        onPicked({ height: state.picture.asked });
+        onPicked({ height: state.picture.asked, late: state.picture.late });
         await copyFile(state.picture.file, file);
       } else await writeFile(file, 'recorded');
       await new Promise((resolve, reject) => {
@@ -126,6 +126,19 @@ describe('recording live streams', () => {
     });
     return { dir, state, recorder };
   }
+
+  it('keeps how far back in its stream a recording began, while it records and in its note after', async () => {
+    const { dir, state, recorder } = standIns({ [A]: {} });
+    const file = path.join(root, 'picture.bin');
+    await writeFile(file, 'recorded');
+    state.picture = { asked: 1080, late: 42, file };
+    const { id } = await recorder.start({ url: link(A) });
+    await until(() => state.ends.get(id));
+    expect((await recorder.list())[0]).toMatchObject({ id, status: 'recording', late: 42 });
+    recorder.stop(id);
+    await until(async () => JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8')).status === 'ended');
+    expect(JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8'))).toMatchObject({ status: 'ended', late: 42 });
+  });
 
   it('says how far a recording has fallen behind its stream, while it records', async () => {
     const { dir, state, recorder } = standIns({ [A]: {} });

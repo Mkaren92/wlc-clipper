@@ -1,11 +1,12 @@
 # Roadmap
 
-Last updated 2026-12-19. Update this file when something here changes.
+Last updated 2026-12-20. Update this file when something here changes.
 
 ## Built
 
 Version 1 of the spec is complete: all three "evenings".
 
+- The first goal of each stream opens at its place in "Mark goals by hand" (2026-12-20): a finished stream at the place typed, a recording at the place worked out from a goal marked in another recording of the match. Driven in Chrome on a scratch dashboard with generated recordings; not tried on a real match
 - The streamer's part of the screen beside a goal's video (2026-12-19): half, 2/3 or 3/4, set on the card with the goal's video; the goal's video has the rest
 - "Remove" on the Upload page's list of uploads (2026-12-13): takes one video off the record on this PC, after a question in the page; the video stays on YouTube. Driven in Chrome on a scratch dashboard with two made-up uploads; not tried on the owner's own list.
 - Mark goals by hand (2026-12-13), on the Download page, in place of reading the match timer: for each goal and each stream, a strip of pictures and a two-minute piece in the player, "The goal is here", and the clip is cut from 5 s before to 20 s after; from a recording, or from 10 minutes of a finished stream downloaded around a place typed; the next goal of a stream opens where the match clock says it should be
@@ -71,7 +72,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-699 tests pass (on the home PC on 2026-12-19, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
+701 tests pass (on the home PC on 2026-12-20, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
 
 ## Waiting on the owner
 

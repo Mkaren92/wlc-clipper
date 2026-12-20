@@ -7,7 +7,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { fileLabel, MAX_FILE_LABEL, videoLink } from '../../../src/fetchLink.js';
 import {
-  formatMatchTime, formatPlace, guessPlace, HALF_TIME, halfOf, halfProblem, LAST_PICTURE, MARK_AFTER, MARK_BEFORE, MAX_MARK_ACTIONS, MAX_MARK_STREAMS,
+  beganAt, formatMatchTime, formatPlace, guessMoment, guessPlace, HALF_TIME, halfOf, halfProblem, LAST_PICTURE, MARK_AFTER, MARK_BEFORE, MAX_MARK_ACTIONS, MAX_MARK_STREAMS,
   parsePlace, parseTypedTime, STRIP_RECORDING, STRIP_WINDOW, stripPlaces, WINDOW_SECONDS,
 } from '../../../src/marks/sums.js';
 import { api } from '../api.js';
@@ -143,8 +143,27 @@ const marksIn = (url, src) => ready.value.flatMap((one) => {
   const mark = markOf(one, url);
   return mark && mark.src === src && one.raw.key !== desk.value?.key ? [{ seconds: one.seconds, half: one.settled, at: mark.at }] : [];
 });
-/** Where this action probably is in a source, on that source's own clock (a recording's, or the stream's), or null. */
-const guessIn = (action, url, src) => guessPlace({ seconds: action.seconds, half: action.settled }, marksIn(url, src));
+/** The goals marked in this match's recordings, of any stream, with the moment each recording begins at. */
+const recordedMarks = computed(() => ready.value.flatMap((one) => urls.value.flatMap((url) => {
+  const mark = markOf(one, url);
+  const recording = mark?.src.startsWith('rec:') ? props.recordings.find((rec) => `rec:${rec.id}` === mark.src) : null;
+  return recording ? [{ seconds: one.seconds, half: one.settled, at: mark.at, began: beganAt(recording) }] : [];
+})));
+/** The time of day this action probably happened at, from the marks in every recording, or null. */
+const momentOf = (action) => guessMoment({ seconds: action.seconds, half: action.settled }, recordedMarks.value);
+/**
+ * Where this action probably is in a source, on that source's own clock (a recording's, or the
+ * stream's), or null: from the goals marked in it, or, for the first goal of a recording, from
+ * the goals marked in the match's other recordings.
+ */
+const guessIn = (action, url, src) => {
+  const own = guessPlace({ seconds: action.seconds, half: action.settled }, marksIn(url, src));
+  const recording = own === null && src.startsWith('rec:') ? props.recordings.find((one) => `rec:${one.id}` === src) : null;
+  const moment = recording ? momentOf(action) : null;
+  if (moment === null) return own;
+  const at = moment - beganAt(recording);
+  return at >= 0 ? at : null; // before this recording began
+};
 
 /** The source's name in a mark: a recording's, or the finished stream's. */
 const srcOf = (one) => (one.kind === 'rec' ? `rec:${one.id}` : 'yt');
@@ -182,17 +201,21 @@ async function openDesk(action, url) {
   const mark = markOf(action, url);
   const recs = recordingsOf(url);
   if (recs.length > 0) {
-    // The recording the goal was marked in before, or the one with other marks of this stream, or the newest.
+    // The recording the goal was marked in before, or the one with other marks of this stream, or the
+    // one that was running when the goal probably happened, or the newest.
     const marked = mark?.src.startsWith('rec:') ? recs.find((one) => `rec:${one.id}` === mark.src) : null;
     const withMarks = recs.find((one) => marksIn(url, `rec:${one.id}`).length > 0);
-    await useSource('rec', (marked ?? withMarks ?? recs[0]).id);
+    const moment = momentOf(action);
+    const running = moment === null ? null : recs.find((one) => beganAt(one) <= moment && (one.endedAt === null || one.endedAt / 1000 >= moment));
+    await useSource('rec', (marked ?? withMarks ?? running ?? recs[0]).id);
     return;
   }
   // A finished stream: a stretch already here that holds the place, or else the place to download one around.
   const place = mark?.src === 'yt' ? mark.at : guessIn(action, url, 'yt');
   placeText.value = place === null ? '' : formatPlace(place);
   const held = (windows.value[url] ?? []).find((one) => place !== null && place >= one.offset && place <= one.offset + one.seconds) ?? (windows.value[url] ?? []).at(-1);
-  if (held) await useSource('win', held.window);
+  // Nothing to guess from: the stretch opens where it was asked for.
+  if (held) await useSource('win', held.window, place ?? held.at ?? null);
 }
 
 function closeDesk() {
@@ -203,8 +226,13 @@ function closeDesk() {
   deskError.value = '';
 }
 
-/** Look through one source: how much of it there is, then the piece around where the goal probably is. */
-async function useSource(kind, id) {
+/**
+ * Look through one source: how much of it there is, then the piece around the place asked for
+ * (`asked`, on the stream's own clock: what the owner typed for a finished stream), or else
+ * around where the goal probably is. Until 2026-12-20 the typed place was only downloaded around
+ * and then forgotten, so a stream's first goal opened nowhere.
+ */
+async function useSource(kind, id, asked = null) {
   deskError.value = '';
   piece.value = null;
   stopRefreshing();
@@ -222,7 +250,8 @@ async function useSource(kind, id) {
       source.value = await api.markSource(source.value.kind, source.value.id).catch(() => source.value);
     }, 10_000);
   }
-  const at = target.value === null ? null : target.value - source.value.offset;
+  const place = asked ?? target.value;
+  const at = place === null ? null : place - source.value.offset;
   if (at !== null && at >= 0 && at <= source.value.seconds) await showPiece(at);
   await nextTick();
   scrollStripTo(at ?? source.value.seconds);
@@ -271,14 +300,15 @@ const placeRead = computed(() => {
   }
 });
 async function downloadWindow() {
-  const url = desk.value?.url;
+  const { url, key } = desk.value ?? {};
   if (!url || placeRead.value.seconds === null) return;
   deskError.value = '';
   try {
     const job = await api.markWindow({ url, at: placeRead.value.seconds });
     windowJob.value = job.id;
     const result = await track(job);
-    if (desk.value?.url === url) await useSource('win', result.window);
+    // Another goal of the same stream may have been opened meanwhile: the typed place was not for that one.
+    if (desk.value?.url === url) await useSource('win', result.window, desk.value.key === key ? result.at : target.value ?? result.at);
   } catch (e) {
     if (desk.value?.url === url) deskError.value = e.message;
   }
@@ -335,7 +365,8 @@ watch(() => props.match, closeDesk);
       and the clip is cut from {{ MARK_BEFORE }} s before that moment to {{ MARK_AFTER }} s after, into your videos. A stream you
       <strong>record</strong> above is looked through in its recording, minutes after the goal. A <strong>finished stream</strong>
       is looked through in {{ WINDOW_SECONDS / 60 }} minutes of it downloaded around the place you give. Once one goal is marked in
-      a stream, the next goal of that stream opens near where it should be, worked out from the times on the match clock.
+      a stream, its next goals open near where they should be, worked out from the times on the match clock; so does the first goal
+      of a recording, once a goal is marked in another recording of the match.
     </p>
 
     <!-- The same matches as in "Record live streams" above: one switch, shown in both panels. -->
@@ -480,7 +511,7 @@ watch(() => props.match, closeDesk);
           <template v-if="(windows[desk.url] ?? []).length > 1">
             <button
               v-for="one in windows[desk.url]" :key="one.window" class="small fixed go" :class="{ primary: source?.kind === 'win' && source.id === one.window }"
-              @click="useSource('win', one.window)"
+              @click="useSource('win', one.window, one.at)"
             >
               {{ formatPlace(one.offset) }}–{{ formatPlace(one.offset + one.seconds) }}
             </button>
@@ -499,6 +530,7 @@ watch(() => props.match, closeDesk);
           <template v-else>Downloaded: {{ formatPlace(source.offset) }} to {{ formatPlace(source.offset + source.seconds) }} of the stream.</template>
           <template v-if="target !== null && target - source.offset > source.seconds"> Where this goal should be ({{ formatPlace(target) }}) is not recorded yet: wait, then press its place again.</template>
           <template v-if="target !== null && source.kind === 'win' && target < source.offset"> Where this goal should be ({{ formatPlace(target) }}) is before this stretch.</template>
+          <template v-if="target === null && !piece && !loadingPiece"> No goal is marked yet to work this one's place out from: choose the picture nearest the goal.</template>
         </p>
         <!-- A picture every minute of a recording, every 10 s of a stretch: choose one to see that part in the player. -->
         <div ref="strip" class="strip" role="list" aria-label="Pictures of the stream">
