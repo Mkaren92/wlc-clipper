@@ -15,7 +15,7 @@ const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 const port = Number(process.env.CLIPPER_PORT ?? 4517);
 const webDir = path.join(root, 'web', 'dist');
 
-const { app, recorder } = createApp({
+const { app, recorder, matchDay } = createApp({
   inDir: path.join(root, 'in'),
   outDir: path.join(root, 'out'),
   briefsDir: path.join(root, 'briefs'),
@@ -31,6 +31,8 @@ const { app, recorder } = createApp({
   youtube: { clientId: process.env.YOUTUBE_CLIENT_ID ?? '', clientSecret: process.env.YOUTUBE_CLIENT_SECRET ?? '' },
   // Once connected to a data repository, look every minute whether anything needs syncing.
   syncEvery: 60_000,
+  // Planned matches are recorded by the clock, whether or not a page is open.
+  matchDayEvery: 20_000,
 });
 
 // 127.0.0.1 keeps the dashboard off the network: only this machine can reach it.
@@ -58,6 +60,7 @@ process.on('unhandledRejection', (reason) => {
 // goes would record on with nobody to stop it. So they are ended first.
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, async () => {
+    matchDay.close();
     await recorder.stopAll().catch(() => {});
     process.exit(0);
   });

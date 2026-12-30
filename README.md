@@ -297,7 +297,18 @@ The "Teams" page holds the clubs whose matches you record, the most important fi
 
 Click a team to choose its streamers and put them in order. They come from your sources, that club's fans listed first; a streamer can be in several teams and need not be a fan. Twitch channels are left out, since only YouTube streams can be recorded. Every change is saved at once in `data/teams.json`, and removing a channel on the Sources page takes it out of the teams.
 
-For now the page only keeps these lists. Planning a match and starting its recordings from them is not built yet.
+The [Match day](#match-day) page records matches from these lists. "Champions League only" is a note for yourself so far: you plan each match by hand, so nothing reads it.
+
+### Match day
+
+Plan a match and the dashboard records its streams by itself. Give the two teams and the kick-off, for any match, also one of clubs that are not on the Teams page.
+
+1. **From 30 minutes before kick-off** it asks YouTube which of the match's streamers are live, and reads each stream's title: "this match" (both teams are named), "not sure" (a plain "LIVE WATCHALONG", a preview, a stream that has been live for more than six hours), or "something else" (a Q&A, another match).
+2. **It chooses 8**, or the number you set (up to 24), by the order on the Teams page. When both clubs are on that page, half come from each list; a streamer in both counts once. Only streams marked "this match" are chosen. Tick one it is not sure of to have it recorded, untick one to leave it out, add a streamer to this match, or paste a stream's link.
+3. **Five minutes before kick-off** it starts recording. Until two minutes before kick-off a place is kept for a higher streamer who is not live yet; then the next one takes it. Places still empty are filled for half an hour more. A streamer whose stream ends and who comes back with a new one about this match is recorded again.
+4. **At the final whistle press "The match has ended".** The recordings stop two minutes later, so a streamer who is behind is not cut off. Nothing knows the end by itself: without the button a recording goes on until its stream ends or 3 hours have passed.
+
+The page can be closed, but the dashboard has to be running and the computer awake. At most 24 streams are recorded for planned matches at once, the most important team's match first. If the dashboard is started again in the middle of a match, its recordings go on in new files. The page warns when the next day's matches may not fit on the disk. Plans stay on the computer they were made on (`data/match-plans.json`), so that two computers never record the same match. The recordings are ordinary ones: they are on the Download page. To mark its goals, press "Match 1", "2" or "3" on the planned match, which puts its streams into that match of "Mark goals by hand".
 
 ### Recording live streams
 

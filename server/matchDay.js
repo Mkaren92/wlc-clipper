@@ -1,0 +1,75 @@
+// The planned matches (src/matchDay/): plan one, choose its streams, say when it has ended. Every
+// request changes one thing and answers with all of them as they stand.
+import { MATCH_DAY_MAX } from '../src/matchDay/choose.js';
+import { addPlan, changePlan, readPlans, removePlan, streamIdOf } from '../src/matchDay/plans.js';
+import { readSources, siteOf } from '../src/sources.js';
+import { HttpError } from './http.js';
+
+/**
+ * @param {import('express').Express} app
+ * @param {object} options
+ * @param {ReturnType<import('../src/matchDay/desk.js').createMatchDay>} options.matchDay
+ * @param {string} options.dataDir
+ * @param {() => Promise<string[]>} options.clubs   the names of the teams and the clubs
+ */
+export function addMatchDayRoutes(app, { matchDay, dataDir, clubs }) {
+  /** Do the change, answer, and act on it at once rather than at the next look at the clock. */
+  const answer = async (res, change, { act = true } = {}) => {
+    await change.catch((error) => {
+      throw new HttpError(/^No such/.test(error.message) ? 404 : 400, error.message);
+    });
+    res.json(await matchDay.view());
+    if (act) matchDay.tick().catch(() => {});
+  };
+  const youtubeSource = async (id) => {
+    const source = (await readSources(dataDir)).find((one) => one.id === id && one.status === 'agreed');
+    if (!source) throw new Error('No such channel in your sources list.');
+    if (siteOf(source.url) !== 'youtube') throw new Error('Only YouTube streams can be recorded.');
+    return id;
+  };
+
+  app.get('/api/match-day', async (req, res) => res.json(await matchDay.view()));
+  // Only planned: `act` is false so that a plan made by mistake for a match that is on can still be corrected.
+  app.post('/api/match-day', (req, res) => answer(res, clubs().then((names) => addPlan(dataDir, req.body ?? {}, names)), { act: false }));
+
+  app.delete('/api/match-day/:id', async (req, res) => {
+    const plan = (await readPlans(dataDir)).find((one) => one.id === req.params.id);
+    if (plan && matchDay.isBusy(plan) && plan.recorded.length > 0) throw new HttpError(409, 'This match is being recorded. Say that it has ended first.');
+    await answer(res, removePlan(dataDir, req.params.id));
+  });
+
+  app.put('/api/match-day/:id/count', async (req, res) => {
+    const count = req.body?.count;
+    if (!Number.isInteger(count) || count < 1 || count > MATCH_DAY_MAX) throw new HttpError(400, `Give a number from 1 to ${MATCH_DAY_MAX}.`);
+    await answer(res, changePlan(dataDir, req.params.id, () => ({ count })));
+  });
+
+  // What the owner says of one streamer: the stream that was ticked, "no", or null to leave it to the tool.
+  app.put('/api/match-day/:id/picks/:source', async (req, res) => {
+    const pick = req.body?.pick;
+    if (pick !== null && typeof pick !== 'string') throw new HttpError(400, 'Say which stream, "no", or null.');
+    matchDay.retry(req.params.id);
+    await answer(res, changePlan(dataDir, req.params.id, (plan) => {
+      const { [req.params.source]: _, ...rest } = plan.picks;
+      return { picks: pick === null ? rest : { ...rest, [req.params.source]: pick } };
+    }));
+  });
+
+  app.post('/api/match-day/:id/streamers', (req, res) => answer(res, (async () => {
+    const id = await youtubeSource(req.body?.id);
+    await changePlan(dataDir, req.params.id, (plan) => ({ streamers: [...plan.streamers.filter((one) => one !== id), id] }));
+  })()));
+  app.delete('/api/match-day/:id/streamers/:source', (req, res) => answer(res, changePlan(dataDir, req.params.id, (plan) => ({ streamers: plan.streamers.filter((one) => one !== req.params.source) }))));
+
+  app.post('/api/match-day/:id/links', (req, res) => answer(res, (async () => {
+    const videoId = streamIdOf(req.body?.url);
+    matchDay.retry(req.params.id);
+    await changePlan(dataDir, req.params.id, (plan) => ({ links: [...plan.links.filter((one) => one !== videoId), videoId] }));
+  })()));
+  app.delete('/api/match-day/:id/links/:videoId', (req, res) => answer(res, changePlan(dataDir, req.params.id, (plan) => ({ links: plan.links.filter((one) => one !== req.params.videoId) }))));
+
+  // Asks YouTube about this match's streamers now. A few seconds; not a job.
+  app.post('/api/match-day/:id/look', (req, res) => answer(res, matchDay.lookNow(req.params.id)));
+  app.post('/api/match-day/:id/end', (req, res) => answer(res, matchDay.end(req.params.id)));
+  app.post('/api/match-day/:id/resume', (req, res) => answer(res, matchDay.resume(req.params.id)));
+}

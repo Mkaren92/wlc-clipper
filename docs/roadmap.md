@@ -6,7 +6,8 @@ Last updated 2026-12-30. Update this file when something here changes.
 
 Version 1 of the spec is complete: all three "evenings".
 
-- Teams (2026-12-30), the first step of automating a match day: the clubs whose matches are recorded and each one's streamers, both in order, on a page of their own, and synced. Driven in Chrome on a scratch dashboard with a copy of the owner's channels; sync tested between two scratch machines, not yet between the owner's PCs. Next: planning a match (finding the right streams, starting and stopping), then a phone page.
+- Match day (2026-12-30), the second step of automating a match day: a planned match's streams found by their titles, 8 chosen by the Teams page's order, recorded from 5 minutes before kick-off, and stopped after "The match has ended". Driven in Chrome on a scratch dashboard with made-up streams.
+- Teams (2026-12-30), the first step of automating a match day: the clubs whose matches are recorded and each one's streamers, both in order, on a page of their own, and synced. Driven in Chrome on a scratch dashboard with a copy of the owner's channels; sync tested between two scratch machines, not yet between the owner's PCs. Next: a phone page.
 - A review of everything (2026-12-22, `docs/decisions.md`). What it mended, in short: a compilation's sound no longer slides behind its picture; recordings whose picture and sound came apart, and holes where a recording went on in a new file; downloads that came out short; clubs and stars written over by a sync; subscriber counts, which had stopped coming; unsaved work lost by changing pages; numbers and scores in captions; videos stored in pieces, cut from the middle
 - The first goal of each stream opens at its place in "Mark goals by hand" (2026-12-20): a finished stream at the place typed, a recording at the place worked out from a goal marked in another recording of the match. Driven in Chrome on a scratch dashboard with generated recordings; not tried on a real match
 - The streamer's part of the screen beside a goal's video (2026-12-19): half, 2/3 or 3/4, set on the card with the goal's video; the goal's video has the rest
@@ -74,7 +75,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-779 tests pass (on the work PC on 2026-12-30, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
+803 tests pass (on the work PC on 2026-12-30, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
 
 ## Waiting on the owner
 
@@ -106,6 +107,8 @@ Found at the first match recorded live, on the home PC on 2026-12-02, and after:
 - **The Upload page's bar stayed at 0%** while a 685 MB compilation was sent in 61 s (8 MB pieces) and the job finished; the video arrived. One way for this to happen was mended on 2026-12-22: a page that never got an answer to one look at the jobs stopped looking for good. Whether that was the cause is not known, and no real upload has been watched since.
 
 ## Not verified
+
+- **Match day with real streams (2026-12-30).** No real stream was started by it, the title rules met no real match titles, and 24 recordings at once were never run or started one after another in five minutes (14 is the most for a whole match). The first planned match is the owner's to watch: look at the page 20 minutes before kick-off and see that the right ones are ticked.
 
 - What the review of 2026-12-22 changed, against the outside world and in the owner's hands. It was tested on generated files and stand-ins, and the changed pages were driven in a hidden Chrome on a scratch dashboard with made-up videos. The one thing asked of a real service was the subscriber count of one listed channel. Not tried: a real match recorded with the new times rule (`KEEP_JUMPS`; the fault was made again with a generated stream only), a real break of a recording and Stop while it waits, a real download that breaks half way, a Twitch broadcast with missing pieces, an upload whose sign-in ends early, a sync between the two PCs, and the captions' new spellings on real speech.
 - Whether a compilation made before 2026-12-22 sounds right after pressing Generate again. The pieces are reused and only joined anew; the join was measured on generated videos, and nobody listened to it.
@@ -175,10 +178,10 @@ The owner was told about the rest on 2026-11-19 and accepted them as they are, a
 
 ## Next
 
-**Automating a match day** (agreed with the owner on 2026-12-30, planned in this order; only the first is built):
+**Automating a match day** (agreed with the owner on 2026-12-30, planned in this order; the first two are built):
 
 1. The Teams page: built.
-2. Planning a match: the owner names the two teams and the kick-off, for any match, also one of clubs not on the Teams page. The tool looks at which of the team's streamers are live and whether the stream's title is about this match (a fan channel can be live with a Q&A), and proposes the first 8; an unclear one waits for the owner. When two listed teams meet: the first 4 of each, a streamer on both lists counted once. At most 24 recordings, three matches at a time. Recording starts 5 minutes before kick-off, by itself with the clear ones if the owner has not answered, and ends when the match does.
+2. Planning a match: built (the Match day page). The owner names the two teams and the kick-off, for any match, also one of clubs not on the Teams page. The tool looks at which of the team's streamers are live and whether the stream's title is about this match (a fan channel can be live with a Q&A), and proposes the first 8; an unclear one waits for the owner. When two listed teams meet: the first 4 of each, a streamer on both lists counted once. At most 24 recordings, three matches at a time. Recording starts 5 minutes before kick-off, by itself with the clear ones if the owner has not answered, and ends two minutes after the owner says the match has ended.
 3. A phone page over Tailscale, and only that page: matches, recordings (how many, which streams), and the actions of the match (goal, red card, penalty, VAR and others) with the moment each was pressed. No paid football data service (the owner's choice). It touches the rule that only this machine reaches the dashboard, so the way in is settled first.
 4. Finding each streamer's reaction near an action. Not settled: comparing how loud all the streams are at once is an idea, not measured; reading the timer and guessing from one shout both failed before. Every recorded streamer is shown for every action.
 5. The video made by itself, reactions only, with no goal video beside them.

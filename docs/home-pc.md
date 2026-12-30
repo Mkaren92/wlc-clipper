@@ -24,6 +24,7 @@ If the project is in another folder, `cd` there instead. Then open http://127.0.
 
 - `git status` should say `nothing to commit, working tree clean`. If it lists changed files, or says `Your branch is ahead of 'origin/main'`, there is work on the home PC that was never pushed. Do not delete the folder or clone again. Open Claude Code in that folder and write: **"I have work here that was never pushed. Get the latest main from GitHub, put it together with my work here, run the tests, and commit-push."**
 - `npm run setup` is **not** needed.
+- **Match day (2026-12-30)** plans a match and records its streams by itself. Planned matches do not sync: plan a match only on the PC that is to record it, and keep that PC awake with the dashboard running. The teams and their streamers do sync.
 - **Tesseract is no longer used** (since 2026-12-13, when "Clips at a match time" became "Mark goals by hand"). A PC that has it can keep it or remove it (`sudo apt remove tesseract-ocr`); nothing reads it.
 
 ## Uploading to YouTube (since 2026-12-01): do this once at home
@@ -39,7 +40,7 @@ npm install
 npm test
 ```
 
-It should end with `Tests  779 passed`.
+It should end with `Tests  803 passed`.
 
 **2. Put the two Google lines in the home PC's `.env`.** They are the same two lines as in the work PC's `.env`: `YOUTUBE_CLIENT_ID=...` and `YOUTUBE_CLIENT_SECRET=...`. `.env` does not sync and is never on GitHub, so carry the two lines yourself (a USB stick, or your password manager). Do not send them by chat or email: the secret is a password. If you no longer have the secret, Google Cloud does not show an old one again: open the client there (APIs & Services, Clients) and add a new secret.
 
@@ -80,7 +81,7 @@ Good to know:
 
 ## Recording a match live (since 2026-11-30)
 
-Nothing new to install: it uses ffmpeg and the downloader, which the home PC has. After `git pull`, run `npm test` once (see the count under "Do these once"); it should end with `Tests  779 passed`.
+Nothing new to install: it uses ffmpeg and the downloader, which the home PC has. After `git pull`, run `npm test` once (see the count under "Do these once"); it should end with `Tests  803 passed`.
 
 On match day, on the **Download** page:
 
@@ -107,7 +108,7 @@ This pull changes the cards, removes the intro and adds the thumbnail, the title
    npm test
    ```
 
-   It should end with `Tests  779 passed` (607 when this was written; the number changes). If anything fails, open Claude Code in that folder and write: **"npm test fails after the pull of 2026-11-25. Show me what fails and fix it."**
+   It should end with `Tests  803 passed` (607 when this was written; the number changes). If anything fails, open Claude Code in that folder and write: **"npm test fails after the pull of 2026-11-25. Show me what fails and fix it."**
 2. **Save every match once.** Open **Cards**, choose a match, press **Save match and cards**; do it for each match. This redraws its cards in the new look and saves the two extra pictures the leaning logo needs. A match that had an intro card opens without it. Until a match is saved, its cards in a compilation are the old pictures and its logos stand still.
 3. **Look through each compilation's timeline.**
    - An item that was an **intro card** now says its card was deleted from the match. Remove that item.

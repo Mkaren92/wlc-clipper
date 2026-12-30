@@ -88,6 +88,19 @@ export const api = {
   deleteSource: (id) => request(`/api/sources/${enc(id)}`, { method: 'DELETE' }),
   // Which channels are live: the last answer, and asking YouTube again.
   live: () => request('/api/sources/live'),
+  // Planned matches (server/matchDay.js). Every request answers with all of them as they stand.
+  matchDay: () => request('/api/match-day'),
+  planMatch: (plan) => request('/api/match-day', { method: 'POST', body: plan }),
+  deletePlan: (id) => request(`/api/match-day/${enc(id)}`, { method: 'DELETE' }),
+  setPlanCount: (id, count) => request(`/api/match-day/${enc(id)}/count`, { method: 'PUT', body: { count } }),
+  pickStream: (id, source, pick) => request(`/api/match-day/${enc(id)}/picks/${enc(source)}`, { method: 'PUT', body: { pick } }),
+  addPlanStreamer: (id, source) => request(`/api/match-day/${enc(id)}/streamers`, { method: 'POST', body: { id: source } }),
+  addPlanLink: (id, url) => request(`/api/match-day/${enc(id)}/links`, { method: 'POST', body: { url } }),
+  removePlanLink: (id, videoId) => request(`/api/match-day/${enc(id)}/links/${enc(videoId)}`, { method: 'DELETE' }),
+  removePlanStreamer: (id, source) => request(`/api/match-day/${enc(id)}/streamers/${enc(source)}`, { method: 'DELETE' }),
+  lookForStreams: (id) => request(`/api/match-day/${enc(id)}/look`, { method: 'POST' }),
+  endMatch: (id) => request(`/api/match-day/${enc(id)}/end`, { method: 'POST' }),
+  resumeMatch: (id) => request(`/api/match-day/${enc(id)}/resume`, { method: 'POST' }),
   // The teams to record and their streamers, in order. Every change answers with the whole list.
   // `before` is what to stand before, or null for the end.
   teams: () => request('/api/teams'),

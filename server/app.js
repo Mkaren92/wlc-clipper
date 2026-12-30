@@ -33,6 +33,11 @@ import { addRecordingRoutes } from './recordings.js';
 import { addSourceRoutes } from './sources.js';
 import { addSyncRoutes } from './sync.js';
 import { addTeamRoutes } from './teams.js';
+import { addMatchDayRoutes } from './matchDay.js';
+import { createMatchDay } from '../src/matchDay/desk.js';
+import { ytDlp } from '../src/fetch.js';
+import { readTeams } from '../src/teams.js';
+import { readLibrary } from '../src/cards/clubs.js';
 import { createGoogle } from '../src/youtube/google.js';
 import { addYoutubeRoutes } from './youtube.js';
 
@@ -148,11 +153,14 @@ const suggestRequest = z.strictObject({
  * @param {{ clientId?: string, clientSecret?: string, fetch?: typeof fetch, pause?: (ms: number) => Promise<void> }} [options.youtube]
  *   the owner's Google client for uploads, from .env; without it uploading says it is not set up.
  *   Tests give a stand-in `fetch`, so they never reach Google.
+ * @param {number} [options.matchDayEvery]   how often the clock is looked at for the planned matches, in
+ *   milliseconds; 0 for never, so a test starts nothing by itself
+ * @param {object} [options.matchDayOptions]   its clock and free space, replaced in tests
  * @param {number} [options.syncEvery]   how often to look whether the owner's data needs syncing, in
  *   milliseconds. 0, the default, never looks by itself: the real dashboard passes a minute.
  * @param {boolean} [options.syncAnyAddress]   for tests, which sync with a folder and not with GitHub
  */
-export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), recordingsDir = path.join(dataDir, '..', 'recordings'), liveRecord, webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, marksDir, youtube = {}, syncEvery = 0, syncAnyAddress = false }) {
+export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), recordingsDir = path.join(dataDir, '..', 'recordings'), liveRecord, webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, marksDir, youtube = {}, syncEvery = 0, syncAnyAddress = false, matchDayEvery = 0, matchDayOptions = {} }) {
   const app = express();
   const jobs = createJobs();
 
@@ -508,6 +516,21 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
   addMarkRoutes(app, { desk, jobs, dataDir, ...(downloader ? { downloader } : {}) });
   addSourceRoutes(app, { dataDir, inDir, jobs, downloader, pictureDownload, cacheDir: path.join(outDir, '.cache'), transcriber: () => transcriber ?? getTranscriber() });
   addTeamRoutes(app, { dataDir });
+  // Planned matches: their streams found, recorded and stopped by the clock (src/matchDay/).
+  // The clubs list holds every logo (some 11 MB), and the names are wanted every few seconds in the
+  // process that also passes the live streams on: it is read again only when it has changed.
+  let named = { at: -1, names: [] };
+  const clubNames = async () => {
+    const at = (await stat(path.join(dataDir, 'clubs.json')).catch(() => null))?.mtimeMs ?? 0;
+    if (at === 0 || at !== named.at) named = { at, names: (await readLibrary(dataDir)).clubs.map((club) => club.name) };
+    return named.names;
+  };
+  const matchDay = createMatchDay({
+    dataDir, recordingsDir, recorder, downloader: downloader ?? ytDlp(), sources: () => readSources(dataDir), teams: () => readTeams(dataDir),
+    clubs: clubNames, ...matchDayOptions,
+  });
+  addMatchDayRoutes(app, { matchDay, dataDir, clubs: async () => [...(await readTeams(dataDir)).map((team) => team.club), ...await clubNames()] });
+  if (matchDayEvery > 0) matchDay.begin(matchDayEvery);
   addChatRoutes(app, { dataDir, outDir, inDir, jobs, videoPath, ai, ...(downloader ? { downloader } : {}) });
 
   // --- Uploading to the owner's YouTube channels (server/youtube.js) -------------
@@ -576,7 +599,7 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
     if (jobs.busy()) throw new HttpError(409, 'A clip is being made right now. Try again when it has finished.');
   }
 
-  return { app, jobs, recorder };
+  return { app, jobs, recorder, matchDay };
 }
 
 /**

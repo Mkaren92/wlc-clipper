@@ -1057,6 +1057,17 @@ Asked for on 2026-12-30, as the first step of automating a match day: about ten 
 - **The order is the order in the file.** A priority number on each team would change many records for one move, and every one of them would be a clash when the other PC changed a streamer. So sync merges the order of the teams as one value, and names it when both PCs changed it.
 - **A missing list is not a removed list.** The other PC may run the older version when the teams first arrive. It passes over them, and after its update it would have told GitHub they were removed. The tool never deletes a list, so a list missing here is left on GitHub and written here.
 
+## Match day: streams found and recorded by themselves
+
+Asked for on 2026-12-30: plan a match, find the live streams that are about it, record 8 of them from 5 minutes before kick-off, stop when the match ends.
+
+- **Only a title naming both teams counts as sure.** A fan channel's "LIVE WATCHALONG" may be this match, and may be another; a wrong stream costs one of eight places, a tick costs a second. The short names (Barca, Man Utd, Spurs) are a list in `titles.js`; ones that mean several clubs ("United", "FCB") are left out. The rules were made without a set of real match titles: on the day only one channel of the owner's was live, AFTV with a stream running since November, which is where the six-hour rule comes from. Expect to correct them after the first matches.
+- **A place is kept for a favourite until two minutes before kick-off.** Recordings are started one after another, so waiting for kick-off itself would begin the last of them after it. Filling all places at five minutes before would give them to whoever was live first, and streams often begin in those minutes. Starting 24 streams from five minutes before has not been timed.
+- **The end is a button.** A guess from the clock (2 h 20 after kick-off) was thought of and dropped: wrong once, it loses footage, while waiting for the 3 hours costs only disk. No paid match data, by the owner's choice.
+- **The kick-off is chosen from lists of hours (00 to 23) and minutes (steps of five).** The browser's own time box shows AM and PM by the browser's language, and a page cannot change that; the owner asked for 24 hours the same day.
+- **Two minutes more after the button**, since a streamer sees the end later than the owner.
+- **The disk is reckoned at 2.4 GB for a stream of two hours** (20 MB a minute, measured for `MAX_RECORDINGS`), and the page warns, no more.
+
 ## Clip folder
 
 - **A clip folder is named after its hook**, at the owner's request: numbers said nothing about what a clip was. The hook is lower-cased and everything that is not a letter or a digit becomes a dash, cut at a word to 50 characters; a taken name gets `-2`, `-3`. With no hook, or a hook with nothing usable in it, the folder is the next free `clip-NNN` as before. Older numbered folders keep working. The dashboard lists clips newest first by the folder's creation time, since the names no longer sort by age, and it accepts a clip name made only of letters, digits and dashes.
