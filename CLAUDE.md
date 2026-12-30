@@ -6,6 +6,7 @@ The repository is https://github.com/Mkaren92/wlc-clipper and it is public.
 
 Read these before changing behaviour:
 
+- `docs/handoff.md`: where the work stood on 2026-12-30, what comes next and how the owner likes to work, for a session on another computer. Bring it up to date or delete it when it no longer holds.
 - `README.md`: how the tool is used, every command and flag, the brief format.
 - `docs/decisions.md`: where the code departs from the spec and why, with the measurements behind each choice. Check it before "fixing" something that looks odd.
 - `docs/roadmap.md`: what is built, what the owner still owes, what comes next.
