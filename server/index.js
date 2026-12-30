@@ -91,7 +91,8 @@ process.on('unhandledRejection', (reason) => {
 
 // A live stream being recorded is a program of its own, and one left behind when the dashboard
 // goes would record on with nobody to stop it. So they are ended first.
-for (const signal of ['SIGINT', 'SIGTERM']) {
+// SIGHUP is a closed terminal window.
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.once(signal, async () => {
     matchDay.close();
     tunnel?.close();

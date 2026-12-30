@@ -76,7 +76,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-811 tests pass (on the work PC on 2026-12-30, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
+813 tests pass (on the work PC on 2026-12-30, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
 
 ## Waiting on the owner
 
@@ -108,6 +108,8 @@ Found at the first match recorded live, on the home PC on 2026-12-02, and after:
 - **The Upload page's bar stayed at 0%** while a 685 MB compilation was sent in 61 s (8 MB pieces) and the job finished; the video arrived. One way for this to happen was mended on 2026-12-22: a page that never got an answer to one look at the jobs stopped looking for good. Whether that was the cause is not known, and no real upload has been watched since.
 
 ## Not verified
+
+- **The notebook that stays on (2026-12-30).** `scripts/always-on.sh` is tested on Linux. Windows not sleeping, the start at sign-in and Ubuntu staying up while the window is open are the owner's to try (part 5 of `docs/always-on.md`).
 
 - **The phone's page with a Google sign-in, in WSL, and during a real match (2026-12-30).** The owner opened a demo of it on their phone through ngrok, over mobile data.
 
@@ -190,7 +192,7 @@ The owner was told about the rest on 2026-11-19 and accepted them as they are, a
 5. The video made by itself, reactions only, with no goal video beside them.
 6. The owner's review on the phone before anything is uploaded; the match's recordings deleted after the upload.
 
-It is meant to run on a notebook at home that is always on (Windows with WSL). None of the steps for that are written or tried. Uploading, deleting and starting recordings by themselves each change a rule in `CLAUDE.md`, so each rule is changed with the owner when its step is built.
+It is meant to run on a notebook at home that is always on (Windows with WSL). The steps are in `docs/always-on.md`, written on 2026-12-30; the Windows ones have not been run. Uploading, deleting and starting recordings by themselves each change a rule in `CLAUDE.md`, so each rule is changed with the owner when its step is built.
 
 Other ideas the owner has been offered:
 

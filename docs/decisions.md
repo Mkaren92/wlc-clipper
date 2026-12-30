@@ -1085,6 +1085,12 @@ Asked for on 2026-12-30: enter a match's actions from the phone. Tailscale was c
 - **The same page as the dashboard's**, without the part about "Mark goals by hand", which is a form in the PC's browser. The names it offers come from `/api/match-day/names`, because the clubs list holds every logo.
 - **One tap first, details after.** The moment is what cannot be typed later. The time on the match clock is three number boxes, because a phone's number keys have no colon.
 
+## A computer that stays on
+
+- **A window in the Startup folder, not a service.** Microsoft's page says that systemd services do not keep Ubuntu alive under WSL, so something in Windows has to hold it; a window the owner can see also shows what is wrong. The price: it needs a sign-in after a restart.
+- **`scripts/always-on.sh` starts the dashboard again when it ends by itself**, and leaves one that is running already alone, because starting builds the pages anew under it.
+- **A closed window (SIGHUP) ends the recordings first**, like Ctrl+C.
+
 ## Clip folder
 
 - **A clip folder is named after its hook**, at the owner's request: numbers said nothing about what a clip was. The hook is lower-cased and everything that is not a letter or a digit becomes a dash, cut at a word to 50 characters; a taken name gets `-2`, `-3`. With no hook, or a hook with nothing usable in it, the folder is the next free `clip-NNN` as before. Older numbered folders keep working. The dashboard lists clips newest first by the folder's creation time, since the names no longer sort by age, and it accepts a clip name made only of letters, digits and dashes.

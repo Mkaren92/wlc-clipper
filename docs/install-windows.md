@@ -182,8 +182,8 @@ This takes two to three minutes and uses every processor core.
 **It should end with** two lines like these, with no failed count:
 
 ```
- Test Files  35 passed (35)
-      Tests  811 passed (811)
+ Test Files  37 passed (37)
+      Tests  813 passed (813)
 ```
 
 The numbers grow as the project grows. What matters is that everything passed. If a test fails, see [Troubleshooting](#troubleshooting) before going on.
@@ -328,6 +328,8 @@ In the dashboard you can also drop files onto the Compilations page, and downloa
 
 3. Open http://localhost:4517 in Chrome.
 4. When you are done, press Ctrl+C in the Ubuntu window.
+
+**On a computer that is to stay on and record matches**, the dashboard can start by itself: [always-on.md](always-on.md).
 
 How to use each page, and every command and option, is in [`README.md`](../README.md).
 

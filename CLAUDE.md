@@ -13,6 +13,7 @@ Read these before changing behaviour:
 - `docs/home-pc.md`: the owner's own steps for connecting the home PC to the data repository. Keep it true when sync's page or messages change.
 - `docs/youtube-upload.md`: the owner's own steps for the Google Cloud project that uploading needs. Its Google steps were written from Google's documentation, not run; keep it true when the sign-in, the permissions or the `.env` names change.
 - `docs/phone.md`: the owner's own steps for the match day page on the phone, through ngrok. Keep it true when the door, ngrok's rules or the `.env` names change.
+- `docs/always-on.md`: the owner's own steps for the notebook that stays on: awake, and the dashboard started by `scripts/always-on.sh` at sign-in. Its Windows steps have not been run.
 - `docs/install-windows.md`: installing on Windows through WSL. Keep its versions, sizes and expected outputs true when setup, the commands or the test count change.
 - `docs/build-spec-v1.pdf`: the original spec. The code and `docs/decisions.md` win where they differ from it.
 

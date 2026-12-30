@@ -1050,10 +1050,11 @@ describe('stopping a job', () => {
     expect((await api(`/api/jobs/${running.data.id}/stop`, { method: 'POST', headers: { Origin: 'https://example.com' } })).status).toBe(403);
     expect((await api('/api/jobs/9999/stop', { method: 'POST' })).status).toBe(404);
 
-    const stopped = await api(`/api/jobs/${running.data.id}/stop`, { method: 'POST' });
-    expect(stopped.status).toBe(200);
+    // The waiting one first: once the running one has ended, the next in line starts at once.
     const queued = await api(`/api/jobs/${waiting.data.id}/stop`, { method: 'POST' });
     expect(queued.data).toMatchObject({ status: 'stopped', startedAt: null });
+    const stopped = await api(`/api/jobs/${running.data.id}/stop`, { method: 'POST' });
+    expect(stopped.status).toBe(200);
 
     expect(await finished(running.data.id)).toMatchObject({ status: 'stopped', error: 'Stopped before it finished.', result: null });
     // The job behind them is not held up, and runs to the end.
