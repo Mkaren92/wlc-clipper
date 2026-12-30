@@ -1070,13 +1070,20 @@ Asked for on 2026-12-30: plan a match, find the live streams that are about it, 
 
 ## The phone's page
 
-Asked for on 2026-12-30: enter a match's actions from the phone. Tailscale was the owner's choice.
+Asked for on 2026-12-30: enter a match's actions from the phone. Tailscale was chosen first and built; it works as a VPN, which did not work on the owner's phone, so the same day the owner chose ngrok instead and the Tailscale way was removed.
 
-- **A second small server, not a wider door on the first.** Letting the tailnet's name through `onlyThisMachine` would have been three lines and would have put cutting, uploading and deleting behind every device signed in to the network. The second server has the match day's routes only.
-- **The account is checked, not just the network.** Someone a machine is shared with reaches it too. `serve` passes the phone's `Host` on unchanged (read in its source) and names the account in a header.
+- **A second small server, not a wider door on the first.** Letting another name through `onlyThisMachine` would have been three lines and would have put cutting, uploading and deleting behind a public address. The second server has the match day's routes only.
+- **The dashboard starts ngrok.** Started by hand it can be started without its rules, and then nobody is asked to sign in.
+- **Public, with no sign-in** (the owner's word the same day, after seeing it: easy and simple). Whoever has the address can plan matches, record the listed channels and end a match; nothing can be uploaded, deleted or read beyond that. The sign-in was built first and stays as a setting.
+- **A key all the same**, written in by ngrok, so that only this tool's own ngrok reaches the page.
+- **One file.** ngrok's free plan puts its notice in place of every file a browser asks for until its cookie is there, so the script and the styles are inside the page.
+- **The white screen on the first try was the office's firewall**: it puts its own certificate on `cdn.ngrok.com`, so ngrok's notice could not load its script. Over mobile data it worked. Nothing was built to get around it.
+- **Headers are added, not replaced.** Taking a visitor's header out first is a paid feature (`remove-headers`, ERR_NGROK_2263, found by trying each rule by itself on the free account on 2026-12-30; the sign-in, the refusal and adding headers are free). A doubled header reaches Node as "theirs, ours", which matches nothing: tried through ngrok, 403.
+- **Tried through the real service:** a visitor with no sign-in gets 302 to ngrok's sign-in, also with the right key and account in their headers; `Host` arrives as the public name; ngrok's notice does not come in place of data when `ngrok-skip-browser-warning` is sent.
+- **Every 15 seconds on the phone, not 5**, because the free plan counts requests.
+- **Only a refusal of our own gives up on an action.** ngrok answers 403 and 404 itself (over the limit, offline), and those must leave the goal waiting.
 - **The same page as the dashboard's**, without the part about "Mark goals by hand", which is a form in the PC's browser. The names it offers come from `/api/match-day/names`, because the clubs list holds every logo.
 - **One tap first, details after.** The moment is what cannot be typed later. The time on the match clock is three number boxes, because a phone's number keys have no colon.
-- **Not run with Tailscale itself**: a stand-in wrote its headers. Whether `serve` on Windows reaches a program inside WSL is not documented.
 
 ## Clip folder
 

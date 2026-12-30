@@ -6,7 +6,7 @@ Last updated 2026-12-30. Update this file when something here changes.
 
 Version 1 of the spec is complete: all three "evenings".
 
-- The phone's page (2026-12-30), the third step: the Match day page over Tailscale, behind a door of its own, with what happened in the match entered by a tap. Driven in Chrome at a phone's width with a stand-in for Tailscale, also with the connection cut.
+- The phone's page (2026-12-30), the third step: the Match day page through ngrok, behind a door of its own, with what happened in the match entered by a tap. Driven in Chrome at a phone's width, also with the connection cut; ngrok's rules and the way through it tried with the real service.
 - Match day (2026-12-30), the second step of automating a match day: a planned match's streams found by their titles, 8 chosen by the Teams page's order, recorded from 5 minutes before kick-off, and stopped after "The match has ended". Driven in Chrome on a scratch dashboard with made-up streams.
 - Teams (2026-12-30), the first step of automating a match day: the clubs whose matches are recorded and each one's streamers, both in order, on a page of their own, and synced. Driven in Chrome on a scratch dashboard with a copy of the owner's channels; sync tested between two scratch machines, not yet between the owner's PCs. Next: finding the reactions.
 - A review of everything (2026-12-22, `docs/decisions.md`). What it mended, in short: a compilation's sound no longer slides behind its picture; recordings whose picture and sound came apart, and holes where a recording went on in a new file; downloads that came out short; clubs and stars written over by a sync; subscriber counts, which had stopped coming; unsaved work lost by changing pages; numbers and scores in captions; videos stored in pieces, cut from the middle
@@ -76,7 +76,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-807 tests pass (on the work PC on 2026-12-30, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
+811 tests pass (on the work PC on 2026-12-30, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
 
 ## Waiting on the owner
 
@@ -109,7 +109,7 @@ Found at the first match recorded live, on the home PC on 2026-12-02, and after:
 
 ## Not verified
 
-- **The phone's page over Tailscale itself, and on a real phone (2026-12-30).** Tailscale is not installed here. The owner's first try with `docs/phone.md` is the test, on Windows with WSL above all.
+- **The phone's page with a Google sign-in, in WSL, and during a real match (2026-12-30).** The owner opened a demo of it on their phone through ngrok, over mobile data.
 
 - **Match day with real streams (2026-12-30).** No real stream was started by it, the title rules met no real match titles, and 24 recordings at once were never run or started one after another in five minutes (14 is the most for a whole match). The first planned match is the owner's to watch: look at the page 20 minutes before kick-off and see that the right ones are ticked.
 
@@ -185,7 +185,7 @@ The owner was told about the rest on 2026-11-19 and accepted them as they are, a
 
 1. The Teams page: built.
 2. Planning a match: built (the Match day page). The owner names the two teams and the kick-off, for any match, also one of clubs not on the Teams page. The tool looks at which of the team's streamers are live and whether the stream's title is about this match (a fan channel can be live with a Q&A), and proposes the first 8; an unclear one waits for the owner. When two listed teams meet: the first 4 of each, a streamer on both lists counted once. At most 24 recordings, three matches at a time. Recording starts 5 minutes before kick-off, by itself with the clear ones if the owner has not answered, and ends two minutes after the owner says the match has ended.
-3. A phone page over Tailscale, and only that page: built, and waiting for the owner to set Tailscale up (`docs/phone.md`). Matches, recordings (how many, which streams), and the actions of the match (goal, red card, penalty, VAR and others) with the moment each was pressed. No paid football data service (the owner's choice). It touches the rule that only this machine reaches the dashboard, so the way in is settled first.
+3. A phone page through ngrok, and only that page: built, and opened by the owner on their phone as a demo; off until `CLIPPER_PHONE=on` is in `.env` (`docs/phone.md`). Matches, recordings (how many, which streams), and the actions of the match (goal, red card, penalty, VAR and others) with the moment each was pressed. No paid football data service (the owner's choice). It touches the rule that only this machine reaches the dashboard, so the way in is settled first.
 4. Finding each streamer's reaction near an action. Not settled: comparing how loud all the streams are at once is an idea, not measured; reading the timer and guessing from one shout both failed before. Every recorded streamer is shown for every action.
 5. The video made by itself, reactions only, with no goal video beside them.
 6. The owner's review on the phone before anything is uploaded; the match's recordings deleted after the upload.

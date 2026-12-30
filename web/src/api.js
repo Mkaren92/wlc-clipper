@@ -1,16 +1,27 @@
 // Every call the pages make to the server (server/app.js).
 
+/**
+ * The phone's page comes through ngrok (server/ngrok.js). There, an answer that sends the browser to
+ * the sign-in is not followed, and ngrok's own notice is not wanted in place of an answer.
+ */
+export const through = { phone: false };
+
 async function request(path, { method = 'GET', body, headers = {}, signal } = {}) {
   // A picture is sent as it is; everything else as JSON.
   const isPicture = body instanceof Blob;
   const response = await fetch(path, {
     method,
     signal,
-    headers: { ...headers, ...(body === undefined ? {} : { 'Content-Type': isPicture ? 'image/png' : 'application/json' }) },
+    ...(through.phone ? { redirect: 'manual' } : {}),
+    headers: { ...headers, ...(through.phone ? { 'ngrok-skip-browser-warning': '1' } : {}), ...(body === undefined ? {} : { 'Content-Type': isPicture ? 'image/png' : 'application/json' }) },
     body: body === undefined ? undefined : isPicture ? body : JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(data.error ?? `The server answered ${response.status}.`), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(data.error ?? `The server answered ${response.status}.`), {
+    status: response.status,
+    // Refused by the dashboard itself, for a reason that will not pass. Anything else may work the next time.
+    refused: [400, 404, 409].includes(response.status) && Boolean(data.error),
+  });
   return data;
 }
 
@@ -90,6 +101,7 @@ export const api = {
   live: () => request('/api/sources/live'),
   // Planned matches (server/matchDay.js). Every request answers with all of them as they stand.
   matchDay: () => request('/api/match-day'),
+  phone: () => request('/api/phone'),
   matchDayNames: () => request('/api/match-day/names'),
   putAction: (id, action, body) => request(`/api/match-day/${enc(id)}/actions/${enc(action)}`, { method: 'PUT', body }),
   removeAction: (id, action) => request(`/api/match-day/${enc(id)}/actions/${enc(action)}`, { method: 'DELETE' }),

@@ -2,43 +2,63 @@
 
 What it gives you: planning a match, choosing its streams, entering goals, cards, penalties and VAR as they happen, and saying that the match has ended. Nothing else of the dashboard can be reached from the phone.
 
-How it gets there: Tailscale makes a private network of your own devices. The dashboard still listens only on its own computer; Tailscale, on that computer, hands your phone's requests to it. The page answers only your own Tailscale account.
+How it gets there: ngrok gives the page a public web address. The dashboard starts ngrok itself and ends it when it is closed. The phone needs no app, no VPN and no sign-in.
 
-**These steps were written from Tailscale's documentation on 2026-12-30 and have not been run.** The dashboard's side was tested with a stand-in. If a step looks different, stop there and ask.
+**Whoever has the address can use the page**: plan matches, start recordings of your channels, end a match. That is your choice of 2026-12-30, to keep it simple. Do not share the address; a Google sign-in can be added at any time (below).
+
+Tried on 2026-12-30 with a demo copy, on your phone over mobile data. Not tried: the Google sign-in, and Windows with WSL.
 
 ## Once
 
-1. **Give the computer a plain name.** Its name is written into a public list of web certificates in step 4, so do not use your own name or the channel's: something like `clipper`.
-2. **Install Tailscale** on the computer that runs the dashboard and on the phone (https://tailscale.com/download), and sign in on both with the same account.
-   - On Windows with WSL, install it in Windows only, not inside WSL: that is Tailscale's own advice.
-3. **Give the computer its name in Tailscale**: on https://login.tailscale.com/admin/machines, open the menu beside it and choose to edit its name. Its full name looks like `clipper.tail1234.ts.net`.
-4. **Turn on the web address.** On https://login.tailscale.com/admin/dns turn on MagicDNS and HTTPS certificates.
-5. **Tell the dashboard.** In the project's folder, add these two lines to `.env` with your own values (the first without `https://`):
+1. **An ngrok account and the program** (on the work PC this is done). Make a free account on https://ngrok.com and install ngrok where the dashboard runs (on Windows with WSL: inside WSL, by the Linux steps): https://ngrok.com/download. Then connect them, with the token from https://dashboard.ngrok.com/get-started/your-authtoken (it is a password: only in this command, never in a chat):
 
+   ```bash
+   ngrok config add-authtoken YOUR_TOKEN
    ```
-   CLIPPER_PHONE_HOST=clipper.tail1234.ts.net
-   CLIPPER_PHONE_LOGIN=the account you sign in to Tailscale with
+2. **Turn it on**, and start the dashboard again when nothing is being recorded:
+
+   ```bash
+   cd "/home/karen/Projects/WLC clipper"
+   printf '\nCLIPPER_PHONE=on\n' >> .env
    ```
+3. **Open the address** that the Match day page now shows after "On your phone:", and press "Visit Site" on ngrok's notice.
 
-   Start the dashboard again, when nothing is being recorded. It should also print `The phone's page: https://...`.
-6. **Connect the two.** On Windows in PowerShell, on Linux in a terminal (there it may need `sudo`):
+### An address that stays the same
 
-   ```
-   tailscale serve --bg 4519
-   ```
+Without this, ngrok gives another address each time the dashboard starts. Copy your free one from https://dashboard.ngrok.com/domains (create it there if the list is empty), and add the page to the phone's home screen:
 
-   It stays on after a restart. `tailscale serve status` shows it; `tailscale serve reset` turns it off.
+```bash
+printf 'CLIPPER_PHONE_HOST=%s\n' 'something.ngrok-free.app' >> .env
+```
 
-   **Never use `tailscale funnel`**: it opens a page to the whole internet. The dashboard would refuse such visitors, but there is no reason to let them knock.
-7. **On the phone**, with Tailscale on, open `https://` and the full name. Add it to the home screen from the browser's menu.
+Use it on one computer at a time: the one that records.
+
+### A Google sign-in
+
+With this line only that account gets in. The sign-in lasts a month, or until a week passes without a visit.
+
+```bash
+printf 'CLIPPER_PHONE_LOGIN=%s\n' 'you@gmail.com' >> .env
+```
+
+**Never point ngrok at port 4517**: that is the whole dashboard.
+
+## The free plan's limits
+
+20,000 requests and 1 GB a month. The page asks every 15 seconds while it is on the screen, so that is about 80 hours of looking at it.
 
 ## When it does not work
 
-| What you see | What it is |
+The Match day page on the computer says what ngrok's trouble is, with its code.
+
+| What you see on the phone | What it is |
 | --- | --- |
-| The page cannot be found | Tailscale is off on the phone or on the computer, or the name is wrong. |
-| An error from Tailscale (502) | The dashboard is not running, or it did not print the phone's line. On Windows with WSL it can also be that Windows does not reach into WSL: open http://127.0.0.1:4519 in a browser on Windows. "This page answers only its owner" means that it does reach it. Whether Tailscale's `serve` on Windows reaches a program inside WSL is not in its documentation. If it does not, ask before installing Tailscale inside WSL as well. |
-| "This page answers only its owner, over Tailscale." | One of the two lines in `.env` is not what Tailscale has: the full name, or the account (as the admin page writes it). |
+| A white screen | The network blocks ngrok's notice, as the office's firewall does. Use mobile data. A firewall that blocks it is there on purpose: ask whoever runs that network before using ngrok on it. |
+| "ERR_NGROK_3200", the address is offline | The dashboard is not running, or its Match day page says why ngrok is not. |
+| "ERR_NGROK_8012", or 502 | ngrok runs but the dashboard does not. |
+| 403 after signing in | Another Google account than the one in `.env`, or it is written differently there. Open the address with `/ngrok/logout` at its end and sign in again. |
+| "This page answers only its owner." | The address is an old one, or not exactly the one in `.env`. |
+| "No answer from the dashboard" on the page | No connection, or the sign-in has run out: "Load the page again". What you tapped is kept. |
 
 ## During a match
 

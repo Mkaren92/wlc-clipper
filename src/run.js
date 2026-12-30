@@ -49,10 +49,11 @@ export function isStopped() {
  *
  * @param {string} command
  * @param {string[]} args
- * @param {{ cwd?: string, input?: string, timeout?: number, env?: Record<string, string> }} [options]
+ * @param {{ cwd?: string, input?: string, timeout?: number, env?: Record<string, string>, onLine?: (line: string) => void }} [options]
  *   `input` is written to the program's standard input. `timeout` is in
  *   milliseconds; the program is stopped when it runs longer. `env` adds
- *   to the settings the program is started with.
+ *   to the settings the program is started with. `onLine` is given each line of the output as it
+ *   comes, and the output is then not collected: for a program that runs for days.
  * @returns {Promise<{ stdout: string, stderr: string }>}
  */
 export function run(command, args, options = {}) {
@@ -79,7 +80,13 @@ export function run(command, args, options = {}) {
     child.stderr.setEncoding('utf8');
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk) => (stdout += chunk));
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      if (!options.onLine) return;
+      const lines = stdout.split('\n');
+      stdout = lines.pop();
+      lines.forEach(options.onLine);
+    });
     child.stderr.on('data', (chunk) => (stderr += chunk));
 
     // Asked to stop: the program is interrupted, as with Ctrl+C, which lets it

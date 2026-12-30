@@ -26,6 +26,8 @@ const sources = ref([]);
 const clubs = ref([]);
 const teams = ref([]);
 const loaded = ref(false);
+const lost = ref(false); // the last question got no answer
+const door = ref({ url: '', open: false, problem: '' }); // the phone's page, as the dashboard has it
 const error = ref('');
 const busy = ref(''); // the plan something is being done to
 const looking = ref('');
@@ -72,6 +74,7 @@ const addable = (plan) => sources.value.filter((source) => !plan.candidates.some
 const isListed = (club) => teams.value.includes(club);
 // What the matches not recorded yet will need, against what the disk has.
 const need = computed(() => day.value.plans.filter((plan) => plan.phase !== 'ended' && plan.kickoff - now.value < 24 * 3600_000).reduce((sum, plan) => sum + Math.max(0, plan.count - plan.recorded) * day.value.each, 0));
+const reload = () => window.location.reload();
 const tight = computed(() => day.value.free !== null && need.value > day.value.free - 1.5e9);
 
 function take(answer) {
@@ -82,8 +85,12 @@ async function refresh() {
   send(take); // actions that could not be sent before
   if (busy.value || document.hidden) return;
   await api.matchDay().then((answer) => {
+    lost.value = false;
     if (!busy.value) take(answer);
-  }).catch(() => {});
+  }).catch(() => {
+    lost.value = true;
+  });
+  if (!props.phone) api.phone().then((one) => (door.value = one)).catch(() => {});
 }
 let timer = null;
 onMounted(async () => {
@@ -97,7 +104,9 @@ onMounted(async () => {
     error.value = e.message;
   }
   loaded.value = true;
-  timer = setInterval(refresh, 5000);
+  if (!props.phone) api.phone().then((one) => (door.value = one)).catch(() => {});
+  // ngrok's free plan counts requests (20,000 a month), so the phone asks less often.
+  timer = setInterval(refresh, props.phone ? 15_000 : 5000);
   document.addEventListener('visibilitychange', refresh); // a phone taken out of a pocket shows how things stand
 });
 onUnmounted(() => {
@@ -197,9 +206,12 @@ const remove = (match) => act(match.id, () => api.deletePlan(match.id)).then(() 
         Choose the names from the list where you can: streams are recognised by them. Streamers come from the Teams page;
         for clubs that are not there, add streamers to the match itself. The dashboard has to be running at the time of the match.
       </p>
+      <p v-if="door.problem" class="notice">The page for your phone is off. {{ door.problem }}</p>
+      <p v-else-if="door.url" class="hint">On your phone: <a :href="door.url" target="_blank" rel="noopener noreferrer">{{ door.url }}</a>{{ door.open ? '. Whoever has this address can use this page.' : ' (being opened)' }}</p>
       <p v-if="tight" class="notice">The matches of the next 24 hours may need about {{ fileSize(need) }}, and this computer has {{ fileSize(day.free) }} free. Recordings stop when less than 1.5 GB is left.</p>
     </section>
 
+    <p v-if="lost && props.phone" class="notice" role="status">No answer from the dashboard. What you tap is kept here and sent later. <button class="small" @click="reload">Load the page again</button></p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="loaded && day.plans.length === 0" class="empty">No match is planned.</p>
     <section v-for="match in ordered" :key="match.id" class="panel match" :aria-label="`${match.home} – ${match.away}`">

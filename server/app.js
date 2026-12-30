@@ -156,14 +156,14 @@ const suggestRequest = z.strictObject({
  *   Tests give a stand-in `fetch`, so they never reach Google.
  * @param {number} [options.matchDayEvery]   how often the clock is looked at for the planned matches, in
  *   milliseconds; 0 for never, so a test starts nothing by itself
- * @param {{ host: string, login: string } | null} [options.phone]   who the phone's page answers, and under
+ * @param {{ host: string, login: string, key: string } | null} [options.phone]   who the phone's page answers, and under
  *   which name (server/phone.js); without it there is none
  * @param {object} [options.matchDayOptions]   its clock and free space, replaced in tests
  * @param {number} [options.syncEvery]   how often to look whether the owner's data needs syncing, in
  *   milliseconds. 0, the default, never looks by itself: the real dashboard passes a minute.
  * @param {boolean} [options.syncAnyAddress]   for tests, which sync with a folder and not with GitHub
  */
-export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), recordingsDir = path.join(dataDir, '..', 'recordings'), liveRecord, webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, marksDir, youtube = {}, syncEvery = 0, syncAnyAddress = false, matchDayEvery = 0, matchDayOptions = {}, phone = null }) {
+export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), recordingsDir = path.join(dataDir, '..', 'recordings'), liveRecord, webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, marksDir, youtube = {}, syncEvery = 0, syncAnyAddress = false, matchDayEvery = 0, matchDayOptions = {}, phone = null, phoneState = null }) {
   const app = express();
   const jobs = createJobs();
 
@@ -534,8 +534,10 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
   });
   const matchDayRoutes = (to) => addMatchDayRoutes(to, { matchDay, dataDir, clubs: async () => [...(await readTeams(dataDir)).map((team) => team.club), ...await clubNames()] });
   matchDayRoutes(app);
+  // How the phone's page stands, for the dashboard alone.
+  app.get('/api/phone', (req, res) => res.json(phoneState ?? { url: '', open: false, problem: '' }));
   // The same routes behind the phone's own door, and nothing else (server/phone.js).
-  const phoneApp = phone ? createPhoneApp({ ...phone, addRoutes: matchDayRoutes, webDir }) : null;
+  const phoneApp = phone ? createPhoneApp({ ...phone, address: () => phoneState?.url ?? '', addRoutes: matchDayRoutes, webDir }) : null;
   if (matchDayEvery > 0) matchDay.begin(matchDayEvery);
   addChatRoutes(app, { dataDir, outDir, inDir, jobs, videoPath, ai, ...(downloader ? { downloader } : {}) });
 

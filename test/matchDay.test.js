@@ -1,10 +1,13 @@
 // Planned matches: which streams are about the match, which are recorded, and when (src/matchDay/).
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../server/app.js';
+import { openTunnel, phoneKey, phoneRules } from '../server/ngrok.js';
+import { createPhoneApp, phoneSettings } from '../server/phone.js';
+import { isStopped, run, stopSignalHere } from '../src/run.js';
 import { startingLibrary } from '../src/cards/clubs.js';
 import { choose, importance, listsOf } from '../src/matchDay/choose.js';
 import { createMatchDay } from '../src/matchDay/desk.js';
@@ -351,7 +354,8 @@ describe('what happened in a match', () => {
 });
 
 describe('the phone\'s door', () => {
-  const HOST = 'clipper.tail1234.ts.net';
+  const HOST = 'something.ngrok-free.app';
+  const KEY = 'k'.repeat(64);
   let server, port;
   beforeAll(async () => {
     const dir = path.join(root, 'phone');
@@ -360,16 +364,18 @@ describe('the phone\'s door', () => {
     await writeFile(path.join(dir, 'web', 'index.html'), 'the dashboard');
     const make = (phone) => createApp({ inDir: path.join(dir, 'in'), outDir: path.join(dir, 'out'), briefsDir: path.join(dir, 'briefs'), partsDir: path.join(dir, 'parts'), dataDir: path.join(dir, 'data'), marksDir: path.join(dir, 'marks'), webDir: path.join(dir, 'web'), toolVersion: 'test', phone });
     expect(make(null).phoneApp).toBe(null);
-    expect(() => make({ host: 'https://x.ts.net', login: 'a@example.com' })).toThrow(/machine's name/);
-    expect(() => make({ host: HOST, login: ' ' })).toThrow(/LOGIN is missing/);
-    server = make({ host: HOST, login: 'Owner@example.com' }).phoneApp.listen(0, '127.0.0.1');
+    expect(() => make({ host: 'nothing', login: 'a@example.com', key: KEY })).toThrow(/not a web address/);
+    for (const login of ["a'] || true || ['@example.com", 'me']) expect(() => make({ host: HOST, login, key: KEY })).toThrow(/not an email address/);
+    expect(() => make({ host: HOST, login: 'a@example.com' })).toThrow(/needs a key/);
+    expect(phoneSettings({ host: ` https://${HOST}/ `, login: 'a@example.com' }).host).toBe(HOST);
+    server = make({ host: HOST, login: 'Owner@example.com', key: KEY }).phoneApp.listen(0, '127.0.0.1');
     await new Promise((resolve) => server.once('listening', resolve));
     port = server.address().port;
   });
   afterAll(() => new Promise((resolve) => server.close(resolve)));
   // fetch does not let a Host be set.
-  const ask = (where, { method = 'GET', host = HOST, login = 'owner@example.com', origin, body } = {}) => new Promise((resolve, reject) => {
-    const sent = http.request({ port, host: '127.0.0.1', path: where, method, headers: { host, ...(login ? { 'tailscale-user-login': login } : {}), ...(origin ? { origin } : {}), ...(body ? { 'content-type': 'application/json' } : {}) } }, async (res) => {
+  const ask = (where, { method = 'GET', host = HOST, login = 'owner@example.com', key = KEY, origin, body } = {}) => new Promise((resolve, reject) => {
+    const sent = http.request({ port, host: '127.0.0.1', path: where, method, headers: { host, ...(login ? { 'x-clipper-user': login } : {}), ...(key ? { 'x-clipper-key': key } : {}), ...(origin ? { origin } : {}), ...(body ? { 'content-type': 'application/json' } : {}) } }, async (res) => {
       let text = '';
       for await (const part of res) text += part;
       resolve({ status: res.statusCode, text });
@@ -378,14 +384,14 @@ describe('the phone\'s door', () => {
     sent.end(body && JSON.stringify(body));
   });
 
-  it('answers the owner over Tailscale, and nobody else', async () => {
+  it('answers the owner through ngrok, and nobody else', async () => {
     expect(await ask('/')).toEqual({ status: 200, text: 'the phone page' });
     expect((await ask('/api/match-day', { origin: `https://${HOST}` })).status).toBe(200);
-    const refused = [{ login: '' }, { login: 'someone@example.com' }, { host: `127.0.0.1:${port}` }, { host: 'evil.example.com' }, { origin: 'https://evil.example.com' }, { origin: `http://${HOST}` }, { origin: 'null' }];
+    const refused = [{ key: '' }, { key: 'x'.repeat(64) }, { key: `${KEY}, ${KEY}` }, { login: 'owner@example.com, someone@example.com' }, { login: '' }, { login: 'someone@example.com' }, { host: `127.0.0.1:${port}` }, { host: 'evil.example.com' }, { origin: 'https://evil.example.com' }, { origin: `http://${HOST}` }, { origin: 'null' }];
     for (const how of refused) for (const where of ['/', '/api/match-day']) expect((await ask(where, how)).status, JSON.stringify(how)).toBe(403);
   });
   it('has the match day and nothing else of the dashboard', async () => {
-    for (const where of ['/api/sources', '/api/clubs', '/api/recordings', '/api/videos', '/api/jobs', '/api/sync', '/api/youtube', '/media/in/x.mp4', '/index.html']) expect((await ask(where)).status, where).toBe(404);
+    for (const where of ['/api/sources', '/api/clubs', '/api/recordings', '/api/videos', '/api/jobs', '/api/sync', '/api/youtube', '/api/phone', '/media/in/x.mp4', '/index.html']) expect((await ask(where)).status, where).toBe(404);
     for (const where of ['/api/cut', '/api/fetch', '/api/recordings', '/api/youtube/uploads']) expect((await ask(where, { method: 'POST', body: {} })).status, where).toBe(404);
     expect(JSON.parse((await ask('/api/match-day/names')).text)).toMatchObject({ teams: [], channels: [] });
     const made = JSON.parse((await ask('/api/match-day', { method: 'POST', body: { home: 'barca', away: 'Getafe', kickoff: KICKOFF } })).text);
@@ -396,13 +402,81 @@ describe('the phone\'s door', () => {
   });
 });
 
+describe('ngrok for the phone', () => {
+  const dataDir = path.join(root, 'tunnel');
+  const about = { host: 'something.ngrok-free.app', login: 'owner@example.com', port: 4519 };
+  it('has one key, kept private, and rules that ask for the sign-in before anything else', async () => {
+    const key = await phoneKey(dataDir);
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(await phoneKey(dataDir)).toBe(key);
+    expect((await stat(path.join(dataDir, 'phone', 'key'))).mode & 0o777).toBe(0o600);
+    for (const name of ['key', 'rules.json']) expect(acceptEntry(`data/phone/${name}`)).toBe(false);
+    const actions = phoneRules({ login: about.login, key }).on_http_request.flatMap((rule) => rule.actions.map((action) => action.type));
+    expect(actions).toEqual(['oauth', 'deny', 'add-headers']);
+  });
+  it('is started with its rules, says how it stands without ngrok\'s own words, and is started again until closed', async () => {
+    const state = { url: '', open: false, problem: '' };
+    const calls = [];
+    const start = async (command, args, { onLine }) => {
+      calls.push([command, ...args]);
+      if (calls.length === 1) throw new Error('ngrok exited with code 1.\nauthentication failed: 2abcTOKEN ERR_NGROK_107');
+      onLine('{"lvl":"info","msg":"started tunnel"}');
+      await new Promise((resolve) => stopSignalHere().addEventListener('abort', resolve));
+      throw new Error('stopped');
+    };
+    const tunnel = await openTunnel({ dataDir, ...about, key: await phoneKey(dataDir), state, start, again: 50 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(state).toMatchObject({ open: false, problem: expect.stringMatching(/does not accept the token.*ERR_NGROK_107/) });
+    expect(state.problem).not.toMatch(/TOKEN/);
+    for (let n = 0; n < 100 && !state.open; n++) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(state).toMatchObject({ open: true, problem: '' });
+    expect(calls[1]).toEqual(expect.arrayContaining(['ngrok', '--url', 'https://something.ngrok-free.app', '--traffic-policy-file', path.join(dataDir, 'phone', 'rules.json'), '--inspect=false']));
+    expect((await stat(path.join(dataDir, 'phone', 'rules.json'))).mode & 0o777).toBe(0o600);
+    await tunnel.close();
+    expect(calls).toHaveLength(2);
+  });
+  it('needs neither an address nor a sign-in: ngrok gives the address, and the page answers to that one', async () => {
+    const key = await phoneKey(dataDir);
+    expect(phoneRules({ login: '', key }).on_http_request.flatMap((rule) => rule.actions.map((action) => action.type))).toEqual(['add-headers']);
+    const state = { url: '', open: false, problem: '' };
+    let args;
+    const start = async (_, given, { onLine }) => {
+      args = given;
+      onLine('{"msg":"started tunnel","url":"https://0b8d.ngrok-free.app"}');
+      await new Promise((resolve) => stopSignalHere().addEventListener('abort', resolve));
+      throw new Error('stopped');
+    };
+    const app = createPhoneApp({ key, address: () => state.url, addRoutes: (to) => to.get('/api/x', (req, res) => res.json({ ok: true })) });
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    const ask = (host, headers = { 'x-clipper-key': key, 'x-clipper-user': 'phone' }) => new Promise((resolve, reject) => {
+      http.get({ port: server.address().port, host: '127.0.0.1', path: '/api/x', headers: { host, ...headers } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+    });
+    expect(await ask('')).toBe(403); // no address yet
+    const tunnel = await openTunnel({ dataDir, host: '', login: '', port: 4519, key, state, start });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(args).not.toContain('--url');
+    expect(state).toMatchObject({ url: 'https://0b8d.ngrok-free.app', open: true });
+    expect(await ask('0b8d.ngrok-free.app')).toBe(200);
+    expect(await ask('evil.example.com')).toBe(403);
+    expect(await ask('0b8d.ngrok-free.app', {})).toBe(403); // not through this tool's ngrok
+    await tunnel.close();
+    expect(state).toMatchObject({ url: '', open: false });
+    await new Promise((resolve) => server.close(resolve));
+  });
+  it('gives the lines of a program as they come', async () => {
+    const lines = [];
+    const { stdout } = await run('printf', ['one\\ntwo\\nrest'], { onLine: (line) => lines.push(line) });
+    expect([lines, stdout]).toEqual([['one', 'two'], 'rest']);
+  });
+});
+
 describe('over the dashboard', () => {
   let server, base, recorder, open, now = KICKOFF - 20 * MIN;
   const dir = path.join(root, 'app');
   beforeAll(async () => {
     for (const name of ['in', 'out', 'briefs', 'data']) await mkdir(path.join(dir, name), { recursive: true });
     const id = 'dQw4w9WgXcQ';
-    const { isStopped } = await import('../src/run.js');
     open = () => createApp({
       inDir: path.join(dir, 'in'), outDir: path.join(dir, 'out'), briefsDir: path.join(dir, 'briefs'), partsDir: path.join(dir, 'parts'), dataDir: path.join(dir, 'data'), marksDir: path.join(dir, 'marks'), toolVersion: 'test',
       matchDayOptions: { now: () => now, freeSpace: async () => 5e9 },

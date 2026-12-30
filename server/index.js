@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from '../src/env.js';
 import { createApp } from './app.js';
+import { openTunnel, phoneKey } from './ngrok.js';
+import { phoneSettings } from './phone.js';
 
 loadEnv();
 
@@ -15,12 +17,25 @@ const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 const port = Number(process.env.CLIPPER_PORT ?? 4517);
 const webDir = path.join(root, 'web', 'dist');
 
-// The phone's page, for the match days (docs/phone.md): only with both lines in .env.
-const phone = process.env.CLIPPER_PHONE_HOST && process.env.CLIPPER_PHONE_LOGIN ? { host: process.env.CLIPPER_PHONE_HOST, login: process.env.CLIPPER_PHONE_LOGIN } : null;
+// The phone's page, for the match days (docs/phone.md): only with its line in .env. A mistake there
+// is said, and the dashboard goes on without the page.
 const phonePort = Number(process.env.CLIPPER_PHONE_PORT || 4519);
+const dataDir = path.join(root, 'data');
+const phoneState = { url: '', open: false, problem: '' };
+let phone = null;
+if (/^(?:on|yes|true|1)$/i.test(process.env.CLIPPER_PHONE ?? '') || process.env.CLIPPER_PHONE_HOST) {
+  try {
+    phone = { ...phoneSettings({ host: process.env.CLIPPER_PHONE_HOST, login: process.env.CLIPPER_PHONE_LOGIN }), key: await phoneKey(dataDir) };
+    if (phone.host) phoneState.url = `https://${phone.host}`;
+  } catch (error) {
+    phoneState.problem = error.message;
+    console.error(`The phone's page is off: ${error.message}`);
+  }
+}
 
 const { app, recorder, matchDay, phoneApp } = createApp({
   phone,
+  phoneState,
   inDir: path.join(root, 'in'),
   outDir: path.join(root, 'out'),
   briefsDir: path.join(root, 'briefs'),
@@ -28,7 +43,7 @@ const { app, recorder, matchDay, phoneApp } = createApp({
   soundsDir: path.join(root, 'sounds'),
   overlaysDir: path.join(root, 'overlays'),
   recordingsDir: path.join(root, 'recordings'),
-  dataDir: path.join(root, 'data'),
+  dataDir,
   webDir: existsSync(webDir) ? webDir : undefined,
   toolVersion: pkg.version,
   // The owner's own Google client, for uploading to their YouTube channels. Read here and
@@ -55,11 +70,17 @@ app.listen(port, '127.0.0.1', (error) => {
   console.log('Press Ctrl+C to stop.');
 });
 
-// On this machine only as well: Tailscale runs here too, and hands the phone's requests on. The
+// On this machine only as well: ngrok runs here too, and hands the phone's requests on. The
 // dashboard goes on without it.
-phoneApp?.listen(phonePort, '127.0.0.1', (error) => {
-  if (error) console.error(`The phone's page could not be started: ${error.code === 'EADDRINUSE' ? `port ${phonePort} is in use (CLIPPER_PHONE_PORT chooses another)` : error.message}`);
-  else console.log(`The phone's page: https://${phone.host} (from port ${phonePort}; see docs/phone.md)`);
+let tunnel = null;
+phoneApp?.listen(phonePort, '127.0.0.1', async (error) => {
+  if (error) {
+    phoneState.problem = error.code === 'EADDRINUSE' ? `Port ${phonePort} is in use. CLIPPER_PHONE_PORT in .env chooses another.` : error.message;
+    console.error(`The phone's page could not be started: ${phoneState.problem}`);
+    return;
+  }
+  tunnel = await openTunnel({ dataDir, ...phone, port: phonePort, state: phoneState });
+  console.log('The phone\'s page is being opened: its address is on the Match day page.');
 });
 
 // Work that failed with nobody waiting for it is said here and the dashboard goes on. Node would
@@ -73,6 +94,7 @@ process.on('unhandledRejection', (reason) => {
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, async () => {
     matchDay.close();
+    tunnel?.close();
     await recorder.stopAll().catch(() => {});
     process.exit(0);
   });

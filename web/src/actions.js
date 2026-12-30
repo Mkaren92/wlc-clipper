@@ -62,7 +62,7 @@ export async function send(onAnswer = () => {}) {
         // Changed again while it was on its way: that change goes next.
         if (waiting[id] === one) delete waiting[id];
       } catch (error) {
-        if (!(error.status >= 400 && error.status < 500)) break; // no connection: all of them wait
+        if (!error.refused) break; // no connection, or signed out: all of them wait
         if (waiting[one.id] === one) one.error = error.message;
       }
       keep();
