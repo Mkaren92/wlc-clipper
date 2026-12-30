@@ -9,7 +9,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { movingLogo } from './templates.js';
-import { CARD_SIZES, GOAL_TYPES, goalsScore, goalType, isIcon, minuteLabel, RED_TYPES } from './config.js';
+import { CARD_SIZES, GOAL_TYPES, isIcon, RED_TYPES } from './config.js';
 
 const ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const id = z.string().regex(ID, 'an id is lower-case letters, digits and dashes');
@@ -188,33 +188,4 @@ export async function newMatchId(dataDir, home, away) {
   return free;
 }
 
-/**
- * The scorer lines for a full-time card, worked out from the match's goal
- * cards: one line per scorer with all their minutes, in the order they
- * first scored. An own goal is listed for the team that was given the goal.
- *
- * @param {{ cards: object[] }} match
- * @returns {{ homeScorers: string[], awayScorers: string[], homeScore: number, awayScore: number }}
- */
-export function scorersFromGoals(match) {
-  const goals = match.cards
-    .filter((card) => card.type === 'goal' && !goalType(card.goalType).missed)
-    .sort((a, b) => (a.minute ?? 0) - (b.minute ?? 0) || (a.added ?? 0) - (b.added ?? 0));
-  const lines = { home: new Map(), away: new Map() };
-  for (const goal of goals) {
-    const type = goalType(goal.goalType);
-    const note = type.id === 'penalty' ? ' (pen)' : type.id === 'own-goal' ? ' (og)' : '';
-    const scorer = goal.scorer || 'Unknown';
-    const minutes = lines[goal.team].get(scorer) ?? [];
-    minutes.push(`${minuteLabel(goal.minute, goal.added)}${note}`.trim());
-    lines[goal.team].set(scorer, minutes);
-  }
-  const write = (map) => [...map].map(([scorer, minutes]) => `${scorer} ${minutes.filter(Boolean).join(', ')}`.trim());
-  const score = goalsScore(match);
-  return {
-    homeScorers: write(lines.home),
-    awayScorers: write(lines.away),
-    homeScore: score?.home ?? 0,
-    awayScore: score?.away ?? 0,
-  };
-}
+export { scorersFromGoals } from './config.js';

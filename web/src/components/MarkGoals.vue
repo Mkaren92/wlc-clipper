@@ -13,6 +13,7 @@ import {
 import { api } from '../api.js';
 import { describe, isActive, jobs, track } from '../jobs.js';
 import { addStreams, newAction, newStream } from '../marksDraft.js';
+import DraftVideo from './DraftVideo.vue';
 import Icon from './Icon.vue';
 
 const props = defineProps({
@@ -131,6 +132,8 @@ watch(() => jobs.list, () => {
   }
 }, { immediate: true });
 const markedCount = computed(() => ready.value.reduce((sum, action) => sum + urls.value.filter((url) => markOf(action, url)?.clip).length, 0));
+
+const cutting = computed(() => ready.value.some((action) => urls.value.some((url) => isActive(cellJob(action, url) ?? {}))));
 
 // --- The desk: one action in one stream, looked through and marked -------------
 
@@ -624,6 +627,11 @@ watch(() => props.match, () => {
       <p v-if="cellErrors[`${deskAction.raw.key}|${desk.url}`]" class="error" role="alert">{{ cellErrors[`${deskAction.raw.key}|${desk.url}`] }}</p>
       <p v-if="deskError" class="error" role="alert">{{ deskError }}</p>
     </div>
+
+    <DraftVideo
+      v-if="ready.length && urls.length" :key="match" :form="form" :match="match" :actions="ready" :cutting="cutting"
+      :streams="urls.map((url) => ({ url, name: nameOf(url) }))" :unread="actions.some((one) => one.error)"
+    />
   </section>
 </template>
 

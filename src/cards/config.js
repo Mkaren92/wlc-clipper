@@ -78,3 +78,34 @@ export function matchScore(match) {
   const end = (match.cards ?? []).findLast((card) => card.type === 'fulltime');
   return end ? { home: end.homeScore ?? 0, away: end.awayScore ?? 0 } : goalsScore(match);
 }
+
+/**
+ * The scorer lines for a full-time card, worked out from the match's goal
+ * cards: one line per scorer with all their minutes, in the order they
+ * first scored. An own goal is listed for the team that was given the goal.
+ *
+ * @param {{ cards: object[] }} match
+ * @returns {{ homeScorers: string[], awayScorers: string[], homeScore: number, awayScore: number }}
+ */
+export function scorersFromGoals(match) {
+  const goals = match.cards
+    .filter((card) => card.type === 'goal' && !goalType(card.goalType).missed)
+    .sort((a, b) => (a.minute ?? 0) - (b.minute ?? 0) || (a.added ?? 0) - (b.added ?? 0));
+  const lines = { home: new Map(), away: new Map() };
+  for (const goal of goals) {
+    const type = goalType(goal.goalType);
+    const note = type.id === 'penalty' ? ' (pen)' : type.id === 'own-goal' ? ' (og)' : '';
+    const scorer = goal.scorer || 'Unknown';
+    const minutes = lines[goal.team].get(scorer) ?? [];
+    minutes.push(`${minuteLabel(goal.minute, goal.added)}${note}`.trim());
+    lines[goal.team].set(scorer, minutes);
+  }
+  const write = (map) => [...map].map(([scorer, minutes]) => `${scorer} ${minutes.filter(Boolean).join(', ')}`.trim());
+  const score = goalsScore(match);
+  return {
+    homeScorers: write(lines.home),
+    awayScorers: write(lines.away),
+    homeScore: score?.home ?? 0,
+    awayScore: score?.away ?? 0,
+  };
+}

@@ -1,0 +1,194 @@
+// A match's marked clips as a draft of its video (asked for on 2026-12-30): a card for each action
+// in the order of the match, every streamer's clip under it, and the full-time card at the end.
+//
+// It takes what happened as a plain list, wherever it came from: typed in "Mark goals by hand",
+// entered on the Match day page, or, later, found by the tool. Nothing is saved here and no Node
+// module is imported: the page uses it, because only the page can draw the cards' pictures.
+import { goalsScore, goalType, redType, scorersFromGoals } from '../cards/config.js';
+import { HALF_TIME, halfOf, parseTypedTime } from '../marks/sums.js';
+
+/** The kinds that have a card. "other" has none, so its clips are left out and named. */
+export const CARD_KINDS = ['goal', 'red', 'penalty', 'var'];
+/** The kinds that belong to a team: their card cannot be drawn without one. */
+export const needsTeam = (kind) => ['goal', 'red', 'penalty'].includes(kind);
+/** As many items as a timeline holds (timeline.js). */
+export const MAX_ITEMS = 200;
+/** A team that is not in the clubs list, as on the Cards page. */
+const COLOURS = { home: '#a50044', away: '#1d4ed8' };
+
+/**
+ * An action's minute as football writes it: a goal at 21:08 on the clock is in the 22nd minute, and
+ * one at 46:40 of the first half is 45+2. A time given without seconds ("67", "45+2") is taken as
+ * the minute itself.
+ *
+ * @param {string} time   as typed, one parseTypedTime reads
+ * @param {'first' | 'second'} [half]   when the time does not say it
+ * @returns {{ minute: number, added: number | null }}
+ */
+export function minuteOf(time, half) {
+  const { seconds, half: said } = parseTypedTime(time);
+  const inHalf = said ?? half ?? halfOf(seconds);
+  const minutes = Math.ceil(seconds / 60);
+  const end = inHalf === 'first' ? HALF_TIME / 60 : 2 * (HALF_TIME / 60);
+  return minutes > end ? { minute: end, added: minutes - end } : { minute: minutes, added: null };
+}
+
+/** The score a name such as "10", "2-1" or "2:1" gives, or null for any other text. */
+export function readScore(label) {
+  const found = /^(\d)\s*[-–:]?\s*(\d)$/.exec(String(label ?? '').trim());
+  return found ? { home: Number(found[1]), away: Number(found[2]) } : null;
+}
+
+/** By half, then by the clock: 47:00 of the first half comes before 46:10 of the second. */
+export const inOrder = (actions) => [...actions].sort((a, b) => (a.half === b.half ? a.seconds - b.seconds : a.half === 'first' ? -1 : 1));
+
+/**
+ * What an action is where nobody has said it: the owner names a goal's clips by the score after it
+ * ("10", then "11"), so a name one goal further than the score before is a goal of that side. Any
+ * other name says nothing. What was said is never changed.
+ *
+ * @template {{ kind: string, team: string | null, label: string, type?: string, seconds: number, half: string }} A
+ * @param {A[]} actions
+ * @returns {A[]} in the order of the match
+ */
+export function fillFromNames(actions) {
+  const score = { home: 0, away: 0 };
+  return inOrder(actions).map((action) => {
+    const named = readScore(action.label);
+    const side = !named ? null
+      : named.home === score.home + 1 && named.away === score.away ? 'home'
+        : named.away === score.away + 1 && named.home === score.home ? 'away' : null;
+    const filled = { ...action };
+    if (side && !action.kind) filled.kind = 'goal';
+    if (side && filled.kind === 'goal' && !action.team) filled.team = side;
+    if (filled.kind === 'goal' && filled.team && !goalType(filled.type).missed) score[filled.team] += 1;
+    return filled;
+  });
+}
+
+/**
+ * The streamers of one action, in the order their clips go: the action's own team's list on the
+ * Teams page first, then the other team's; then, of those in neither, the ones who support the
+ * action's team, then the other's; then the rest as they came. With no team, home comes first.
+ */
+function streamersInOrder(clips, team, { home, away, teams, sources }) {
+  const sides = team === 'away' ? [away, home] : [home, away];
+  const listed = sides.flatMap((club) => teams.find((one) => one.club === club)?.streamers ?? []);
+  const place = ({ source }) => {
+    const at = listed.indexOf(source);
+    if (at !== -1) return at;
+    const clubs = sources.find((one) => one.id === source)?.clubs ?? [];
+    const fan = sides.findIndex((club) => clubs.includes(club));
+    return listed.length + (fan === -1 ? sides.length : fan);
+  };
+  return [...clips].sort((a, b) => place(a) - place(b));
+}
+
+/** A side of the match from the clubs list: its colour and logo, from an entry with a logo if there is one. */
+function clubOf(name, clubs) {
+  const same = clubs.filter((club) => club.name === name);
+  return { entries: same, best: same.find((club) => club.icon) ?? same[0] ?? null };
+}
+
+/**
+ * Why no draft can be made of these actions, in words for the owner, or ''.
+ *
+ * @param {{ home: string, away: string, actions: { kind: string, team: string | null, name: string }[] }} given
+ */
+export function draftProblem({ home, away, actions }) {
+  if (!home.trim() || !away.trim()) return 'Enter both teams.';
+  if (home.trim().toLowerCase() === away.trim().toLowerCase()) return 'The two teams are the same.';
+  if (actions.length === 0) return 'Give the time of at least one action above.';
+  const unsaid = actions.filter((one) => !one.kind);
+  if (unsaid.length > 0) return `Say what happened at ${unsaid.map((one) => one.name).join(', ')}.`;
+  const noTeam = actions.filter((one) => needsTeam(one.kind) && !one.team);
+  if (noTeam.length > 0) return `Choose the team at ${noTeam.map((one) => one.name).join(', ')}.`;
+  if (!actions.some((one) => CARD_KINDS.includes(one.kind))) return 'None of the actions has a card.';
+  return '';
+}
+
+/**
+ * The match with its cards, the timeline's items, and what the owner should look at.
+ *
+ * @param {object} given
+ * @param {string} given.home
+ * @param {string} given.away
+ * @param {Array<{ name: string, kind: string, team: 'home' | 'away' | null, who?: string, type?: string, time: string, seconds: number, half: 'first' | 'second', label?: string,
+ *   clips: { file: string, source: string | null, credit: string }[], missing: string[] }>} given.actions
+ *   `name`: what to call it in a message; `who`: the scorer, the player or what VAR decided;
+ *   `type`: the kind of goal or of red card, as on the Cards page;
+ *   `clips`: the videos made from its marks; `missing`: the streamers with no clip of it
+ * @param {{ club: string, streamers: string[] }[]} [given.teams]
+ * @param {{ id: string, clubs?: string[] }[]} [given.sources]
+ * @param {{ leagues: { id: string, name: string }[], clubs: { name: string, league: string, colour: string, icon: string }[] }} [given.library]
+ */
+export function draftOf({ home: typedHome, away: typedAway, actions, teams = [], sources = [], library = { leagues: [], clubs: [] } }) {
+  const [home, away] = [typedHome.trim(), typedAway.trim()];
+  const problem = draftProblem({ home, away, actions });
+  if (problem) throw new Error(problem);
+  const notes = [];
+  const clubs = { home: clubOf(home, library.clubs), away: clubOf(away, library.clubs) };
+  // The competition only when there is no doubt: two clubs of one league may also meet in Europe.
+  const shared = library.leagues.filter((league) => ['home', 'away'].every((side) => clubs[side].entries.some((club) => club.league === league.id)));
+  const match = {
+    home, away, competition: shared.length === 1 ? shared[0].name : '', date: '',
+    colours: { home: clubs.home.best?.colour ?? COLOURS.home, away: clubs.away.best?.colour ?? COLOURS.away },
+    short: { home: '', away: '' },
+    icons: { home: clubs.home.best?.icon ?? '', away: clubs.away.best?.icon ?? '' },
+    cards: [],
+  };
+  for (const side of /** @type {const} */ (['home', 'away'])) {
+    if (!clubs[side].best) notes.push(`${match[side]} is not in your clubs list: choose its colour and logo on the Cards page.`);
+    else if (!match.icons[side]) notes.push(`${match[side]} has no logo in your clubs list.`);
+  }
+  if (!match.competition) notes.push('The competition is empty.');
+
+  const items = [];
+  const score = { home: 0, away: 0 };
+  let made = 0;
+  const id = (kind) => `${kind}${++made}`;
+  const nameless = [];
+  for (const action of inOrder(actions)) {
+    if (!CARD_KINDS.includes(action.kind)) {
+      if (action.clips.length > 0) notes.push(`${action.name}: there is no card for “Other”, so its ${action.clips.length} ${action.clips.length === 1 ? 'clip is' : 'clips are'} left out.`);
+      continue;
+    }
+    const who = (action.who ?? '').trim();
+    const type = goalType(action.type);
+    if (action.kind === 'goal' && !type.missed) score[action.team] += 1;
+    const said = action.kind === 'goal' ? readScore(action.label) : null;
+    if (said && !type.missed && (said.home !== score.home || said.away !== score.away)) {
+      notes.push(`${action.name}: its clips are named ${said.home}–${said.away}, and the goals here make it ${score.home}–${score.away}. Is a goal missing, or on the wrong side?`);
+    }
+    const base = { id: id('c'), type: action.kind, ...minuteOf(action.time, action.half), homeScore: score.home, awayScore: score.away };
+    const card = {
+      goal: () => ({ ...base, team: action.team, scorer: who, assist: '', goalType: type.id }),
+      red: () => ({ ...base, team: action.team, player: who, redType: redType(action.type).id, showScore: false }),
+      penalty: () => ({ ...base, team: action.team, player: who }),
+      var: () => ({ ...base, decision: who }),
+    }[action.kind]();
+    match.cards.push(card);
+    if (!who) nameless.push(action.name);
+    items.push(cardItem(id('i'), card.id));
+    for (const clip of streamersInOrder(action.clips, action.team, { home, away, teams, sources })) {
+      items.push({ id: id('i'), kind: 'video', library: 'in', name: clip.file, credit: clip.credit });
+      if (!clip.credit) notes.push(`${clip.file} has no credit: its channel is not in your sources list.`);
+    }
+    if (action.clips.length === 0) notes.push(`${action.name}: no clips yet, only its card.`);
+    else if (action.missing.length > 0) notes.push(`${action.name}: no clip from ${action.missing.join(', ')}.`);
+  }
+  if (nameless.length > 0) notes.push(`No name on the card at ${nameless.join(', ')}.`);
+
+  // A goal with no scorer is left out of the full-time card's lines, which would say "Unknown".
+  const named = scorersFromGoals({ cards: match.cards.filter((card) => card.type !== 'goal' || card.scorer) });
+  const end = goalsScore(match) ?? { home: 0, away: 0 };
+  const last = { id: id('c'), type: 'fulltime', homeScore: end.home, awayScore: end.away, homeScorers: named.homeScorers.slice(0, 12), awayScorers: named.awayScorers.slice(0, 12) };
+  match.cards.push(last);
+  items.push(cardItem(id('i'), last.id));
+  if (items.length > MAX_ITEMS) throw new Error(`This makes ${items.length} cards and clips, and a compilation holds ${MAX_ITEMS}.`);
+  return { match, items, notes, score: end, clips: items.filter((item) => item.kind === 'video').length };
+}
+
+/** A card in the timeline; `matchId` is filled in once the match has been saved (`forMatch`). */
+const cardItem = (id, cardId) => ({ id, kind: 'card', matchId: '', cardId });
+export const forMatch = (items, matchId) => items.map((item) => (item.kind === 'card' ? { ...item, matchId } : item));

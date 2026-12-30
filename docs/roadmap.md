@@ -76,7 +76,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-813 tests pass (on the work PC on 2026-12-30, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
+822 tests pass (on the work PC on 2026-12-30, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
 
 ## Waiting on the owner
 
@@ -108,6 +108,8 @@ Found at the first match recorded live, on the home PC on 2026-12-02, and after:
 - **The Upload page's bar stayed at 0%** while a 685 MB compilation was sent in 61 s (8 MB pieces) and the job finished; the video arrived. One way for this to happen was mended on 2026-12-22: a page that never got an answer to one look at the jobs stopped looking for good. Whether that was the cause is not known, and no real upload has been watched since.
 
 ## Not verified
+
+- **The draft video on a real match (2026-12-30).** Tried with made-up clips only.
 
 - **The notebook that stays on (2026-12-30).** `scripts/always-on.sh` is tested on Linux. Windows not sleeping, the start at sign-in and Ubuntu staying up while the window is open are the owner's to try (part 5 of `docs/always-on.md`).
 
@@ -183,13 +185,13 @@ The owner was told about the rest on 2026-11-19 and accepted them as they are, a
 
 ## Next
 
-**Automating a match day** (agreed with the owner on 2026-12-30, planned in this order; the first three are built):
+**Automating a match day** (agreed with the owner on 2026-12-30, planned in this order; the first three and the draft of the fifth are built):
 
 1. The Teams page: built.
 2. Planning a match: built (the Match day page). The owner names the two teams and the kick-off, for any match, also one of clubs not on the Teams page. The tool looks at which of the team's streamers are live and whether the stream's title is about this match (a fan channel can be live with a Q&A), and proposes the first 8; an unclear one waits for the owner. When two listed teams meet: the first 4 of each, a streamer on both lists counted once. At most 24 recordings, three matches at a time. Recording starts 5 minutes before kick-off, by itself with the clear ones if the owner has not answered, and ends two minutes after the owner says the match has ended.
 3. A phone page through ngrok, and only that page: built, and opened by the owner on their phone as a demo; off until `CLIPPER_PHONE=on` is in `.env` (`docs/phone.md`). Matches, recordings (how many, which streams), and the actions of the match (goal, red card, penalty, VAR and others) with the moment each was pressed. No paid football data service (the owner's choice). It touches the rule that only this machine reaches the dashboard, so the way in is settled first.
 4. Finding each streamer's reaction near an action. Not settled: comparing how loud all the streams are at once is an idea, not measured; reading the timer and guessing from one shout both failed before. Every recorded streamer is shown for every action.
-5. The video made by itself, reactions only, with no goal video beside them.
+5. The video made by itself, reactions only, with no goal video beside them. **The draft is built** (2026-12-30, "Make the draft video"): from clips marked by hand, on a button. Left for later: doing it without the button, from reactions the tool found.
 6. The owner's review on the phone before anything is uploaded; the match's recordings deleted after the upload.
 
 It is meant to run on a notebook at home that is always on (Windows with WSL). The steps are in `docs/always-on.md`, written on 2026-12-30; the Windows ones have not been run. Uploading, deleting and starting recordings by themselves each change a rule in `CLAUDE.md`, so each rule is changed with the owner when its step is built.

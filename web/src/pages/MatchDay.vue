@@ -169,7 +169,7 @@ const toSend = (match) => [[toMark(match).length, 'stream'], [newActions(match).
 function sendToMarks(match, index) {
   loadMatches();
   const form = matches.forms[index];
-  const actions = newActions(match).map((one) => ({ id: one.id, time: one.time, label: actionText(one, match) }));
+  const actions = newActions(match).map((one) => ({ id: one.id, time: one.time, label: actionText(one, match), kind: one.kind, team: one.team, who: one.note || null }));
   const room = MAX_MARK_ACTIONS - form.actions.filter((action) => action.time.trim() || action.label.trim()).length;
   if (actions.length > room) {
     error.value = `Match ${index + 1} of “Mark goals by hand” has room for ${Math.max(0, room)} more actions.`;
@@ -177,6 +177,7 @@ function sendToMarks(match, index) {
   }
   addStreams(form, toMark(match));
   addActions(form, actions);
+  if (form.home === null && form.away === null) Object.assign(form, { home: match.home, away: match.away });
   matches.match = index;
 }
 const end = (match) => act(match.id, () => api.endMatch(match.id)).then(() => { ending.value = ''; });

@@ -154,6 +154,20 @@ describe("the page's draft of the matches (web/src/marksDraft.js)", () => {
   });
 });
 
+describe('what happened, kept with the marks for the draft video', () => {
+  it('stays over a reload, and anything else kept there is not taken', () => {
+    const form = { ...newForm(), home: 'Fulham', away: '' };
+    addActions(form, [{ id: 'xgoal0001', time: '21:08', label: 'Goal', kind: 'goal', team: 'home', who: 'Saka' }]);
+    form.actions[0].type = 'header';
+    const limits = { streams: 20, actions: 20 };
+    const [again, other] = readDraft(draftText([form, newForm(), newForm()], 0), limits).forms;
+    expect(again).toMatchObject({ home: 'Fulham', away: '', actions: [{ kind: 'goal', team: 'home', who: 'Saka', type: 'header' }] });
+    expect(other).toMatchObject({ home: null, away: null, actions: [{ kind: '', team: null, who: null, type: '' }] });
+    const odd = readDraft(JSON.stringify({ matches: [{ home: 5, actions: [{ time: '1:00', kind: 'win', team: 'us', who: 7, type: 'x' }] }] }), limits).forms[0];
+    expect(odd).toMatchObject({ home: null, actions: [{ kind: '', team: null, who: null, type: '' }] });
+  });
+});
+
 describe('the marking desk, on a recording', () => {
   let dir;
   let outDir;

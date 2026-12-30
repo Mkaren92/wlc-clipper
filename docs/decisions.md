@@ -1091,6 +1091,16 @@ Asked for on 2026-12-30: enter a match's actions from the phone. Tailscale was c
 - **`scripts/always-on.sh` starts the dashboard again when it ends by itself**, and leaves one that is running already alone, because starting builds the pages anew under it.
 - **A closed window (SIGHUP) ends the recordings first**, like Ctrl+C.
 
+## The draft of a match's video
+
+- **Made in the page, from the marks.** The marks live in the browser and only the browser can draw the cards, so there is no route for it: the page saves a match, its pictures and a compilation through the ones there are. The sums are in `src/compilation/draft.js`, with no Node imports.
+- **Kinds and teams are asked for under the marks**, because a match recorded by hand has no plan and so no kinds. They are filled in from the plan where there is one, and from names such as "10" and "11" only when the name is exactly one goal further than the score before.
+- **21:08 is the 22nd minute.** That is how football writes it. A time without seconds is taken as already written that way.
+- **"Other" is left out**: with no card, its clips would stand under the card before and look like reactions to that.
+- **A failure takes the new match away again**, so a half-made draft is never left.
+- **One copy of the full-time scorers.** `scorersFromGoals` moved to `src/cards/config.js`, so the Cards page no longer mirrors it.
+- Checked on 2026-12-30 in the browser with made-up clips, up to the generated video. Not yet on a real match.
+
 ## Clip folder
 
 - **A clip folder is named after its hook**, at the owner's request: numbers said nothing about what a clip was. The hook is lower-cased and everything that is not a letter or a digit becomes a dash, cut at a word to 50 characters; a taken name gets `-2`, `-3`. With no hook, or a hook with nothing usable in it, the folder is the next free `clip-NNN` as before. Older numbered folders keep working. The dashboard lists clips newest first by the folder's creation time, since the names no longer sort by age, and it accepts a clip name made only of letters, digits and dashes.

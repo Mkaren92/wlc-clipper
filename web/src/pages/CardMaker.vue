@@ -3,10 +3,10 @@
 // The preview and the exported PNG come from the same template functions
 // (src/cards/templates.js), so they always match.
 import { computed, onMounted, ref } from 'vue';
-import { CARD_SIZES, GOAL_TYPES, goalsScore, goalType, minuteLabel, RED_TYPES } from '../../../src/cards/config.js';
-import { MAX_SCORERS, movingLogo, movingLogoPicture, renderCard } from '../../../src/cards/templates.js';
+import { CARD_SIZES, GOAL_TYPES, goalsScore, goalType, minuteLabel, RED_TYPES, scorersFromGoals } from '../../../src/cards/config.js';
+import { MAX_SCORERS, renderCard } from '../../../src/cards/templates.js';
 import { api } from '../api.js';
-import { cardPng, download, iconFromFile, loadCardFont } from '../cardPng.js';
+import { cardPng, download, iconFromFile, loadCardFont, saveCardPictures } from '../cardPng.js';
 import { drafts } from '../drafts.js';
 import ClubLibrary from '../components/ClubLibrary.vue';
 import Icon from '../components/Icon.vue';
@@ -112,24 +112,6 @@ function latestScore() {
   return { homeScore: score?.home ?? 0, awayScore: score?.away ?? 0 };
 }
 
-/**
- * Scorer lines for a full-time card, from the goal cards: one line per
- * scorer with all their minutes. Mirrors scorersFromGoals in src/cards/match.js,
- * which cannot be loaded in a browser because it reads files.
- */
-function scorers() {
-  const goals = match.value.cards.filter((c) => c.type === 'goal' && !goalType(c.goalType).missed).sort((a, b) => (a.minute ?? 0) - (b.minute ?? 0) || (a.added ?? 0) - (b.added ?? 0));
-  const lines = { home: new Map(), away: new Map() };
-  for (const goal of goals) {
-    const type = goalType(goal.goalType);
-    const mark = type.id === 'penalty' ? ' (pen)' : type.id === 'own-goal' ? ' (og)' : '';
-    const who = goal.scorer || 'Unknown';
-    lines[goal.team].set(who, [...(lines[goal.team].get(who) ?? []), `${minuteLabel(goal.minute, goal.added)}${mark}`.trim()]);
-  }
-  const write = (map) => [...map].map(([who, minutes]) => `${who} ${minutes.filter(Boolean).join(', ')}`.trim());
-  return { homeScorers: write(lines.home), awayScorers: write(lines.away), ...latestScore() };
-}
-
 function addCard(type) {
   const id = newId();
   const fresh = {
@@ -137,7 +119,7 @@ function addCard(type) {
     red: { id, type, team: 'home', player: '', minute: null, added: null, redType: 'straight', showScore: false, ...latestScore() },
     var: { id, type, decision: '', minute: null, added: null, ...latestScore() },
     penalty: { id, type, team: 'home', player: '', minute: null, added: null, ...latestScore() },
-    fulltime: { id, type, ...scorers() },
+    fulltime: { id, type, ...scorersFromGoals(match.value) },
   }[type];
   match.value.cards.push(fresh);
   cardId.value = id;
@@ -194,7 +176,7 @@ function useClub(side, clubId) {
 // Replaces the two lists and the score. It runs only when the button is
 // pressed, so lines edited by hand are never overwritten behind your back.
 function fillFromGoals() {
-  Object.assign(card.value, scorers());
+  Object.assign(card.value, scorersFromGoals(match.value));
 }
 
 function label(c) {
@@ -238,19 +220,7 @@ async function save() {
   let done = false;
   try {
     const saved = editing.id ? await api.saveMatch(editing) : await api.createMatch(editing);
-    for (const c of saved.cards) {
-      for (const [name, { width, height }] of Object.entries(CARD_SIZES)) {
-        await api.saveCardPng(saved.id, c.id, name, await cardPng(renderCard({ match: saved, card: c, size: name }), width, height));
-        // On a goal and a red card the logo moves in a compilation. That takes two more pieces:
-        // the card without that logo, and the logo by itself. They are saved after the card's
-        // own picture, which is how a compilation knows they belong to it.
-        const logo = movingLogo({ card: c, size: name });
-        if (logo) {
-          await api.saveCardPng(saved.id, c.id, name, await cardPng(renderCard({ match: saved, card: c, size: name, still: true }), width, height), 'still');
-          await api.saveCardPng(saved.id, c.id, name, await cardPng(movingLogoPicture({ match: saved, card: c, size: name }), logo.room, logo.room), 'logo');
-        }
-      }
-    }
+    await saveCardPictures(saved);
     await load();
     const changed = drafts.cards.settle(editing, sent, saved);
     if (match.value) showFirstCard();

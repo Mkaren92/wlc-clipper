@@ -352,6 +352,15 @@ The next section of the Download page is for a match that several of your channe
 - **What you type, and where you marked, is kept** in your browser as you type it, for every match, until you press its "Clear match" button, so a reload during a match loses nothing.
 - **Pictures and pieces are made on this computer** and kept only for a while in a temporary folder; nothing is sent anywhere.
 
+**Make the draft video**, under the table, puts a match's clips in order by itself. Give the two teams and say what happened at each action: a goal, a red card, a penalty or a VAR check, for which team, and the scorer or player. What you entered on the Match day page is filled in, and a goal whose files are named by the score after it (`10`, then `11`) is recognised. Then press "Make the draft":
+
+- Each action gets its card, in the order of the match, with the score counted from the goals; the full-time card comes last. A goal at 21:08 on the clock is written as 22', as football does; a time typed without seconds is taken as the minute itself.
+- Every streamer's clip goes under its card with their credit. The streamers of the action's team come first (for a goal, the side it counts for), in the order of the Teams page, then the other team's, then the rest.
+- It is a **new** match on the Cards page and a **new** compilation, saved at once; nothing you made before is changed. "Open it" shows it. Nothing is rendered until you press "Generate the video" there.
+- What needs a look is listed: a streamer with no clip of an action, a card with no name, a club with no logo, a score that does not agree with the clips' names. "Other" has no card, so its clips are left out.
+
+If you mark more goals later, make the draft again and delete the older one.
+
 Until 2026-12-13 this section read the match timer off each streamer's picture and cut the clips by itself ("Clips at a match time"). On the evening of 2026-12-12 it read a half-time line as the timer, took a goal of the second half from the first half's added time, and could not follow a streamer whose timer restarts at 00:00, so it was replaced by marking by hand. Clips it made before still work in compilations.
 
 ### Clips from a stream's chat

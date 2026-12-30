@@ -5,8 +5,9 @@
 // drawn in whatever font the machine happens to have, and would not match
 // the preview.
 import fontUrl from '../../assets/fonts/LiberationSans-Bold.ttf?url';
-import { ICON_PIXELS, isIcon } from '../../src/cards/config.js';
-import { CARD_FONT } from '../../src/cards/templates.js';
+import { CARD_SIZES, ICON_PIXELS, isIcon } from '../../src/cards/config.js';
+import { CARD_FONT, movingLogo, movingLogoPicture, renderCard } from '../../src/cards/templates.js';
+import { api } from './api.js';
 
 let fontData = null;
 
@@ -50,6 +51,23 @@ export async function cardPng(svg, width, height, type = 'image/png') {
     return await new Promise((resolve) => canvas.toBlob(resolve, type, 0.92));
   } finally {
     URL.revokeObjectURL(url);
+  }
+}
+
+/** Draw every card of a saved match, in both sizes, and store the pictures a compilation shows. */
+export async function saveCardPictures(match) {
+  for (const card of match.cards) {
+    for (const [size, { width, height }] of Object.entries(CARD_SIZES)) {
+      await api.saveCardPng(match.id, card.id, size, await cardPng(renderCard({ match, card, size }), width, height));
+      // On a goal, a red and a penalty card the logo moves in a compilation. That takes two more
+      // pieces: the card without that logo, and the logo by itself. They are saved after the card's
+      // own picture, which is how a compilation knows they belong to it.
+      const logo = movingLogo({ card, size });
+      if (logo) {
+        await api.saveCardPng(match.id, card.id, size, await cardPng(renderCard({ match, card, size, still: true }), width, height), 'still');
+        await api.saveCardPng(match.id, card.id, size, await cardPng(movingLogoPicture({ match, card, size }), logo.room, logo.room), 'logo');
+      }
+    }
   }
 }
 
