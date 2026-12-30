@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildFilter, CAM_HEIGHT, checkBlurs, CAM_MAX_HEIGHT, CAM_MIN_HEIGHT, camPanelHeight, describeLayouts, facecamGameWindow, fitGameToPanel, gameFit, overlayBox, overlayInput, overlayKind, overlayWarnings } from '../src/layout.js';
+import { buildFilter, CAM_HEIGHT, checkBlurs, CAM_MAX_HEIGHT, CAM_MIN_HEIGHT, camCropped, camPanelHeight, describeLayouts, facecamGameWindow, fitGameToPanel, gameFit, overlayBox, overlayInput, overlayKind, overlayWarnings, squarePixels } from '../src/layout.js';
 
 const landscape = { width: 1920, height: 1080 };
 
@@ -39,7 +39,7 @@ describe('blur boxes', () => {
 
   it('covers the box on the source frames, only between its start and end, before the layout', () => {
     const { graph } = buildFilter({ layout: 'center', source: landscape, blurs: [box, { ...box, x: 100, style: 'black' }] });
-    expect(graph.startsWith('[0:v]fps=30,split=2[bv0][bc0];[bc0]crop=120:80:600:300,scale=6:4,scale=120:80:flags=bicubic,boxblur=39:3:19:3[bz0];')).toBe(true);
+    expect(graph.startsWith('[0:v]fps=30:start_time=0,split=2[bv0][bc0];[bc0]crop=120:80:600:300,scale=6:4,scale=120:80:flags=bicubic,boxblur=39:3:19:3[bz0];')).toBe(true);
     expect(graph).toContain("[bv0][bz0]overlay=600:300:enable='between(t,1,2.5)',drawbox=x=100:y=300:w=120:h=80:color=black:t=fill:enable='between(t,1,2.5)'[covered];[covered]null,crop=606:1080:657:0,");
     expect(graph.endsWith('setsar=1[v]')).toBe(true);
   });
@@ -62,10 +62,22 @@ describe('blur boxes', () => {
   });
 });
 
+describe('a picture stored squeezed', () => {
+  // 720x576 stored, shown as 1024x576.
+  const squeezed = { width: 1024, height: 576, audioStreams: 1, squeezed: true };
+  it('is stretched to the shape it is shown in before anything else, and other videos are left alone', () => {
+    const { graph } = buildFilter({ layout: 'blur', source: squeezed });
+    expect(graph.startsWith('[0:v]fps=30:start_time=0,scale=1024:576,setsar=1,split=2[a][b]')).toBe(true);
+    const covered = buildFilter({ layout: 'blur', source: squeezed, blurs: [{ x: 0, y: 0, width: 100, height: 100, start: 0, end: 1, style: 'black' }] }).graph;
+    expect(covered.startsWith('[0:v]fps=30:start_time=0,scale=1024:576,setsar=1,drawbox=')).toBe(true);
+    expect(squarePixels({ width: 1920, height: 1080 })).toBe('');
+  });
+});
+
 describe('center layout', () => {
   it('crops a centred 9:16 column from a 16:9 source', () => {
     const { graph, cropX } = buildFilter({ layout: 'center', source: landscape });
-    expect(graph).toBe('[0:v]fps=30,crop=606:1080:657:0,scale=1080:1920,setsar=1[v]');
+    expect(graph).toBe('[0:v]fps=30:start_time=0,crop=606:1080:657:0,scale=1080:1920,setsar=1[v]');
     expect(cropX).toBe(657);
   });
 
@@ -81,13 +93,13 @@ describe('center layout', () => {
 
   it('only scales a source that is already 9:16', () => {
     const { graph, cropX } = buildFilter({ layout: 'center', source: { width: 720, height: 1280 } });
-    expect(graph).toBe('[0:v]fps=30,scale=1080:1920,setsar=1[v]');
+    expect(graph).toBe('[0:v]fps=30:start_time=0,scale=1080:1920,setsar=1[v]');
     expect(cropX).toBeNull();
   });
 
   it('trims top and bottom of a source taller than 9:16', () => {
     const { graph } = buildFilter({ layout: 'center', source: { width: 1080, height: 2400 } });
-    expect(graph).toBe('[0:v]fps=30,crop=1080:1920:0:240,scale=1080:1920,setsar=1[v]');
+    expect(graph).toBe('[0:v]fps=30:start_time=0,crop=1080:1920:0:240,scale=1080:1920,setsar=1[v]');
   });
 
   it('refuses --crop-x when there is nothing to crop sideways', () => {
@@ -101,7 +113,7 @@ describe('center layout with a wider crop', () => {
   it('shows a wider crop whole, over a blurred copy of itself', () => {
     const { graph, cropX, cropWidth } = buildFilter({ layout: 'center', source: landscape, cropWidth: 1000 });
     expect(graph).toBe([
-      '[0:v]fps=30,crop=1000:1080:460:0,split=2[a][b]',
+      '[0:v]fps=30:start_time=0,crop=1000:1080:460:0,split=2[a][b]',
       '[a]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=5:5,scale=1080:1920:flags=bicubic[bg]',
       '[b]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2[fg]',
       '[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]',
@@ -153,7 +165,7 @@ describe('blur layout', () => {
   it('puts the whole frame over a blurred copy', () => {
     const { graph, cropX } = buildFilter({ layout: 'blur', source: landscape });
     expect(graph).toContain('boxblur');
-    expect(graph).toMatch(/^\[0:v\]fps=30,split=2/);
+    expect(graph).toMatch(/^\[0:v\]fps=30:start_time=0,split=2/);
     expect(graph).toMatch(/\[v\]$/);
     expect(cropX).toBeNull();
   });
@@ -167,7 +179,7 @@ describe('--trim', () => {
   it('cuts the edges off before the center crop, keeping --crop-x in source pixels', () => {
     const { graph, cropX } = buildFilter({ layout: 'center', source: landscape, trim: 10 });
     // 1900x1060 is left; the 9:16 window is 596 wide and still centred.
-    expect(graph).toBe('[0:v]fps=30,crop=596:1060:662:10,scale=1080:1920,setsar=1[v]');
+    expect(graph).toBe('[0:v]fps=30:start_time=0,crop=596:1060:662:10,scale=1080:1920,setsar=1[v]');
     expect(cropX).toBe(662);
     expect(buildFilter({ layout: 'center', source: landscape, trim: 10, cropX: 0 }).cropX).toBe(10);
     expect(buildFilter({ layout: 'center', source: landscape, trim: 10, cropX: 5000 }).cropX).toBe(1314);
@@ -175,12 +187,12 @@ describe('--trim', () => {
 
   it('cuts the edges off before the blur layout', () => {
     const { graph } = buildFilter({ layout: 'blur', source: landscape, trim: 10 });
-    expect(graph).toMatch(/^\[0:v\]fps=30,crop=1900:1060:10:10,split=2/);
+    expect(graph).toMatch(/^\[0:v\]fps=30:start_time=0,crop=1900:1060:10:10,split=2/);
   });
 
   it('applies to a source that is already vertical', () => {
     const { graph } = buildFilter({ layout: 'center', source: { width: 1080, height: 1920 }, trim: 8 });
-    expect(graph).toBe('[0:v]fps=30,crop=1064:1904:8:8,scale=1080:1920,setsar=1[v]');
+    expect(graph).toBe('[0:v]fps=30:start_time=0,crop=1064:1904:8:8,scale=1080:1920,setsar=1[v]');
   });
 
   it('is limited to a thin border', () => {
@@ -195,7 +207,7 @@ describe('facecam layout', () => {
     const { graph, cropX } = buildFilter({ layout: 'facecam', source: landscape, cam });
     expect(graph).toBe(
       [
-        '[0:v]fps=30,split=2[a][b]',
+        '[0:v]fps=30:start_time=0,split=2[a][b]',
         '[a]crop=480:270:1400:40,scale=1080:640:force_original_aspect_ratio=increase,crop=1080:640[cam]',
         '[b]crop=910:1080:505:0,scale=1080:1280[game]',
         '[cam][game]vstack=inputs=2,setsar=1[v]',
@@ -214,6 +226,10 @@ describe('facecam layout', () => {
     expect(camPanelHeight({ width: 1080, height: 640 })).toBe(640); // the old fixed shape
     expect(camPanelHeight(null)).toBe(CAM_HEIGHT);
     expect(camPanelHeight({ width: 333, height: 250 }) % 2).toBe(0);
+    // Which edges are cut, said by the same limits.
+    expect(camCropped({ width: 900, height: 200 })).toBe('sides');
+    expect(camCropped({ width: 200, height: 400 })).toBe('top and bottom');
+    expect(camCropped({ width: 480, height: 270 })).toBe(null);
   });
 
   it('stacks a 4:3 webcam over a shorter gameplay panel, with nothing of the webcam cut off', () => {
@@ -222,7 +238,7 @@ describe('facecam layout', () => {
     const game = facecamGameWindow(describeLayouts(landscape).area, 810);
     expect(graph).toBe(
       [
-        '[0:v]fps=30,split=2[a][b]',
+        '[0:v]fps=30:start_time=0,split=2[a][b]',
         '[a]crop=400:300:1400:40,scale=1080:810:force_original_aspect_ratio=increase,crop=1080:810[cam]',
         `[b]crop=${game.width}:${game.height}:${game.x}:${game.y},scale=1080:1110[game]`,
         '[cam][game]vstack=inputs=2,setsar=1[v]',
@@ -308,7 +324,7 @@ describe('overlay', () => {
     expect(overlayBox(logo())).toEqual({ x: 40, y: 40, width: 220, height: 110 });
     const { graph } = buildFilter({ layout: 'center', source: landscape, subtitles: true, overlay: logo() });
     // After the layout, before the captions, so the captions stay on top.
-    expect(graph).toBe('[0:v]fps=30,crop=606:1080:657:0,scale=1080:1920,setsar=1[pre];[1:v]scale=220:-1[lg];[pre][lg]overlay=40:40,subtitles=captions.ass:fontsdir=fonts[v]');
+    expect(graph).toBe('[0:v]fps=30:start_time=0,crop=606:1080:657:0,scale=1080:1920,setsar=1[pre];[1:v]scale=220:-1[lg];[pre][lg]overlay=40:40,subtitles=captions.ass:fontsdir=fonts[v]');
     const full = buildFilter({ layout: 'center', source: landscape, overlay: { ...logo(), imageWidth: 1080, imageHeight: 1920, kind: 'full' } }).graph;
     expect(full).toContain('[1:v]scale=1080:1920[lg];[pre][lg]overlay=0:0[v]');
     expect(overlayBox({ ...logo(), imageWidth: 1080, imageHeight: 1920, kind: 'full' })).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
@@ -355,7 +371,7 @@ describe('end card', () => {
     });
     expect(graph).toBe(
       [
-        '[0:v]fps=30,crop=606:1080:657:0,scale=1080:1920,setsar=1,tpad=stop_mode=clone:stop_duration=3[base]',
+        '[0:v]fps=30:start_time=0,crop=606:1080:657:0,scale=1080:1920,setsar=1,tpad=stop_mode=clone:stop_duration=3[base]',
         "[base][1:v]overlay=0:0:enable='gte(t,27.5)',subtitles=captions.ass:fontsdir=fonts[v]",
         '[0:a:0]apad=pad_dur=3[a]',
       ].join(';'),
@@ -369,7 +385,7 @@ describe('end card', () => {
     });
     expect(graph).toBe(
       [
-        '[0:v]fps=30,crop=606:1080:657:0,scale=1080:1920,setsar=1,tpad=stop_mode=clone:stop_duration=3[base]',
+        '[0:v]fps=30:start_time=0,crop=606:1080:657:0,scale=1080:1920,setsar=1,tpad=stop_mode=clone:stop_duration=3[base]',
         '[2:v]scale=1080:1920:force_original_aspect_ratio=decrease[picture]',
         '[1:v][picture]overlay=(W-w)/2:(H-h)/2[card]',
         "[base][card]overlay=0:0:enable='gte(t,27.5)'[v]",

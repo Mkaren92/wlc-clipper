@@ -131,8 +131,11 @@ describe("the page's draft of the matches (web/src/marksDraft.js)", () => {
     const forms = Array.from({ length: 3 }, newForm);
     forms[2].streams[0].url = link('ccccccccccc');
     forms[2].actions[0].time = '67:30';
-    const again = readDraft(draftText(forms, 2), limits);
+    const again = readDraft(draftText(forms, 2, ['', '', `${link('ddddddddddd')}\n`]), limits);
     expect(again.match).toBe(2);
+    // The links typed to be recorded and not started yet come back too.
+    expect(again.boxes).toEqual(['', '', `${link('ddddddddddd')}\n`]);
+    expect(readDraft(null, limits).boxes).toEqual(['', '', '']);
     expect(again.forms[2].streams[0].url).toBe(link('ccccccccccc'));
     expect(again.forms[2].actions[0].time).toBe('67:30');
     // A choice of a match that is not there opens match 1.

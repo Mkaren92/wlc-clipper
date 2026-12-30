@@ -49,8 +49,14 @@ export function readProbeJson(file, data) {
   // Phone footage is often stored sideways with a rotation flag. ffmpeg turns
   // it upright before filtering, so report the size the filters will see.
   const sideways = Math.abs(readRotation(video)) % 180 === 90;
-  const width = sideways ? video.height : video.width;
-  const height = sideways ? video.width : video.height;
+  // A few recordings store the picture squeezed, with a note to stretch it when it is shown
+  // (720x576 shown as 1024x576). Everyone works with the size it is shown at, and the filters
+  // stretch it first (squarePixels in layout.js). Less than one percent is rounding, not a shape.
+  const [across, down] = String(video.sample_aspect_ratio ?? '').split(':').map(Number);
+  const stretch = across > 0 && down > 0 && Math.abs(across / down - 1) > 0.01 ? across / down : 1;
+  const shownWidth = stretch === 1 ? video.width : Math.max(2, Math.round((video.width * stretch) / 2) * 2);
+  const width = sideways ? video.height : shownWidth;
+  const height = sideways ? shownWidth : video.height;
   const goalMark = readGoalTag(data.format?.tags?.comment ?? data.format?.tags?.COMMENT);
 
   return {
@@ -61,6 +67,7 @@ export function readProbeJson(file, data) {
     duration,
     audioStreams: streams.filter((s) => s.codec_type === 'audio').length,
     isVertical: height > width,
+    ...(stretch === 1 ? {} : { squeezed: true }),
     // Only a clip made from a mark has one (src/marks/sums.js); other videos look as before.
     ...(goalMark === null ? {} : { goalMark }),
   };

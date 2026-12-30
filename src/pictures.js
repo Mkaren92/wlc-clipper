@@ -12,8 +12,9 @@
 // tool made itself is ever kept.
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { inTurn, LIST_CHANGED, readList, writeList } from './listFile.js';
 import { run } from './run.js';
-import { ADDRESS_FORMS, agreedSourceOf, channelKey, readSources, saveSources } from './sources.js';
+import { ADDRESS_FORMS, agreedSourceOf, changeSources, channelKey, readSources } from './sources.js';
 
 /** @typedef {import('./sources.js').Source} Source */
 
@@ -133,17 +134,22 @@ const sameChannel = (a, b) => JSON.stringify(channelKey(a)) === JSON.stringify(c
  *
  * @param {object} options
  * @param {{ id: string, url: string, name?: string, clubs?: string[] }} options.source   the row as typed
- * @returns {Promise<{ source: Source, named: boolean, picture: boolean, pictureError: string }>}
- *   `named` says the name came from YouTube
+ * @returns {Promise<{ source: Source, named: boolean, picture: boolean, pictureError: string, subscribers: number | null }>}
+ *   `named` says the name came from YouTube; `subscribers` is the count it gave (followers on Twitch), null when it gave none
  */
 export async function syncSource({ source, dataDir, downloader, download }) {
   const typed = { id: String(source?.id ?? ''), url: String(source?.url ?? '').trim(), name: String(source?.name ?? '').trim() };
-  // The clubs chosen on the row come along, so syncing a row does not lose them. Without any, the saved ones stay.
-  const clubs = Array.isArray(source?.clubs) ? source.clubs : null;
+  // The clubs chosen on a row that is not saved yet come along, so syncing it does not lose them.
+  // On a saved row a club is saved the moment it is chosen, so there the saved ones are the ones to keep.
+  const clubs = Array.isArray(source?.clubs) ? source.clubs : [];
   if (!channelKey(typed.url)) throw new Error(`Give the channel address first: ${ADDRESS_FORMS}`);
+  const refuseTwin = (list) => {
+    const twin = list.find((other) => other.id !== typed.id && sameChannel(other.url, typed.url));
+    if (twin) throw new Error(`This channel is already in your list, as "${twin.name}".`);
+  };
   const saved = await readSources(dataDir);
-  const twin = saved.find((other) => other.id !== typed.id && sameChannel(other.url, typed.url));
-  if (twin) throw new Error(`This channel is already in your list, as "${twin.name}".`);
+  refuseTwin(saved);
+  const wasSaved = saved.some((other) => other.id === typed.id);
 
   const channel = await downloader.channel(channelAddress({ name: typed.name || 'This channel', url: typed.url }));
   if (!agreedSourceOf([{ ...typed, name: typed.name || 'x', status: 'agreed', note: '' }], channel)) {
@@ -152,11 +158,17 @@ export async function syncSource({ source, dataDir, downloader, download }) {
   const name = typed.name || tidyName(channel.name);
   if (!name) throw new Error(`${siteName(channel)} gave no name for this channel. Type one.`);
 
-  const at = saved.findIndex((other) => other.id === typed.id);
-  // The favourite mark is saved the moment it is made, so the saved one is the one to keep.
-  const entry = { id: typed.id, name, url: typed.url, status: 'agreed', note: at < 0 ? '' : saved[at].note, clubs: clubs ?? (at < 0 ? [] : saved[at].clubs), favourite: at < 0 ? false : saved[at].favourite };
-  // saveSources checks the whole list, the id included, before anything is written.
-  const sources = await saveSources(dataDir, at < 0 ? [...saved, entry] : saved.map((other, index) => (index === at ? entry : other)));
+  // The list is read again here: YouTube takes seconds to answer, and until 2026-12-22 the list read
+  // before was written back, which undid every club, star and removal saved in those seconds.
+  // The whole list is checked, the id included, before anything is written.
+  const sources = await changeSources(dataDir, (list) => {
+    refuseTwin(list);
+    const now = list.find((other) => other.id === typed.id);
+    if (!now && wasSaved) throw new Error(`"${name}" was removed from your list while it was looked up, so it was not added again.`);
+    // The clubs and the favourite mark are saved the moment they are made, so the saved ones are kept.
+    const entry = { id: typed.id, name, url: typed.url, status: 'agreed', note: now?.note ?? '', clubs: now?.clubs ?? clubs, favourite: now?.favourite ?? false };
+    return now ? list.map((other) => (other === now ? entry : other)) : [...list, entry];
+  });
   const kept = sources.find((other) => other.id === typed.id);
 
   // The channel is in the list now even if its picture cannot be had.
@@ -164,27 +176,31 @@ export async function syncSource({ source, dataDir, downloader, download }) {
   await fetchPicture({ source: kept, dataDir, downloader, download, channel }).catch((error) => {
     pictureError = error.message;
   });
-  return { source: kept, named: !typed.name, picture: !pictureError, pictureError };
+  return { source: kept, named: !typed.name, picture: !pictureError, pictureError, subscribers: isCount(channel.subscribers) ? channel.subscribers : null };
 }
 
 /**
  * Fetch the picture of every channel in the list, one after another.
  *
- * @returns {Promise<{ fetched: string[], failed: { name: string, error: string }[] }>} by channel name
+ * @returns {Promise<{ fetched: string[], failed: { name: string, error: string }[], uncounted: string[] }>} by
+ *   channel name; `uncounted` are those that came without a subscriber count, so the page can say so
  */
 export async function fetchPictures({ sources, dataDir, downloader, download, onStep = () => {} }) {
   const fetched = [];
   const failed = [];
+  const uncounted = [];
   for (const [index, source] of sources.filter((known) => known.status === 'agreed').entries()) {
     onStep('pictures', { done: index, name: source.name });
     try {
-      await fetchPicture({ source, dataDir, downloader, download });
+      const channel = await downloader.channel(channelAddress(source));
+      if (!isCount(channel.subscribers)) uncounted.push(source.name);
+      await fetchPicture({ source, dataDir, downloader, download, channel });
       fetched.push(source.name);
     } catch (error) {
       failed.push({ name: source.name, error: error.message });
     }
   }
-  return { fetched, failed };
+  return { fetched, failed, uncounted };
 }
 
 /** Which channels have a picture, with a number that changes when the picture does. */
@@ -203,9 +219,11 @@ export async function removeOtherPictures(dataDir, sources) {
   for (const name of await readdir(pictureDir(dataDir)).catch(() => [])) {
     if (!kept.has(name)) await rm(path.join(pictureDir(dataDir), name), { force: true });
   }
-  const counts = await readCounts(dataDir);
   const ids = new Set(sources.map((source) => source.id));
-  if (Object.keys(counts).some((id) => !ids.has(id))) await writeCounts(dataDir, Object.fromEntries(Object.entries(counts).filter(([id]) => ids.has(id))));
+  await inTurn(countsFile(dataDir), async () => {
+    const counts = await readCounts(dataDir);
+    if (Object.keys(counts).some((id) => !ids.has(id))) await writeCounts(dataDir, Object.fromEntries(Object.entries(counts).filter(([id]) => ids.has(id))));
+  });
 }
 
 // --- Subscriber counts -----------------------------------------------------------
@@ -228,21 +246,28 @@ async function readCounts(dataDir) {
   }
 }
 
-async function writeCounts(dataDir, counts) {
-  await mkdir(path.resolve(dataDir), { recursive: true });
-  await writeFile(countsFile(dataDir), `${JSON.stringify(counts, null, 2)}\n`);
-}
+/** Write the counts. Only inside a turn on them (`inTurn`). */
+const writeCounts = (dataDir, counts) => writeList(countsFile(dataDir), `${JSON.stringify(counts, null, 2)}\n`);
 
-/** Put a whole set of subscriber counts in place of the saved one, as a load of the owner's data does. Anything that is not a count is left out. */
-export async function replaceSubscribers(dataDir, counts) {
+/**
+ * Put a whole set of subscriber counts in place of the saved one, as a sync does. Anything that is not a count is left out.
+ *
+ * @param {string} dataDir
+ * @param {unknown} counts
+ * @param {{ still?: (text: string | null) => boolean }} [options]   as for `saveSources` in sources.js
+ */
+export async function replaceSubscribers(dataDir, counts, { still } = {}) {
   const kept = Object.fromEntries(Object.entries(counts ?? {}).filter(([id, one]) => /^[a-z0-9][a-z0-9-]{0,79}$/.test(id) && isCount(one?.count) && typeof one?.checked === 'string'));
-  await writeCounts(dataDir, kept);
+  await inTurn(countsFile(dataDir), async () => {
+    if (still && !still(await readList(countsFile(dataDir)))) throw new Error(LIST_CHANGED);
+    await writeCounts(dataDir, kept);
+  });
 }
 
 /** Keep a channel's subscriber count with the time it was read. Anything that is not a count is ignored. */
 async function saveSubscribers(dataDir, sourceId, count) {
   if (!isCount(count)) return;
-  await writeCounts(dataDir, { ...(await readCounts(dataDir)), [sourceId]: { count, checked: new Date().toISOString() } });
+  await inTurn(countsFile(dataDir), async () => writeCounts(dataDir, { ...(await readCounts(dataDir)), [sourceId]: { count, checked: new Date().toISOString() } }));
 }
 
 /**

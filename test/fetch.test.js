@@ -3,10 +3,10 @@
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildDescription } from '../src/compilation/description.js';
 import { fetchedOrigin } from '../src/chat/chatStore.js';
-import { downloadTimeout, fastFailure, fetchVideo, filePrefix, leadInOf, relayDownload, removeHiddenLeadIn, videoUrl } from '../src/fetch.js';
+import { downloadTimeout, fastFailure, fetchVideo, filePrefix, leadInOf, missedPiece, relayDownload, removeHiddenLeadIn, subscribersInPage, videoUrl } from '../src/fetch.js';
 import * as fetchLink from '../src/fetchLink.js';
 import { fileLabel, madeName, MAX_FILE_LABEL } from '../src/fetchLink.js';
 import { checkStreamUrl, startRangeRelay } from '../src/rangeRelay.js';
@@ -172,6 +172,59 @@ describe('range relay', () => {
       await expect(fetch(relay.urls[0]).then((res) => res.arrayBuffer())).rejects.toThrow();
     } finally {
       await relay.close();
+    }
+  });
+
+  it('says when a stream broke off halfway, and only then', async () => {
+    const bytes = bytesOf(1000);
+    const stand = youtube(bytes);
+    const fetchImpl = (url, options) => (Number(/-(\d+)$/.exec(options.headers.Range)[1]) >= 600 ? Promise.resolve(new Response(null, { status: 403 })) : stand.fetchImpl(url, options));
+    const relay = await startRangeRelay([STREAM], { fetchImpl, slice: 100, ahead: 2, retryDelay: 1 });
+    try {
+      await (await fetch(relay.urls[0], { headers: { Range: 'bytes=0-299' } })).arrayBuffer();
+      expect(relay.broken()).toBe(false);
+      await expect(fetch(relay.urls[0]).then((res) => res.arrayBuffer())).rejects.toThrow();
+      expect(relay.broken()).toBe(true);
+    } finally {
+      await relay.close();
+    }
+  });
+
+  it('does not keep a part whose picture broke off halfway', async () => {
+    // ffmpeg takes the break for the end of the file and reports success, so a 100-second part
+    // with 46 seconds of picture was kept as whole (measured 2026-12-22).
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'clipper-broken-'));
+    const video = path.join(folder, 'video.mp4');
+    await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-f', 'lavfi', '-i', 'sine', '-t', '12', '-vf', 'noise=alls=80:allf=t', '-c:v', 'libx264', '-preset', 'ultrafast', '-qp', '10', '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', video]);
+    const bytes = await readFile(video);
+    expect(bytes.length).toBeGreaterThan(25_000_000); // three slices at least
+    let breakAt = 15_000_000;
+    const stand = youtube(bytes);
+    vi.stubGlobal('fetch', (url, options) => (Number(/-(\d+)$/.exec(options.headers.Range)[1]) >= breakAt ? Promise.resolve(new Response(null, { status: 403 })) : stand.fetchImpl(url, options)));
+    try {
+      const file = path.join(folder, 'part.mp4');
+      const job = { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', start: 1, end: 11, file, lookup: async () => ({ url: STREAM }) };
+      await expect(relayDownload(job)).rejects.toThrow(/stopped answering in the middle/);
+      expect((await readdir(folder)).sort()).toEqual(['video.mp4']);
+      breakAt = Infinity;
+      await relayDownload(job);
+      expect((await readdir(folder)).sort()).toEqual(['part.mp4', 'video.mp4']);
+    } finally {
+      vi.unstubAllGlobals();
+      await rm(folder, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('knows from what ffmpeg prints that a piece of a playlist is missing', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'clipper-pieces-'));
+    try {
+      await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=10', '-t', '8', '-g', '20', '-pix_fmt', 'yuv420p', '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0', path.join(folder, 'list.m3u8')]);
+      const read = async () => (await run('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'warning', '-i', 'list.m3u8', '-c', 'copy', '-f', 'mp4', 'out.mp4'], { cwd: folder })).stderr;
+      expect(missedPiece(await read())).toBe(false);
+      await rm(path.join(folder, 'list1.ts'));
+      expect(missedPiece(await read())).toBe(true);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
     }
   });
 
@@ -678,7 +731,7 @@ describe('channel pictures', () => {
       : { name: 'Kopend', channelId: 'UCaaaaaaaaaaaaaaaaaaaaaa', handle: '@kopend', pictureUrl: '' }) };
     const steps = [];
     const result = await fetchPictures({ sources, dataDir: dir, downloader: byChannel, download, onStep: (step, detail) => steps.push(detail.name) });
-    expect(result).toEqual({ fetched: ['Northstand'], failed: [{ name: 'Kopend', error: 'YouTube gave no picture for this channel.' }] });
+    expect(result).toEqual({ fetched: ['Northstand'], failed: [{ name: 'Kopend', error: 'YouTube gave no picture for this channel.' }], uncounted: ['Northstand', 'Kopend'] });
     expect(steps).toEqual(['Northstand', 'Kopend']); // the two that have agreed, and neither of the others
 
     expect(Object.keys(await listPictures(dir, sources))).toEqual(['northstand']);
@@ -687,6 +740,20 @@ describe('channel pictures', () => {
     // A channel taken out of the list takes its picture with it.
     await removeOtherPictures(dir, sources.slice(1));
     expect(await readdir(path.join(dir, 'source-pictures'))).toEqual([]);
+  });
+
+  it('reads the subscriber count from the head of the page when the downloader gives none', () => {
+    const page = (parts, more = {}) => `<html><script>var ytInitialData = ${JSON.stringify({ header: { pageHeaderRenderer: { content: { pageHeaderViewModel: { metadata: { contentMetadataViewModel: { metadataRows: [{ metadataParts: [{ text: { content: '@Made.Up' } }, ...parts] }] } } } } } }, ...more })};</script></html>`;
+    // As YouTube wrote it on 2026-12-22: the number alone, and the words for screen readers.
+    expect(subscribersInPage(page([{ text: { content: '20.4K2.9K' }, accessibilityLabel: '20.4 thousand subscribers, 2.9K videos' }]))).toBe(20400);
+    expect(subscribersInPage(page([{ accessibilityLabel: '1.51 million subscribers, 812 videos' }]))).toBe(1510000);
+    expect(subscribersInPage(page([{ accessibilityLabel: '1 subscriber' }]))).toBe(1);
+    expect(subscribersInPage(page([{ accessibilityLabel: '1,024 subscribers' }]))).toBe(1024);
+    // As it wrote it before.
+    expect(subscribersInPage(page([{ text: { content: '27.9M subscribers' } }, { text: { content: '15K videos' } }]))).toBe(27900000);
+    // A hidden count, a count in a video's title, and what is no page at all.
+    expect(subscribersInPage(page([{ accessibilityLabel: '2.9K videos' }], { contents: { title: '100K subscribers special' } }))).toBeNull();
+    for (const text of ['', 'not a page', '{}', 'null', page([null, { accessibilityLabel: 5 }])]) expect(subscribersInPage(text)).toBeNull();
   });
 
   it('keeps the subscriber count YouTube gave, with when it was read, and drops it with the channel', async () => {
@@ -727,7 +794,7 @@ describe('channel pictures', () => {
     const sync = (source, answer) => syncSource({ source, dataDir: data, downloader: youtube(answer), download });
 
     const added = await sync({ id: 'snew', url: ' https://www.youtube.com/@NorthStandTV ', name: '' }, { name: 'North\n Stand  TV\u0007' });
-    expect(added).toEqual({ source: { id: 'snew', name: 'North Stand TV', url: 'https://www.youtube.com/@NorthStandTV', status: 'agreed', note: '', clubs: [], favourite: false }, named: true, picture: true, pictureError: '' });
+    expect(added).toEqual({ source: { id: 'snew', name: 'North Stand TV', url: 'https://www.youtube.com/@NorthStandTV', status: 'agreed', note: '', clubs: [], favourite: false }, named: true, picture: true, pictureError: '', subscribers: null });
     expect(await readSources(data)).toEqual([added.source]);
     expect(await readdir(path.join(data, 'source-pictures'))).toEqual(['snew.png']);
     expect(asked.length).toBe(calls + 1); // YouTube was asked once for both the name and the picture
@@ -737,12 +804,34 @@ describe('channel pictures', () => {
     await saveSources(data, [{ ...added.source, note: 'Said yes by email', clubs: ['Barcelona'], favourite: true }]);
     const kept = await sync({ id: 'snew', url: 'https://www.youtube.com/@northstandtv', name: 'Northstand' }, { name: 'Another Name' });
     expect(kept).toMatchObject({ source: { name: 'Northstand', note: 'Said yes by email', clubs: ['Barcelona'], favourite: true }, named: false, picture: true });
-    // Clubs chosen on the row and not yet saved come along with the sync; too many are refused, and nothing is saved.
-    const chosen = await sync({ id: 'snew', url: 'https://www.youtube.com/@northstandtv', name: 'Northstand', clubs: ['Arsenal', 'Inter'] }, {});
-    expect(chosen.source.clubs).toEqual(['Arsenal', 'Inter']);
-    await expect(sync({ id: 'snew', url: 'https://www.youtube.com/@northstandtv', name: 'Northstand', clubs: ['A', 'B', 'C', 'D'] }, {})).rejects.toThrow(/at most 3 clubs/);
-    expect((await readSources(data))[0].clubs).toEqual(['Arsenal', 'Inter']);
+    // On a saved row a club is saved the moment it is chosen, so the saved one wins over the one the
+    // page sent with the press: the press may have waited behind other work, and a club chosen since.
+    const pressed = await sync({ id: 'snew', url: 'https://www.youtube.com/@northstandtv', name: 'Northstand', clubs: ['Arsenal'] }, {});
+    expect(pressed.source.clubs).toEqual(['Barcelona']);
     expect(await readSources(data)).toHaveLength(1);
+    // On a new row the clubs chosen come along with the sync; too many are refused, and nothing is saved.
+    await expect(sync({ id: 'four', url: 'https://www.youtube.com/@fourclubs', name: 'Four', clubs: ['A', 'B', 'C', 'D'] }, { handle: '@fourclubs' })).rejects.toThrow(/at most 3 clubs/);
+    const chosen = await sync({ id: 'two', url: 'https://www.youtube.com/@twoclubs', name: 'Two', clubs: ['Arsenal', 'Inter'] }, { handle: '@twoclubs' });
+    expect(chosen.source.clubs).toEqual(['Arsenal', 'Inter']);
+    await removeSource(data, 'two');
+    await removeOtherPictures(data, await readSources(data));
+
+    // What is saved while YouTube is being asked stays saved (2026-12-22: it was written over).
+    const other = { id: 'other', name: 'Other', url: 'https://www.youtube.com/@other', status: 'agreed', note: '', clubs: [], favourite: false };
+    await saveSources(data, [...(await readSources(data)), other, { ...other, id: 'gone', name: 'Gone', url: 'https://www.youtube.com/@gone' }]);
+    const slow = (answer, meanwhile) => ({ channel: async (url) => {
+      await meanwhile();
+      return youtube(answer).channel(url);
+    } });
+    await syncSource({ source: { id: 'snew', url: 'https://www.youtube.com/@northstandtv', name: 'Northstand', clubs: ['Barcelona'] }, dataDir: data, download, downloader: slow({}, async () => {
+      await setSourceClubs(data, 'snew', ['Milan']);
+      await setSourceFavourite(data, 'other', true);
+      await removeSource(data, 'gone');
+    }) });
+    expect((await readSources(data)).map((source) => [source.id, source.clubs, source.favourite])).toEqual([['snew', ['Milan'], true], ['other', [], true]]);
+    // Removed while it was looked up: it does not come back.
+    await expect(syncSource({ source: { id: 'other', url: 'https://www.youtube.com/@other', name: 'Other' }, dataDir: data, download, downloader: slow({ handle: '@other' }, () => removeSource(data, 'other')) })).rejects.toThrow(/was removed from your list/);
+    expect((await readSources(data)).map((source) => source.id)).toEqual(['snew']);
 
     // The channel is saved even when its picture cannot be had, and the reason is given.
     const bare = await sync({ id: 'kop', url: 'https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa' }, { name: 'Kopend', channelId: 'UCaaaaaaaaaaaaaaaaaaaaaa', handle: '@kopend', pictureUrl: '' });

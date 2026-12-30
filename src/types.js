@@ -11,6 +11,7 @@
  * @property {number} fps
  * @property {number} duration   seconds
  * @property {number} audioStreams
+ * @property {boolean} [squeezed]   the file stores its picture squeezed; `width` and `height` are as it is shown
  * @property {boolean} isVertical   taller than wide
  * @property {number} [goalMark]   a clip made from a mark: where the owner marked the goal, in seconds into the clip
  */
@@ -31,6 +32,7 @@
  * @typedef {object} Transcript
  * @property {string} language
  * @property {Word[]} words
+ * @property {Word[]} [removed]   swear words taken out of the captions; not drawn, but the sound stays muffled there
  */
 
 /**

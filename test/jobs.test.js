@@ -73,6 +73,19 @@ describe('a program that can be stopped', () => {
   }, 15_000);
 });
 
+describe('a program given something to read', () => {
+  it('that ends before reading it fails or succeeds like any other, and takes nothing else with it', async () => {
+    // Claude Code with no login ends so. The broken pipe had no listener, and ended the whole
+    // dashboard with every live recording in it (2026-12-22). More than a pipe holds at once.
+    const long = 'word '.repeat(200_000);
+    await expect(run('sh', ['-c', 'echo "not logged in" >&2; exit 3'], { input: long })).rejects.toThrow(/not logged in/);
+    await expect(run('sh', ['-c', 'echo enough'], { input: long })).resolves.toMatchObject({ stdout: 'enough\n' });
+    expect((await run('wc', ['-c'], { input: long })).stdout.trim()).toBe(String(long.length));
+    // A broken pipe is told a moment later; without a listener the test run itself would fail here.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+});
+
 describe('stopping a job', () => {
   it('stops the running job, and the one waiting behind it then runs', async () => {
     const jobs = createJobs();
@@ -114,6 +127,13 @@ describe('stopping a job', () => {
     await jobs.idle();
     expect(started).toBe(false);
     expect([first.status, second.status, second.startedAt]).toEqual(['done', 'stopped', null]);
+  });
+
+  it('never gives a job an id a page may remember from before a restart', async () => {
+    const before = createJobs().add('cut', 'a', async () => 1);
+    await wait(5);
+    const after = createJobs().add('cut', 'a', async () => 1);
+    expect(after.id).not.toBe(before.id);
   });
 
   it('has nothing to stop once a job has finished, or for a job it does not know', async () => {

@@ -431,8 +431,11 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
     // The chat kept for this video, on its clock. Only counts of its reactions leave the machine.
     const saved = withChat ? await readChat(dataDir, video) : null;
     const chat = saved ? onVideoClock(saved) : null;
-    const job = jobs.add('hook', video, (onStep) =>
-      suggestHooks({ source, start, end, lang, brief: loaded, streamer, chat, ai, onStep, cacheDir: path.join(outDir, '.cache'), transcriber: transcriber ?? getTranscriber() }));
+    const job = jobs.add('hook', video, async (onStep) => ({
+      ...await suggestHooks({ source, start, end, lang, brief: loaded, streamer, chat, ai, onStep, cacheDir: path.join(outDir, '.cache'), transcriber: transcriber ?? getTranscriber() }),
+      // The range they are for, so the page can say so when it shows them later.
+      start, end,
+    }));
     res.status(202).json(job);
   });
 

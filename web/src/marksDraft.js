@@ -52,14 +52,16 @@ function readMark(mark) {
  *
  * @param {string | null} text   what the browser kept
  * @param {{ streams: number, actions: number }} limits
- * @returns {{ forms: ReturnType<typeof newForm>[], match: number }}
+ * @returns {{ forms: ReturnType<typeof newForm>[], match: number, boxes: string[] }}
+ *   `boxes`: the links typed to be recorded and not started yet, a box for each match
  */
 export function readDraft(text, limits) {
   const forms = Array.from({ length: MATCHES }, newForm);
+  const boxes = Array.from({ length: MATCHES }, () => '');
   let match = 0;
   try {
     const kept = JSON.parse(text ?? 'null');
-    if (!kept || typeof kept !== 'object') return { forms, match };
+    if (!kept || typeof kept !== 'object') return { forms, match, boxes };
     const several = Array.isArray(kept.matches) ? kept.matches : [kept];
     several.slice(0, MATCHES).forEach((one, index) => {
       const urls = Array.isArray(one?.streams) ? one.streams.map((stream) => String(stream?.url ?? ''))
@@ -76,20 +78,22 @@ export function readDraft(text, limits) {
         }));
       }
     });
+    if (Array.isArray(kept.boxes)) kept.boxes.slice(0, MATCHES).forEach((text, index) => (boxes[index] = String(text ?? '')));
     if (Number.isInteger(kept.match) && kept.match >= 0 && kept.match < MATCHES) match = kept.match;
   } catch {
     // Not what this page wrote: the form starts empty.
   }
-  return { forms, match };
+  return { forms, match, boxes };
 }
 
 /** The matches as the browser keeps them. */
-export function draftText(forms, match) {
+export function draftText(forms, match, boxes = []) {
   return JSON.stringify({
     matches: forms.map((form) => ({
       streams: form.streams.map(({ url }) => ({ url })),
       actions: form.actions.map(({ key, time, half, label, marks }) => ({ key, time, half, label, marks })),
     })),
     match,
+    boxes,
   });
 }

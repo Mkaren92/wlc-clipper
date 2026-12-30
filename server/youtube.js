@@ -74,10 +74,10 @@ export function addYoutubeRoutes(app, { dataDir, jobs, google, clipPath, pause }
     if (!google.configured) throw new HttpError(400, 'YouTube upload is not set up yet: YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET are not in .env.');
   };
 
-  /** A valid access token for a connected channel. */
-  async function tokenFor(channelId) {
+  /** A valid access token for a connected channel; `refused` is one Google has just turned down. */
+  async function tokenFor(channelId, refused) {
     const kept = tokens.get(channelId);
-    if (kept && kept.expiresAt > Date.now()) return kept.accessToken;
+    if (kept && kept.accessToken !== refused && kept.expiresAt > Date.now()) return kept.accessToken;
     const refreshToken = await refreshTokenOf(dataDir, channelId);
     if (!refreshToken) throw new Error('This channel is not connected on this computer. Connect it on the Upload page.');
     const fresh = await google.refresh(refreshToken);
@@ -248,11 +248,16 @@ export function addYoutubeRoutes(app, { dataDir, jobs, google, clipPath, pause }
       const now = await sourceOf(request);
       // A publish time that has passed while waiting would publish the video at once.
       const details = detailsOf(request, now);
-      const token = () => tokenFor(channel.id);
+      const token = (refused) => tokenFor(channel.id, refused);
       onStep('uploading', { sent: 0, size: now.size });
       const video = await uploadVideo({
         google, token, file: now.file, details, signal, ...(pause ? { pause } : {}),
         onProgress: (sent, size) => onStep('uploading', { sent, size }),
+      }).catch((error) => {
+        // Stopped with the whole file sent and no answer yet: the video may be on the channel,
+        // and nothing of it is written down here.
+        if (error.mayStand) job.note = 'The whole file had already been sent, so the video may be on the channel. Look in YouTube Studio before uploading it again.';
+        throw error;
       });
       // Written down the moment the video exists, before anything else can go wrong or be stopped.
       const entry = {

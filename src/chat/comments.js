@@ -11,6 +11,10 @@
 const TIME = /(?<![\d:.])(\d{1,2}):(\d{2})(?::(\d{2}))?(?![\d:])/g;
 // Marks this close together are the same moment.
 const SAME_MOMENT_SECONDS = 25;
+// And a moment runs no longer than this from its first mark. Marks that follow each other without
+// a break for minutes are several moments: taken as one, the clip showed only its first minute
+// while everything near the rest was kept out of the list.
+export const MAX_MOMENT_SECONDS = 60;
 // A comment with more times than this is a chapter list ("0:00 Intro, 12:30 Game 1, ..."):
 // it says where things are, not which moment is worth clipping, so its marks share one
 // comment's weight between them instead of each counting as a viewer pointing there.
@@ -45,7 +49,7 @@ export function commentMarks(comments, duration) {
 }
 
 /**
- * The marks gathered into moments: marks within 25 s of each other are one.
+ * The marks gathered into moments: marks within 25 s of each other are one, for at most a minute.
  * A moment's weight is how many comments point at it, plus a little for likes; a chapter
  * list's mark counts as its share of one comment. `pointers` is that count, which is what
  * "two or more comments point here" is judged on.
@@ -57,7 +61,7 @@ export function commentMoments(marks) {
   const moments = [];
   for (const mark of marks) {
     const last = moments.at(-1);
-    if (last && mark.t - last.items.at(-1).t <= SAME_MOMENT_SECONDS) last.items.push(mark);
+    if (last && mark.t - last.items.at(-1).t <= SAME_MOMENT_SECONDS && mark.t - last.items[0].t <= MAX_MOMENT_SECONDS) last.items.push(mark);
     else moments.push({ items: [mark] });
   }
   return moments.map(({ items }) => {

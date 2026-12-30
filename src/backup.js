@@ -7,7 +7,7 @@
 // that is written whole on every change, so one wrong write could wipe it.
 // Before a list is written, the file as it stands is copied here, and only
 // the newest few copies are kept. To go back, copy one over the list.
-import { copyFile, mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 /**
@@ -33,7 +33,8 @@ export async function keepCopy(file, next, { dataDir, name, keep }) {
     const taken = await readdir(dir);
     let copy = `${stamp}.json`;
     for (let n = 2; taken.includes(copy); n++) copy = `${stamp}_${n}.json`;
-    await copyFile(file, path.join(dir, copy));
+    // The text that was read, not the file again: it may be another by now.
+    await writeFile(path.join(dir, copy), now);
     const copies = [...taken, copy].filter((entry) => entry.endsWith('.json')).sort();
     for (const old of copies.slice(0, Math.max(0, copies.length - keep))) await rm(path.join(dir, old), { force: true });
   } catch {

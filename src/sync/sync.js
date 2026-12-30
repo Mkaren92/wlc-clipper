@@ -34,12 +34,13 @@ import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseLibrary, replaceLibrary } from '../cards/clubs.js';
+import { LIST_CHANGED, writeList } from '../listFile.js';
 import { replaceSubscribers } from '../pictures.js';
 import { parseSources, saveSources } from '../sources.js';
 import { acceptEntry, LISTS, listTransfer, placeOf } from '../transfer/contents.js';
 import { askRemote, gitIn, githubRepo, isOwnCopy, startCopy } from './git.js';
 import { joinLogos, LOGO_DIR, splitLogos } from './logos.js';
-import { mergeLibrary, mergeSources, mergeSubscribers } from './merge.js';
+import { mergeLibrary, mergeSources, mergeSubscribers, twinsIn } from './merge.js';
 
 const pretty = (value) => `${JSON.stringify(value, null, 2)}\n`;
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
@@ -61,6 +62,7 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
   const dir = path.join(folders.data, '.sync');
   const mirror = path.join(dir, 'repo');
   const configFile = path.join(dir, 'config.json');
+  const clashFile = path.join(dir, 'clashes.json');
   const git = gitIn(mirror);
   const inMirror = (name) => path.join(mirror, ...name.split('/'));
 
@@ -73,11 +75,26 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
   async function wanted() {
     const files = new Map();
     for (const entry of await listTransfer(folders)) {
+      if (entry.name === LISTS.sources) {
+        // Read once and checked before it is sent: a list that no list can be read from would stop
+        // the other machine's sync for good.
+        const bytes = await readFile(entry.file);
+        try {
+          parseSources(JSON.parse(bytes.toString('utf8')));
+        } catch {
+          throw new Error('The channels list on this PC (data/sources.json) cannot be read, so nothing was sent. The copies kept of it are in data/backups/sources.');
+        }
+        files.set(entry.name, { bytes });
+        continue;
+      }
       if (entry.name !== LISTS.clubs) {
         files.set(entry.name, { file: entry.file });
         continue;
       }
-      const { text, logos } = splitLogos(await readFile(entry.file, 'utf8'));
+      const list = await readFile(entry.file, 'utf8');
+      const { text, logos } = await Promise.resolve().then(() => splitLogos(list)).catch(() => {
+        throw new Error('The clubs list on this PC (data/clubs.json) cannot be read, so nothing was sent. The copies kept of it are in data/backups/clubs.');
+      });
       files.set(entry.name, { bytes: Buffer.from(text) });
       for (const [name, bytes] of logos) files.set(`${LOGO_DIR}/${name}`, { bytes });
     }
@@ -150,7 +167,9 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
    *
    * @param {{ keepExtra?: boolean, since?: string }} [options]
    *   keepExtra: keep files this machine has and the mirror does not (connecting)
-   *   since: write only what differs between that commit and the mirror now; nothing differs, nothing is touched
+   *   since: write only what differs between that commit and the mirror now; nothing differs, nothing is touched.
+   *     It holds what this machine had when the round began, so a list that is not as it is there was
+   *     changed since: it is not written over, and this fails with LIST_CHANGED
    * @returns {Promise<{ arrived: string[], setAside: string[] }>}
    */
   async function writeBack({ keepExtra = false, since = null } = {}) {
@@ -200,14 +219,22 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
       }
     }
 
+    // Each list is written only if it is still what the round took from it. Without this, a club
+    // chosen while the round was writing its files was written over (2026-12-22). The clubs list is
+    // compared as it is kept in the mirror, with its logos taken out.
     const list = async (name, fresh, text, write) => {
       if (fresh === null || (await readFile(placeOf(folders, name), 'utf8').catch(() => null)) === text) return;
-      await write(fresh);
+      const was = since ? await textAt(since, name) : null;
+      await write(fresh, since ? { still: (now) => now === null || (name === LISTS.clubs ? splitLogos(now).text : now) === was } : {});
       arrived.push(name);
     };
-    await list(LISTS.clubs, library, library && pretty(library), (fresh) => replaceLibrary(folders.data, fresh));
-    await list(LISTS.subscribers, counts, counts && pretty(counts), (fresh) => replaceSubscribers(folders.data, fresh));
-    await list(LISTS.sources, sources, sources && pretty(sources), (fresh) => saveSources(folders.data, fresh));
+    try {
+      await list(LISTS.clubs, library, library && pretty(library), (fresh, options) => replaceLibrary(folders.data, fresh, options));
+      await list(LISTS.subscribers, counts, counts && pretty(counts), (fresh, options) => replaceSubscribers(folders.data, fresh, options));
+      await list(LISTS.sources, sources, sources && pretty(sources), (fresh, options) => saveSources(folders.data, fresh, options));
+    } catch (error) {
+      throw Object.assign(error, { arrived, setAside }); // what was written before it stays written
+    }
 
     // Only the newest few folders of files set aside are kept.
     const kept = (await readdir(path.join(folders.data, 'backups', 'sync')).catch(() => [])).sort();
@@ -276,7 +303,7 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
           const result = mergeSources(await filled(base), (await filled(here)) ?? [], (await filled(there)) ?? []);
           parseSources(result.merged);
           await merged(name, pretty(result.merged));
-          clashes.push(...result.clashes);
+          clashes.push(...result.clashes, ...twinsIn(result.merged));
         } else if (name === LISTS.clubs) {
           const empty = { leagues: [], clubs: [] };
           const result = mergeLibrary(await jsonAt(base, name), (await jsonAt(here, name)) ?? empty, (await jsonAt(there, name)) ?? empty);
@@ -351,6 +378,20 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
     };
   }
 
+  /**
+   * Remove locks git left in the copy when it was cut off in the middle (the PC went off, the
+   * dashboard was ended): with one there, every round failed from then on. Only old ones, since a
+   * git command here runs for five minutes at most.
+   */
+  async function clearLocks() {
+    if (!(await isOwnCopy(mirror))) return;
+    for (const name of ['index.lock', 'HEAD.lock', 'config.lock', 'packed-refs.lock', 'refs/heads/main.lock', 'refs/remotes/origin/main.lock', `${APPLIED}.lock`]) {
+      const lock = path.join(mirror, '.git', name);
+      const made = await stat(lock).catch(() => null);
+      if (made && Date.now() - made.mtimeMs > 10 * 60_000) await rm(lock, { force: true });
+    }
+  }
+
   /** Start the mirror afresh, pointed at `remote`, and fetch what is there. Answers whether GitHub has anything. */
   async function startMirror(remote) {
     await rm(mirror, { recursive: true, force: true });
@@ -364,7 +405,22 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
     return true;
   }
 
+  /** What was changed on both machines and the owner has not said "seen" to yet, in words. */
+  const clashesKept = () => readFile(clashFile, 'utf8').then(JSON.parse).then((kept) => (Array.isArray(kept) ? kept.filter((one) => typeof one === 'string') : []), () => []);
+
   return {
+    clashesKept,
+
+    /** Keep clashes to be shown until the owner has seen them: until 2026-12-22 the next change that synced took the notice away. */
+    async keepClashes(more) {
+      if (more.length > 0) await writeList(clashFile, pretty([...new Set([...(await clashesKept()), ...more])].slice(-100)));
+    },
+
+    /** The owner has seen them. */
+    async clearClashes() {
+      await rm(clashFile, { force: true });
+    },
+
     /** Whether this machine is connected, and to what. */
     async state() {
       const saved = await config();
@@ -456,7 +512,9 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
      */
     async sync() {
       if (!(await config())) throw new Error('This PC is not connected to a data repository yet.');
+      await clearLocks();
       const clashes = [];
+      const [arrived, setAside] = [[], []];
       let sent = false;
       for (let attempt = 0; attempt < 3; attempt++) {
         const mark = await this.fingerprint();
@@ -468,6 +526,11 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
         await writeMirror('exact');
         await commit('Changes from a PC');
         const snapshot = await rev('HEAD');
+        // From here on this machine's files are the ones in the snapshot. Written down at once: a
+        // round done again, or cut off after it has sent the snapshot, otherwise starts from before
+        // it, takes what it sent itself for the other machine's change, and lets that win over what
+        // was changed here since (2026-12-22: a star taken off came back, with nothing said).
+        await git(['update-ref', APPLIED, snapshot]);
         try {
           await git(['fetch', '-q', 'origin', 'main'], { timeout: 300_000 });
         } catch {
@@ -495,12 +558,19 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
         // Something was marked or added here while the round ran: do the round again with it in,
         // and write nothing over it.
         if ((await this.fingerprint()) !== mark) continue;
-        const back = await writeBack({ since: snapshot });
-        await git(['update-ref', APPLIED, 'HEAD']);
-        return { state: 'synced', sent, ...back, clashes, mark };
+        try {
+          const back = await writeBack({ since: snapshot });
+          await git(['update-ref', APPLIED, 'HEAD']);
+          return { state: 'synced', sent, arrived: [...arrived, ...back.arrived], setAside: [...setAside, ...back.setAside], clashes, mark };
+        } catch (error) {
+          if (error.message !== LIST_CHANGED) throw error;
+          // A list was changed here while the others were written: the round is done again with that in it.
+          arrived.push(...error.arrived);
+          setAside.push(...error.setAside);
+        }
       }
       // This machine kept changing. Nothing was written over it; the next round takes it from here.
-      return { state: 'synced', sent, arrived: [], setAside: [], clashes, mark: null };
+      return { state: 'synced', sent, arrived, setAside, clashes, mark: null };
     },
   };
 }

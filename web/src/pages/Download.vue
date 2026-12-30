@@ -3,16 +3,16 @@
 // folder (`in/`), from a channel in the sources list. The engine does every check that counts (src/fetch.js);
 // this page runs the same link and range checks first (src/fetchLink.js), so a
 // mistake shows while typing instead of after the job starts.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { checkFetchRange, fileLabel, MAX_FETCH_SECONDS, MAX_FILE_LABEL, MAX_WHOLE_SECONDS, videoLink } from '../../../src/fetchLink.js';
 import { formatClock, parseTime } from '../../../src/time.js';
-import { MAX_MARK_ACTIONS, MAX_MARK_STREAMS } from '../../../src/marks/sums.js';
 import { api } from '../api.js';
 import Icon from '../components/Icon.vue';
 import MarkGoals from '../components/MarkGoals.vue';
 import { describe, isActive, jobs, refresh as refreshJobs, track } from '../jobs.js';
 import { live } from '../live.js';
-import { addStreams, draftText, DRAFT, newForm, readDraft } from '../marksDraft.js';
+import { addStreams } from '../marksDraft.js';
+import { clearMatch, loadMatches, matches, matchOf, startRecordings, urlsIn } from '../matches.js';
 
 const emit = defineEmits(['open']);
 
@@ -207,12 +207,11 @@ async function stopClips() {
 // is on screen.
 // One box of links for each match (see `match` below): what is recorded under a match goes into
 // that match's form below by itself, so the two panels stay on the same match.
-const recordBoxes = ref(['', '']);
-const recordLinks = computed({ get: () => recordBoxes.value[match.value] ?? '', set: (text) => { recordBoxes.value[match.value] = text; } });
+const recordLinks = computed({ get: () => matches.boxes[matches.match] ?? '', set: (text) => { matches.boxes[matches.match] = text; } });
 const recordings = ref([]);
 const recordLimits = ref({ max: 8, maxSeconds: 3 * 3600 });
+// Why a recording could not be deleted. What could not be started is kept in matches.js.
 const recordErrors = ref([]);
-const recordStarting = ref(false);
 const recordNow = ref(Date.now());
 // The recording the page is asking about before deleting it, by its id.
 const confirmingRecording = ref('');
@@ -232,6 +231,8 @@ const recordStreams = computed(() => recordLinks.value.split(/\s+/).filter(Boole
 }));
 const recordUrls = computed(() => [...new Set(recordStreams.value.filter((stream) => stream.url).map((stream) => stream.url))]);
 const recordingNow = computed(() => recordings.value.filter((one) => one.status === 'recording'));
+// One that broke off and is about to go on in a new file: it is asked about again, and can be stopped.
+const goingOn = (one) => one.status !== 'recording' && one.why === 'retrying';
 // The channels of the list that are live on YouTube now, as the live store already knows them.
 const liveNow = computed(() => Object.entries(live.channels)
   .filter(([, stream]) => stream?.live && stream.videoId && /youtube\.com/.test(stream.url ?? ''))
@@ -257,32 +258,15 @@ let recordTimer = null;
 onMounted(() => {
   loadRecordings();
   recordTimer = setInterval(() => {
-    if (!document.hidden && (recordingNow.value.length > 0 || recordStarting.value)) loadRecordings();
+    if (!document.hidden && (recordingNow.value.length > 0 || recordings.value.some(goingOn) || matches.starting)) loadRecordings();
   }, 5000);
 });
 onBeforeUnmount(() => clearInterval(recordTimer));
 async function record() {
   recordErrors.value = [];
-  recordStarting.value = true;
-  const left = [];
   // The match these streams are recorded for: the one on the screen when Record was pressed,
   // whatever the owner looks at while they start.
-  const forMatch = match.value;
-  // One after another: each stream is looked up before its recording starts.
-  for (const url of recordUrls.value) {
-    try {
-      await api.startRecording(url);
-      // It goes into that match's clips form by itself (asked for on 2026-12-10), unless a match has it already.
-      if (matchOf(url) === -1) addStreams(forms.value[forMatch], [url]);
-    } catch (e) {
-      recordErrors.value.push(`${url}: ${e.message}`);
-      left.push(url);
-    }
-    await loadRecordings();
-  }
-  // What could not be started stays in that match's box, to try again.
-  recordBoxes.value[forMatch] = left.join('\n');
-  recordStarting.value = false;
+  await startRecordings(recordUrls.value, matches.match, loadRecordings);
 }
 async function stopRecording(id) {
   recordingBusy.value = id;
@@ -319,48 +303,19 @@ const behindText = (seconds) => (seconds >= 120 ? `${Math.round(seconds / 60)} m
 function useRecorded() {
   const from = recordingNow.value.length > 0 ? recordingNow.value : recordings.value;
   // Not the streams another match already has: with several matches recorded, each form takes its own.
-  const have = new Set([...urlsIn(forms.value[match.value]), ...otherUrls.value]);
-  addStreams(forms.value[match.value], [...new Set(from.map((one) => one.url))].filter((url) => !have.has(url)));
+  const have = new Set([...urlsIn(matches.forms[matches.match]), ...otherUrls.value]);
+  addStreams(matches.forms[matches.match], [...new Set(from.map((one) => one.url))].filter((url) => !have.has(url)));
 }
 
 // --- The matches -------------------------------------------------------------------
 // Each match's streams and goals, for "Mark goals by hand" (web/src/components/MarkGoals.vue) and
-// for the recording panel above, kept in this browser as they are typed (web/src/marksDraft.js):
+// for the recording panel above, kept in this browser as they are typed (web/src/matches.js):
 // a reload must not lose a match's links and marks.
-let kept = null;
-try {
-  kept = localStorage.getItem(DRAFT);
-} catch {
-  // No storage here: the form starts empty.
-}
-const draft = readDraft(kept, { streams: MAX_MARK_STREAMS, actions: MAX_MARK_ACTIONS });
-const forms = ref(draft.forms);
-const match = ref(draft.match); // which match is on the screen
-watch([forms, match], () => {
-  try {
-    localStorage.setItem(DRAFT, draftText(forms.value, match.value));
-  } catch {
-    // Not kept; it still applies while the page is open.
-  }
-}, { deep: true });
-
-/** The streams a match's rows name, each once; a link that cannot be read is left out. */
-const urlsIn = (form) => [...new Set(form.streams.flatMap((stream) => {
-  try {
-    return stream.url.trim() ? [videoLink(stream.url.trim()).url] : [];
-  } catch {
-    return [];
-  }
-}))];
-/** Which match a stream belongs to, by its link (0 for match 1), or -1 when it is in no match's links. */
-const matchOf = (url) => forms.value.findIndex((form) => urlsIn(form).includes(url));
+loadMatches();
 /** How many streams each match has, for its button. */
-const matchStreams = computed(() => forms.value.map((form) => urlsIn(form).length));
+const matchStreams = computed(() => matches.forms.map((form) => urlsIn(form).length));
 /** The streams of the matches that are not on the screen. */
-const otherUrls = computed(() => forms.value.flatMap((form, index) => (index === match.value ? [] : urlsIn(form))));
-function clearForm() {
-  forms.value[match.value] = newForm();
-}
+const otherUrls = computed(() => matches.forms.flatMap((form, index) => (index === matches.match ? [] : urlsIn(form))));
 </script>
 
 <template>
@@ -457,6 +412,9 @@ function clearForm() {
         <p v-if="last.result.slow" class="notice">
           This one came the slow way, because the fast way did not work: {{ last.result.slow }}
         </p>
+        <p v-if="last.result.holes" class="notice">
+          Twitch did not give every piece of it, twice, so the picture stops for a moment somewhere in this video.
+        </p>
         <button class="primary" @click="emit('open', last.result.name)"><Icon name="scissors" /> Open it to cut</button>
       </template>
       <p v-else-if="last.status === 'stopped'" class="row middle"><Icon name="stop" class="fixed" /> {{ describe(last) }} Nothing was kept.</p>
@@ -480,15 +438,15 @@ function clearForm() {
       <!-- The same matches as in "Mark goals by hand" below: one switch, shown in both panels. -->
       <div class="row middle matches" role="tablist" aria-label="Which match">
         <button
-          v-for="(count, index) in matchStreams" :key="index" class="fixed" :class="{ primary: match === index }"
-          role="tab" :aria-selected="match === index" @click="match = index"
+          v-for="(count, index) in matchStreams" :key="index" class="fixed" :class="{ primary: matches.match === index }"
+          role="tab" :aria-selected="matches.match === index" @click="matches.match = index"
         >
           Match {{ index + 1 }}{{ count ? ` · ${count} ${count === 1 ? 'stream' : 'streams'}` : '' }}
         </button>
         <span class="muted">For matches at the same time: what you record here for a match goes into that match's streams below by itself.</span>
       </div>
 
-      <label for="rec-links">Links to the live streams of match {{ match + 1 }}, one on each line</label>
+      <label for="rec-links">Links to the live streams of match {{ matches.match + 1 }}, one on each line</label>
       <textarea
         id="rec-links" v-model="recordLinks" rows="3" autocomplete="off" spellcheck="false"
         placeholder="https://www.youtube.com/watch?v=...&#10;https://www.youtube.com/watch?v=..."
@@ -499,24 +457,25 @@ function clearForm() {
           <Icon name="plus" /> Add the {{ liveNow.length }} of your channels live now
         </button>
         <span />
-        <button class="fixed primary" :disabled="!installed || recordUrls.length === 0 || recordStreams.some((stream) => stream.error) || recordStarting" @click="record">
-          <Icon name="video" /> {{ recordStarting ? 'Starting…' : recordUrls.length > 1 ? `Record ${recordUrls.length} streams` : 'Record' }}
+        <button class="fixed primary" :disabled="!installed || recordUrls.length === 0 || recordStreams.some((stream) => stream.error) || matches.starting" @click="record">
+          <Icon name="video" /> {{ matches.starting ? 'Starting…' : recordUrls.length > 1 ? `Record ${recordUrls.length} streams` : 'Record' }}
         </button>
       </div>
       <p v-if="liveNow.length" class="muted length">Live now: {{ liveNow.map((one) => one.name).join(', ') }}</p>
-      <p v-for="problem in recordErrors" :key="problem" class="error" role="alert">{{ problem }}</p>
+      <p v-for="problem in [...matches.errors, ...recordErrors]" :key="problem" class="error" role="alert">{{ problem }}</p>
 
       <ol v-if="recordings.length" class="clips recordings" aria-live="polite">
         <li v-for="one in recordings" :key="one.id">
           <div class="row middle">
             <span v-if="one.status === 'recording'" class="chip good fixed"><span class="spinner" aria-hidden="true" /> recording</span>
+            <span v-else-if="goingOn(one)" class="chip warn fixed"><span class="spinner" aria-hidden="true" /> {{ WHY.retrying }}</span>
             <span v-else class="chip fixed" :class="one.why === 'failed' || one.why === 'disk' || one.why === 'closed' ? 'warn' : ''">ended: {{ WHY[one.why] ?? 'it ended' }}</span>
             <span v-if="matchOf(one.url) !== -1" class="chip fixed">Match {{ matchOf(one.url) + 1 }}</span>
             <strong class="fixed">{{ one.channel }}</strong>
             <span class="muted title">{{ one.title }}</span>
             <span class="muted fixed numbers">{{ recordedFor(one) }} · {{ sizeOf(one.bytes) }}</span>
             <span v-if="one.status === 'recording' && one.behind >= BEHIND_WARN" class="chip fixed numbers" :class="one.behind >= BEHIND_BAD ? 'bad' : 'warn'" :title="BEHIND_HINT">{{ behindText(one.behind) }} behind</span>
-            <button v-if="one.status === 'recording'" class="fixed small" :disabled="recordingBusy === one.id" @click="stopRecording(one.id)"><Icon name="stop" /> Stop</button>
+            <button v-if="one.status === 'recording' || goingOn(one)" class="fixed small" :disabled="recordingBusy === one.id" @click="stopRecording(one.id)"><Icon name="stop" /> Stop</button>
             <button v-else-if="confirmingRecording !== one.id" class="fixed small" @click="confirmingRecording = one.id"><Icon name="cross" /> Delete</button>
           </div>
           <div v-if="confirmingRecording === one.id" class="confirm" role="alertdialog" :aria-label="`Delete the recording of ${one.channel}?`">
@@ -529,8 +488,8 @@ function clearForm() {
     </section>
 
     <MarkGoals
-      :form="forms[match]" :match="match" :match-streams="matchStreams" :recordings="recordings" :installed="installed"
-      @match="match = $event" @use-recorded="useRecorded" @clear="clearForm" @open="emit('open', $event)"
+      :form="matches.forms[matches.match]" :match="matches.match" :match-streams="matchStreams" :recordings="recordings" :installed="installed"
+      @match="matches.match = $event" @use-recorded="useRecorded" @clear="clearMatch(matches.match)" @open="emit('open', $event)"
     />
 
     <section class="panel">

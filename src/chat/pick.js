@@ -17,7 +17,7 @@
 // they see it); a comment's time is the moment itself.
 //
 // Pure, like spikes.js: no Node imports, so it can be tested and shown alike.
-import { commentMarks, commentMoments } from './comments.js';
+import { commentMarks, commentMoments, MAX_MOMENT_SECONDS } from './comments.js';
 import { PRESETS } from './presets.js';
 import { reactionStream, reactionSummary } from './reactions.js';
 import { detectSpikes } from './spikes.js';
@@ -96,23 +96,6 @@ export function pickChatMoments(messages, { duration, groups = [], comments = []
   const taken = (from, until) => skip.some((part) => from - before < part.end && part.start < until + after);
   const fromComments = commentMoments(commentMarks(comments, duration)).filter((moment) => !taken(moment.at, moment.until));
 
-  // Chat moments: bursts of reactions. A label comes only from enough messages with the words.
-  // With parts to skip, more candidates are read, so that as many new ones can be found.
-  const maxCandidates = 60 + 3 * skip.length;
-  const chat = [];
-  for (const tier of TIERS) {
-    const candidates = detectSpikes(stream, { duration, terms: groups, termMode: groups.length > 0 ? 'boost' : 'off', maxCandidates, ...tier });
-    for (const candidate of candidates) {
-      const at = Math.max(0, candidate.eventStart - lag);
-      if (taken(at, at)) continue;
-      if (chat.some((one) => Math.abs(one.at - at) < before + after)) continue;
-      const label = candidate.label && (candidate.termCounts?.[candidate.label] ?? 0) >= MIN_MATCHING_MESSAGES ? candidate.label : null;
-      chat.push({ at, score: candidate.score, peakRatio: candidate.peakRatio, label });
-    }
-    const matched = chat.filter((one) => one.label).length;
-    if ((groups.length > 0 ? matched : chat.length + fromComments.length) >= want) break;
-  }
-
   // Comment moments: a comment with the owner's words counts as matching them.
   const commentLabel = (moment) => {
     if (!words) return null;
@@ -123,44 +106,69 @@ export function pickChatMoments(messages, { duration, groups = [], comments = []
     return null;
   };
 
-  // One list: a chat moment and a comment moment close together are one moment, found by both.
-  const chatRank = ranks(chat, (one) => one.score);
-  const commentRank = ranks(fromComments, (one) => one.weight);
-  // Two or more viewers pointing at the same moment, independently, is as strong a sign as any:
-  // such a moment ranks with the moments both chat and comments found.
-  const commentScore = (moment) => commentRank.get(moment) + (moment.pointers >= 2 ? 0.5 : 0);
-  // A moment has a first and a last second: one for a chat burst, the span of their times for comments.
-  const items = chat.map((one) => ({ at: one.at, until: one.at, label: one.label, chat: one, comments: null, combined: chatRank.get(one) }));
-  for (const moment of fromComments) {
-    const near = items.find((item) => item.chat && !item.comments && Math.abs(item.at - moment.at) <= (before + after) / 2 + lag);
-    const rank = commentScore(moment);
-    if (near) {
-      near.comments = moment;
-      // Viewers' own pointer is the surer of the two times.
-      near.until = Math.max(near.at, moment.until);
-      near.at = moment.at;
-      near.label ??= commentLabel(moment);
-      near.combined = Math.max(near.combined, rank) + 0.5 * Math.min(near.combined, rank);
-    } else {
-      items.push({ at: moment.at, until: moment.until, label: commentLabel(moment), chat: null, comments: moment, combined: rank });
+  /** The clips to take from these chat moments and the comments, at most `want`, the best first. */
+  const choose = (chat) => {
+    // One list: a chat moment and a comment moment close together are one moment, found by both.
+    const chatRank = ranks(chat, (one) => one.score);
+    const commentRank = ranks(fromComments, (one) => one.weight);
+    // Two or more viewers pointing at the same moment, independently, is as strong a sign as any:
+    // such a moment ranks with the moments both chat and comments found.
+    const commentScore = (moment) => commentRank.get(moment) + (moment.pointers >= 2 ? 0.5 : 0);
+    // A moment has a first and a last second: one for a chat burst, the span of their times for comments.
+    const items = chat.map((one) => ({ at: one.at, until: one.at, label: one.label, chat: one, comments: null, combined: chatRank.get(one) }));
+    for (const moment of fromComments) {
+      const near = items.find((item) => item.chat && !item.comments && Math.abs(item.at - moment.at) <= (before + after) / 2 + lag);
+      const rank = commentScore(moment);
+      if (near) {
+        near.comments = moment;
+        // Viewers' own pointer is the surer of the two times.
+        near.until = Math.max(near.at, moment.until);
+        near.at = moment.at;
+        near.label ??= commentLabel(moment);
+        near.combined = Math.max(near.combined, rank) + 0.5 * Math.min(near.combined, rank);
+      } else {
+        items.push({ at: moment.at, until: moment.until, label: commentLabel(moment), chat: null, comments: moment, combined: rank });
+      }
     }
+
+    // Matches first, then the best of the rest; never two clips that share a second.
+    const ranked = items.sort((a, b) => Number(Boolean(b.label)) - Number(Boolean(a.label)) || b.combined - a.combined);
+    const picked = [];
+    for (const item of ranked) {
+      if (picked.length >= want) break;
+      // A chat moment moved onto a comment's time may now reach a part already suggested.
+      if (taken(item.at, item.until)) continue;
+      // Never two clips that share a second.
+      if (picked.some((other) => item.at - before < other.until + after && other.at - before < item.until + after)) continue;
+      picked.push(item);
+    }
+    return picked;
+  };
+
+  // Chat moments: bursts of reactions. A label comes only from enough messages with the words.
+  // With parts to skip, more candidates are read, so that as many new ones can be found.
+  const maxCandidates = 60 + 3 * skip.length;
+  const chat = [];
+  let chosen = [];
+  for (const tier of TIERS) {
+    const candidates = detectSpikes(stream, { duration, terms: groups, termMode: groups.length > 0 ? 'boost' : 'off', maxCandidates, ...tier });
+    for (const candidate of candidates) {
+      const at = Math.max(0, candidate.eventStart - lag);
+      if (taken(at, at)) continue;
+      if (chat.some((one) => Math.abs(one.at - at) < before + after)) continue;
+      const label = candidate.label && (candidate.termCounts?.[candidate.label] ?? 0) >= MIN_MATCHING_MESSAGES ? candidate.label : null;
+      chat.push({ at, score: candidate.score, peakRatio: candidate.peakRatio, label });
+    }
+    // Counted once chosen: a burst and a comment on the same moment are one clip, not two. Until
+    // 2026-12-22 they were counted apart, and six clips asked for could come out as three.
+    chosen = choose(chat);
+    if (chosen.filter((item) => groups.length === 0 || item.label).length >= want) break;
   }
 
-  // Matches first, then the best of the rest; never two clips that share a second.
-  const ranked = items.sort((a, b) => Number(Boolean(b.label)) - Number(Boolean(a.label)) || b.combined - a.combined);
-  const chosen = [];
-  for (const item of ranked) {
-    if (chosen.length >= want) break;
-    // A chat moment moved onto a comment's time may now reach a part already suggested.
-    if (taken(item.at, item.until)) continue;
-    // Never two clips that share a second.
-    if (chosen.some((other) => item.at - before < other.until + after && other.at - before < item.until + after)) continue;
-    chosen.push(item);
-  }
   return chosen.map((item) => {
     const start = Math.max(0, round(item.at - before));
     // At most a minute longer than an ordinary clip, however far apart the comments' times are.
-    const end = Math.min(duration, round(Math.min(item.until, item.at + 60) + after));
+    const end = Math.min(duration, round(Math.min(item.until, item.at + MAX_MOMENT_SECONDS) + after));
     const inside = stream.filter((message) => message.t >= start && message.t <= end);
     return {
       start, end, at: round(item.at),

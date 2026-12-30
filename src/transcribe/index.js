@@ -39,5 +39,10 @@ export function checkTranscript(data) {
       );
     }
   });
+  // The swear words taken out of the captions (saveTranscript in cut.js); a list that is not one is not used.
+  const { removed } = /** @type {any} */ (data);
+  if (removed !== undefined && !(Array.isArray(removed) && removed.every((word) => typeof word?.text === 'string' && Number.isFinite(word.start) && Number.isFinite(word.end)))) {
+    throw new Error('transcript.json: "removed" must be a list of words like the others.');
+  }
   return /** @type {Transcript} */ (data);
 }

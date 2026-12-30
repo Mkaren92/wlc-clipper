@@ -12,14 +12,15 @@ import { CARD_SIZES, LOGO_SWING, soundKindOf } from '../cards/config.js';
 import { cardPngPath, readMatch } from '../cards/match.js';
 import { movingLogo } from '../cards/templates.js';
 import { cleanOverlayText, FONT_NAME } from '../captions/ass.js';
-import { OUT_FPS } from '../layout.js';
+import { OUT_FPS, squarePixels } from '../layout.js';
 import { probe } from '../probe.js';
 import { run } from '../run.js';
+import { isInPieces, withWhole } from '../whole.js';
 import { formatAssTime, formatClock } from '../time.js';
 import { buildDescription, cardTitle } from './description.js';
 import { goalSplit, lineUpGoal } from './goal.js';
 import { resolveSound } from './sounds.js';
-import { compilationDir, DEFAULT_CARD_SECONDS, PRESETS } from './timeline.js';
+import { compilationDir, DEFAULT_CARD_SECONDS, PRESETS, readTimeline } from './timeline.js';
 
 /** @typedef {import('./timeline.js').Timeline} Timeline */
 
@@ -47,6 +48,11 @@ const BESIDE_LEVEL = { even: -20, low: -28 };
 /** A second video that starts within this many seconds of its beginning is read from the beginning (see besideArgs). */
 const READ_FROM_START = 120;
 const besideLoudness = (mode) => `${STEREO},loudnorm=I=${BESIDE_LEVEL[mode]}:TP=-1.5:LRA=11,${STEREO}`;
+// How the pieces are joined: the picture is copied, and the sound is put back on the picture's clock
+// and encoded once more. A piece's sound is made of blocks of 21 ms, so it is a little longer than its
+// picture, and copied end to end each join left the sound 20 to 40 ms further behind: 728 ms near the
+// end of a 12-minute video (measured on 2026-12-22; this way it stays within 2 ms).
+const JOIN = ['-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy', '-af', 'aresample=async=1:min_hard_comp=0.001', ...AUDIO, '-movflags', '+faststart'];
 // Rough room a second of finished video needs, for the free-space check.
 const BYTES_PER_SECOND = 2_500_000;
 
@@ -122,7 +128,7 @@ export async function buildCompilation({ timeline, dataDir: givenDataDir, resolv
     await writeFile(path.join(workDir, 'list.txt'), `${items.map((item) => `file '${item.name}.mp4'`).join('\n')}\n`);
     const partial = path.join(dir, 'final.partial.mp4');
     try {
-      await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', 'list.txt', '-c', 'copy', '-movflags', '+faststart', partial], { cwd: workDir });
+      await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', 'list.txt', ...JOIN, partial], { cwd: workDir });
       await rename(partial, path.join(dir, 'final.mp4'));
     } finally {
       await rm(partial, { force: true });
@@ -141,7 +147,9 @@ export async function buildCompilation({ timeline, dataDir: givenDataDir, resolv
   // from is kept beside them (made.json), so the page can write the text again when the owner
   // changes their own part of it, and can say when the timeline has changed since.
   const made = items.map(({ kind, seconds, credit, title }) => ({ kind, seconds, ...(kind === 'video' ? { credit: credit ?? '' } : { title }) }));
-  const description = buildDescription(made, links, timeline.post);
+  // The owner may have changed the text while the video was being made, so it is read again.
+  const { post } = await readTimeline(dataDir, timeline.id).catch(() => timeline);
+  const description = buildDescription(made, links, post);
   await writeFile(path.join(dir, 'description.txt'), description);
   await writeFile(path.join(dir, 'made.json'), `${JSON.stringify({ from: timeline.items, items: made }, null, 2)}\n`);
   const final = await probe(path.join(dir, 'final.mp4'));
@@ -249,6 +257,10 @@ async function planVideo(item, resolveVideo, pictures = {}, goal = null) {
   const credit = cleanOverlayText(item.credit ?? '');
   const seconds = Math.min(end, info.duration) - start;
   const recipe = ['video', source, file.size, Math.round(file.mtimeMs), start, end, credit];
+  // Two rare kinds of file are read differently since 2026-12-22, so their pieces are made again:
+  // one stored in pieces and started inside (whole.js), and one that stores its picture squeezed.
+  if (start > 0 && await isInPieces(source)) recipe.push('whole-1');
+  if (info.squeezed) recipe.push('square-1');
 
   // A second video beside this one, for as long as it runs or this one does,
   // whichever is shorter. An item without one is planned exactly as before,
@@ -267,21 +279,25 @@ async function planVideo(item, resolveVideo, pictures = {}, goal = null) {
     const otherFile = await stat(other);
     beside = {
       source: other, start: from, seconds: Math.min(Math.min(to, otherInfo.duration) - from, seconds),
-      hasAudio: otherInfo.audioStreams > 0 && item.beside.sound !== 'off', sound: item.beside.sound,
+      hasAudio: otherInfo.audioStreams > 0 && item.beside.sound !== 'off', sound: item.beside.sound, square: squarePixels(otherInfo),
     };
     // The number is for how the split is drawn; change it when that changes.
     recipe.push('beside-4', other, otherFile.size, Math.round(otherFile.mtimeMs), from, to, item.beside.sound);
+    if (otherInfo.squeezed) recipe.push('square-1');
+    if (from > READ_FROM_START && await isInPieces(other)) recipe.push('whole-1');
   } else if (lined && lined.seconds > 0) {
     // The goal's video of the card above. A clip that begins after it is over is shown alone.
     const share = goal.share ?? '1/2';
     beside = {
       source: goal.source, start: lined.from, seconds: lined.seconds, x: goal.x, share,
-      hasAudio: goal.info.audioStreams > 0 && goal.sound !== 'off', sound: goal.sound,
+      hasAudio: goal.info.audioStreams > 0 && goal.sound !== 'off', sound: goal.sound, square: squarePixels(goal.info),
     };
     recipe.push('beside-4', goal.source, goal.file.size, Math.round(goal.file.mtimeMs), lined.from, lined.to, goal.sound, 'shown-1', goal.x);
     // The streamer's share of the screen goes in only when it is not half, so segments made
     // before the setting existed are still good.
     if (share !== '1/2') recipe.push('share-1', share);
+    if (goal.info.squeezed) recipe.push('square-1');
+    if (lined.from > READ_FROM_START && await isInPieces(goal.source)) recipe.push('whole-1');
   }
   // The number is for how a credit is drawn (2: on a plate with an edge and a shadow); change it when that changes.
   if (credit) recipe.push('credit-2');
@@ -297,12 +313,23 @@ async function planVideo(item, resolveVideo, pictures = {}, goal = null) {
     if (drawn) recipe.push('picture-1', createHash('sha256').update(drawn).digest('hex'));
     else picture = null;
   }
-  return { item: { ...item, credit }, source, start, seconds, hasAudio: info.audioStreams > 0, credit, beside, picture, recipe };
+  return { item: { ...item, credit }, source, start, seconds, hasAudio: info.audioStreams > 0, square: squarePixels(info), credit, beside, picture, recipe };
 }
 
 // --- Making a segment -----------------------------------------------------------
 
-async function makeSegment(plan, { name, size, workDir }) {
+/** A video stored in pieces is read from the middle through an ordinary copy (see whole.js); any other is read as it is. */
+async function makeSegment(plan, options) {
+  if (plan.png) return writeSegment(plan, options);
+  const read = (one, work) => withWhole({ source: one.source, start: one.start, end: one.start + (one.seconds ?? 0), dir: options.workDir }, (source) => work({ ...one, source }));
+  return read(plan, (main) => {
+    // A second video that starts near its beginning is read from there, so it needs no copy.
+    if (!main.beside || main.beside.start <= READ_FROM_START) return writeSegment(main, options);
+    return read(main.beside, (beside) => writeSegment({ ...main, beside }, options));
+  });
+}
+
+async function writeSegment(plan, { name, size, workDir }) {
   const { width, height } = size;
   const length = plan.seconds.toFixed(3);
   // Written under another name first, so a run that is stopped half way
@@ -351,7 +378,7 @@ async function makeSegment(plan, { name, size, workDir }) {
   } else {
     const steps = [
       // Fit inside the frame without stretching, and fill the rest with black.
-      `scale=${width}:${height}:force_original_aspect_ratio=decrease`,
+      `${plan.square}scale=${width}:${height}:force_original_aspect_ratio=decrease`,
       `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`,
       'setsar=1',
       `fps=${OUT_FPS}`,
@@ -425,13 +452,13 @@ function besideArgs(plan, { width, height }, after, length, badge = null) {
   const skipSound = fromStart && plan.beside.start > 0 ? `atrim=start=${begin},asetpts=PTS-STARTPTS,` : '';
   const picture = [
     // Both videos are brought to the output frame rate first, as everywhere.
-    `[0:v:0]fps=${OUT_FPS},split=2[whole][part]`,
+    `[0:v:0]fps=${OUT_FPS},${plan.square}split=2[whole][part]`,
     `[whole]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1[full]`,
     // The cropped copy of the main video is only needed while the split lasts.
     `[part]trim=duration=${until},scale=${mainBox}:force_original_aspect_ratio=increase,crop=${mainBox},setsar=1[main]`,
     // The second video fills its half the same way: its middle, at full height. A goal's video
     // shows the part the owner chose for it instead (`x`: 0 the left, 1 the right).
-    `[1:v:0]${skip}fps=${OUT_FPS},scale=${secondBox}:force_original_aspect_ratio=increase,crop=${secondBox}${shown},setsar=1[second]`,
+    `[1:v:0]${skip}fps=${OUT_FPS},${plan.beside.square}scale=${secondBox}:force_original_aspect_ratio=increase,crop=${secondBox}${shown},setsar=1[second]`,
     wide ? '[main][second]hstack=inputs=2[split]' : '[second][main]vstack=inputs=2[split]',
     // The split picture covers the whole one until the second video ends, to the frame.
     badge

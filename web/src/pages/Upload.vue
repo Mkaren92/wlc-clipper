@@ -1,3 +1,8 @@
+<script>
+// Text typed for a video and saved nowhere, kept while another page is looked at.
+let left = null;
+</script>
+
 <script setup>
 // Uploading a finished clip or a generated compilation to one of the owner's own YouTube
 // channels (server/youtube.js). A channel is connected once by signing in on Google's page;
@@ -88,6 +93,7 @@ onMounted(async () => {
   window.addEventListener('beforeunload', warnBeforeLeaving);
   await Promise.all([loadInfo(), loadVideos(), loadCardFont().catch(() => {})]);
   loaded.value = true;
+  await putBackTyped();
   try {
     const [matches, sourceList] = await Promise.all([api.matches(), api.sources()]);
     Object.assign(drawing, { matches, sources: sourceList.sources, pictures: sourceList.pictures ?? {} });
@@ -96,6 +102,7 @@ onMounted(async () => {
   }
 });
 onBeforeUnmount(() => {
+  left = unsaved.value ? { kind: picked.value.kind, name: picked.value.name, clipText: clipText.value, postText: postText.value, title: form.title, description: form.description } : null;
   clearInterval(clock);
   window.removeEventListener('focus', onFocus);
   window.removeEventListener('beforeunload', warnBeforeLeaving);
@@ -175,10 +182,18 @@ function putBack() {
   form.description = picked.value.description ?? '';
 }
 
-async function pickClip(clip) {
-  if (unsaved.value || uploading.value) return;
+/** What was chosen for the video before is not carried to the next one: each starts private, with no publish time. */
+function startAfresh() {
   done.value = null;
   form.again = false;
+  form.timed = false;
+  form.publishLocal = '';
+  form.privacy = 'private';
+  form.madeForKids = false;
+}
+async function pickClip(clip) {
+  if (unsaved.value || uploading.value) return;
+  startAfresh();
   form.title = '';
   form.description = '';
   try {
@@ -193,8 +208,7 @@ async function pickClip(clip) {
 }
 async function pickCompilation(compilation) {
   if (unsaved.value || uploading.value || !compilation.final) return;
-  done.value = null;
-  form.again = false;
+  startAfresh();
   clipText.value = null;
   picked.value = {
     kind: 'compilation', name: compilation.id, label: compilation.name, version: compilation.final.version,
@@ -206,6 +220,19 @@ async function pickCompilation(compilation) {
   const svg = await thumbnailOf(compilation, drawing).catch(() => '');
   // Another video may have been chosen while the pictures were read.
   if (picked.value?.name === compilation.id) thumb.value = svg;
+}
+
+/** Open the video whose text was being typed when this page was left, with that text, unless what it was typed over has changed. */
+async function putBackTyped() {
+  const typed = left;
+  left = null;
+  if (!typed || picked.value) return;
+  kind.value = typed.kind;
+  if (typed.kind === 'clip') await pickClip({ name: typed.name });
+  else await pickCompilation(compilations.value.find((one) => one.id === typed.name) ?? {});
+  if (picked.value?.name !== typed.name || clipText.value !== typed.clipText) return;
+  if (typed.clipText !== null) postText.value = typed.postText;
+  else Object.assign(form, { title: typed.title, description: typed.description });
 }
 
 async function savePost() {
@@ -284,6 +311,7 @@ async function upload() {
   starting.value = true;
   done.value = null;
   error.value = '';
+  let started = '';
   try {
     const video = picked.value;
     // The server uploads a clip with what its post.txt says, so an edit is saved first.
@@ -306,13 +334,15 @@ async function upload() {
       ...(video.kind === 'compilation' || clipText.value === null ? { title: form.title, description: form.description } : {}),
     });
     starting.value = false;
+    started = job.id;
     const result = await track(job);
     done.value = result;
     form.again = false;
     // The text stays in the boxes, so the same video can go to a second channel with it.
     await loadInfo();
   } catch (e) {
-    error.value = e.message;
+    // A stopped upload says so in Activity; what matters here is whether the video may be there.
+    error.value = jobs.list.find((job) => job.id === started)?.note ?? e.message;
   } finally {
     starting.value = false;
   }

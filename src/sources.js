@@ -1,9 +1,9 @@
 // The channels whose videos may be brought in with `fetch`, and where each
 // one stands. Kept in data/sources.json, which is not in the repository.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { keepCopy } from './backup.js';
+import { inTurn, LIST_CHANGED, readList, writeList } from './listFile.js';
 
 /**
  * Only a channel marked `agreed` can be fetched from. Since 2026-11-20 the
@@ -110,23 +110,48 @@ const sourcesFile = (dataDir) => path.join(dataDir, 'sources.json');
 
 /** @returns {Promise<Source[]>} an empty list when none was saved yet */
 export async function readSources(dataDir) {
-  let text;
-  try {
-    text = await readFile(sourcesFile(dataDir), 'utf8');
-  } catch {
-    return [];
-  }
-  return parseSources(JSON.parse(text));
+  const text = await readList(sourcesFile(dataDir));
+  return text === null ? [] : parseSources(JSON.parse(text));
 }
 
-export async function saveSources(dataDir, data) {
+/** Write the list. Only inside a turn on it (`inTurn`). */
+async function write(dataDir, data) {
   const sources = parseSources(data);
-  await mkdir(dataDir, { recursive: true });
   const text = `${JSON.stringify(sources, null, 2)}\n`;
   // The list as it stood is copied first (data/backups/sources), so no write can lose it for good.
   await keepCopy(sourcesFile(dataDir), text, { dataDir, name: 'sources', keep: 40 });
-  await writeFile(sourcesFile(dataDir), text);
+  await writeList(sourcesFile(dataDir), text);
   return sources;
+}
+
+/**
+ * Save a whole list in place of the one on disk.
+ *
+ * @param {string} dataDir
+ * @param {unknown} data
+ * @param {{ still?: (text: string | null) => boolean }} [options]
+ *   `still`: told the list as it is on disk (null when there is none), right before the write. When
+ *   it says false nothing is written, and this fails with LIST_CHANGED: whoever made the new list
+ *   made it from another one
+ * @returns {Promise<Source[]>}
+ */
+export function saveSources(dataDir, data, { still } = {}) {
+  return inTurn(sourcesFile(dataDir), async () => {
+    if (still && !still(await readList(sourcesFile(dataDir)))) throw new Error(LIST_CHANGED);
+    return write(dataDir, data);
+  });
+}
+
+/**
+ * Change the saved list: `change` is given it as it is on disk and returns the new one. Nothing
+ * else is written to the list in between.
+ *
+ * @param {string} dataDir
+ * @param {(sources: Source[]) => Source[]} change
+ * @returns {Promise<Source[]>} the whole list as saved
+ */
+export function changeSources(dataDir, change) {
+  return inTurn(sourcesFile(dataDir), async () => write(dataDir, change(await readSources(dataDir))));
 }
 
 /**
@@ -140,12 +165,11 @@ export async function saveSources(dataDir, data) {
  * @param {(source: Source) => Source} change
  * @returns {Promise<Source[]>} the whole list as saved
  */
-async function changeSource(dataDir, sourceId, change) {
-  const sources = await readSources(dataDir);
-  const at = sources.findIndex((source) => source.id === sourceId);
-  if (at < 0) throw new Error('No such channel in the saved list.');
-  sources[at] = change(sources[at]);
-  return saveSources(dataDir, sources);
+function changeSource(dataDir, sourceId, change) {
+  return changeSources(dataDir, (sources) => {
+    if (!sources.some((source) => source.id === sourceId)) throw new Error('No such channel in the saved list.');
+    return sources.map((source) => (source.id === sourceId ? change(source) : source));
+  });
 }
 
 /** Set the clubs one saved channel supports. */
@@ -159,10 +183,11 @@ export function setSourceFavourite(dataDir, sourceId, favourite) {
 }
 
 /** Take one channel out of the saved list. */
-export async function removeSource(dataDir, sourceId) {
-  const sources = await readSources(dataDir);
-  if (!sources.some((source) => source.id === sourceId)) throw new Error('No such channel in the saved list.');
-  return saveSources(dataDir, sources.filter((source) => source.id !== sourceId));
+export function removeSource(dataDir, sourceId) {
+  return changeSources(dataDir, (sources) => {
+    if (!sources.some((source) => source.id === sourceId)) throw new Error('No such channel in the saved list.');
+    return sources.filter((source) => source.id !== sourceId);
+  });
 }
 
 /** Channel links for the credits of a compilation, by name in lower case. Agreed channels only. */

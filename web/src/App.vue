@@ -13,6 +13,7 @@ import MyData from './pages/MyData.vue';
 import Sources from './pages/Sources.vue';
 import Upload from './pages/Upload.vue';
 import { clock, fileSize } from './format.js';
+import { drafts } from './drafts.js';
 import { describe, isActive, jobs, refresh as refreshJobs, visibleJobs } from './jobs.js';
 import { liveCount, stopWatchingLive, watchLive } from './live.js';
 import { stopWatchingSync, sync, syncNeedsALook, watchSync } from './sync.js';
@@ -193,7 +194,9 @@ async function openClip(name) {
 }
 
 // A job that finishes may have made or changed a clip, so the lists are read again.
-watch(() => jobs.list.filter((job) => !isActive(job)).length, refresh);
+// The time of the newest finish, not how many have finished: the server remembers the last 50 jobs,
+// so after a busy evening that count stands still and new clips would no longer appear here.
+watch(() => jobs.list.reduce((newest, job) => Math.max(newest, job.finishedAt ?? 0), 0), refresh);
 
 // Stopping a job that is waiting or running. The list is read again at once, so the result shows.
 const stopping = ref([]);
@@ -211,15 +214,24 @@ async function stopJob(job) {
 // Where a finished job's notice leads.
 function openJob(job) {
   jobs.dismissed.push(job.id);
-  if (job.kind === 'compile' || job.kind === 'titles') return go('compilations');
-  if (job.kind === 'combine') return go('combine');
+  if (job.kind === 'compile' || job.kind === 'combine') {
+    const where = job.kind === 'compile' ? 'compilations' : 'combine';
+    if (job.about) drafts[where].wanted.value = job.about;
+    return go(where);
+  }
+  if (job.kind === 'titles') return go('compilations');
   if (job.kind === 'upload') return go('upload');
   if (job.kind === 'pictures' || job.kind === 'channel') return go('sources');
   if (job.kind === 'fetch') return openVideo(job.result.name);
   if (job.kind === 'mark-clip') return openVideo(job.result.name);
   if (job.kind === 'mark-window') return go('download');
+  if (job.kind === 'chat-clips') {
+    const first = job.result.clips.find((clip) => clip.name);
+    return first ? openVideo(first.name) : go('download');
+  }
   go('clips');
-  if (job.kind === 'suggest' || job.kind === 'chat' || job.kind === 'chat-check') view.value = { kind: 'video', name: job.label };
+  // Their label is the video they were about.
+  if (['suggest', 'chat', 'chat-check', 'hook', 'transcript'].includes(job.kind)) view.value = { kind: 'video', name: job.label };
   else if (job.kind === 'part') view.value = { kind: 'part', name: job.result.name };
   else openClip(job.kind === 'cut' ? job.result.clip : job.label);
 }
@@ -229,7 +241,8 @@ onMounted(async () => {
   watchLive();
   watchSync();
   await refresh();
-  view.value = firstVideo();
+  // Something may have been opened while the lists were read.
+  if (view.value.kind === 'none') view.value = firstVideo();
 });
 </script>
 
@@ -250,6 +263,8 @@ onMounted(async () => {
           <!-- How many of the channels are live right now, on whichever page you are. -->
           <span v-if="p.id === 'sources' && liveCount() > 0" class="chip bad on-air">{{ liveCount() }} live</span>
           <!-- Syncing needs a look: it is failing, or two PCs changed the same thing. -->
+          <!-- Something changed there is not saved yet. It stays until it is saved or the tab is closed. -->
+          <span v-if="page !== p.id && drafts[p.id]?.waiting()" class="chip warn on-air">not saved</span>
           <span v-if="p.id === 'data' && syncNeedsALook()" class="chip warn on-air">check sync</span>
           <span v-else-if="p.id === 'data' && sync.connected && sync.state === 'offline'" class="chip on-air">offline</span>
         </button>
@@ -271,7 +286,7 @@ onMounted(async () => {
             </span>
             <span v-else class="buttons">
               <button v-if="job.status === 'done'" class="small primary" @click="openJob(job)">
-                {{ ['suggest', 'chat', 'chat-check'].includes(job.kind) ? 'Show' : 'Open' }}
+                {{ ['suggest', 'chat', 'chat-check', 'hook'].includes(job.kind) ? 'Show' : 'Open' }}
               </button>
               <button class="small" @click="jobs.dismissed.push(job.id)">Close</button>
             </span>

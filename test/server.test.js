@@ -440,7 +440,7 @@ describe('compilations', () => {
     // Once the credited channel has a picture, Generate hands it to the engine: the
     // clip credited to that channel is made again with it, and the other is reused.
     await api('/api/sources', { method: 'PUT', body: [{ id: 'ana', name: 'Ana', url: 'https://www.youtube.com/@agreed' }] });
-    expect((await finished((await api('/api/sources/pictures', { method: 'POST' })).data.id)).result).toEqual({ fetched: ['Ana'], failed: [] });
+    expect((await finished((await api('/api/sources/pictures', { method: 'POST' })).data.id)).result).toEqual({ fetched: ['Ana'], failed: [], uncounted: [] });
     const again = await finished((await api('/api/compilations/goal-reactions/generate', { method: 'POST' })).data.id);
     expect(again).toMatchObject({ status: 'done' });
     expect(again.result.items.map((item) => item.reused)).toEqual([false, true]);
@@ -635,7 +635,7 @@ describe('sources and fetching', () => {
 
     // Sync on a row with only an address: the name and the picture come from YouTube, and the channel is saved.
     const synced = await api('/api/sources/sync', { method: 'POST', body: { id: 'snew', url: 'https://www.youtube.com/@agreed', name: '', status: 'declined', note: 'ignored' } });
-    expect(await finished(synced.data.id)).toMatchObject({ status: 'done', kind: 'channel', result: { source: { id: 'snew', name: 'Agreed Channel', status: 'agreed', note: '' }, named: true, picture: true } });
+    expect(await finished(synced.data.id)).toMatchObject({ status: 'done', kind: 'channel', result: { source: { id: 'snew', name: 'Agreed Channel', status: 'agreed', note: '' }, named: true, picture: true, subscribers: 18000 } });
     const listed = (await api('/api/sources')).data;
     expect([listed.sources.map((one) => one.name), Object.keys(listed.pictures)]).toEqual([['Agreed Channel'], ['snew']]);
     const refused = await api('/api/sources/sync', { method: 'POST', body: { id: 'other', url: 'https://example.com/@x' } });
@@ -805,7 +805,7 @@ describe('AI suggestions', () => {
     const started = await api('/api/suggest-hook', { method: 'POST', body: { video: 'game.mp4', start: '0:00', end: 3 } });
     expect(started.status).toBe(202);
     // The stand-in AI answers in the moments' shape, so no hook comes back, and nothing breaks.
-    expect(await finished(started.data.id)).toMatchObject({ status: 'done', kind: 'hook', result: { hooks: [] } });
+    expect(await finished(started.data.id)).toMatchObject({ status: 'done', kind: 'hook', result: { hooks: [], start: 0, end: 3 } });
   }, 60_000);
 
   it('takes event terms and guidance, refuses terms it cannot read, and asks again when nothing usable was kept', async () => {
@@ -866,7 +866,7 @@ describe('chat for suggested moments', () => {
     expect((await api('/api/chat/game.mp4/check', { method: 'POST', body: { candidates: [{ start: 0, end: 3, label: 'Goal' }], terms: [{ label: 'Goal' }] } })).status).toBe(400);
     const checked = await finished((await api('/api/chat/game.mp4/check', { method: 'POST', body: { candidates: [{ start: 0, end: 3, label: 'Goal' }], terms: [{ label: 'Goal', terms: ['goal'] }] } })).data.id);
     // The stand-in AI answers in another shape, so the keyword result is kept and nothing breaks.
-    expect(checked).toMatchObject({ status: 'done', kind: 'chat-check', result: { error: null, results: [{ ai: null, needsReview: false }] } });
+    expect(checked).toMatchObject({ status: 'done', kind: 'chat-check', result: { error: null, results: [{ ai: null, needsReview: false }], windows: [{ start: 0, end: 3 }] } });
     await api('/api/chat/game.mp4', { method: 'DELETE' });
     await api('/api/sources/a', { method: 'DELETE' });
   }, 60_000);

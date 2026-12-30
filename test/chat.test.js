@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { PRESETS } from '../src/chat/presets.js';
-import { activitySeries, detectSpikes, windowActivity } from '../src/chat/spikes.js';
+import { activitySeries, detectSpikes, greetingSeconds, windowActivity } from '../src/chat/spikes.js';
 import { compileTerms, matchedLabels, matchTerms, normalizeText, parseTermGroups, tokenize } from '../src/chat/terms.js';
 
 const football = PRESETS.football.groups;
@@ -152,6 +152,28 @@ describe('detectSpikes', () => {
     const messages = [...background(600), ...burst(300, 20), { t: -3, author: 'x', text: 'early' }, { t: 900, author: 'x', text: 'late' }];
     const sorted = detectSpikes(messages, { duration: 600 });
     expect(detectSpikes([...messages].reverse(), { duration: 600 })).toEqual(sorted);
+  });
+});
+
+describe('a part from the middle of a stream', () => {
+  // A chat of 12 messages in every 5 s, and 60 more from 60 people at `at`.
+  const busy = (at, seconds = 90) => [
+    ...Array.from({ length: Math.floor(seconds / 5) * 12 }, (_, i) => ({ t: (i * 5) / 12, author: `u${i % 30}`, text: 'hello' })),
+    ...Array.from({ length: 60 }, (_, i) => ({ t: at + (i % 8) / 2, author: `v${i}`, text: 'GOAL' })),
+  ];
+
+  it('leaves out only what is left of the stream\'s greetings', () => {
+    expect([greetingSeconds(0), greetingSeconds(40), greetingSeconds(120), greetingSeconds(5000), greetingSeconds(undefined)]).toEqual([120, 80, 0, 0, 120]);
+  });
+
+  it('finds a burst in its first two minutes, and takes nothing else there for one', () => {
+    const found = detectSpikes(busy(30), { duration: 90, ignoreFirstSeconds: greetingSeconds(3000) });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ eventStart: 30 });
+    // A busy chat with no burst has none, though its first bucket has nothing before it.
+    expect(detectSpikes(busy(30).filter((m) => m.text !== 'GOAL'), { duration: 90, ignoreFirstSeconds: 0 })).toEqual([]);
+    // The start of a stream is still left out.
+    expect(detectSpikes(busy(30), { duration: 90 })).toEqual([]);
   });
 });
 

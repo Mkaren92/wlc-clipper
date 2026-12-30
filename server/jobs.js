@@ -12,6 +12,7 @@ import { STOPPED, withStop } from '../src/run.js';
  * @property {string} id
  * @property {string} kind      'cut' or 'render'
  * @property {string} label     shown to the person waiting
+ * @property {string | null} about   the id of what it works on, where two can have the same label
  * @property {'queued' | 'running' | 'done' | 'failed' | 'stopped'} status
  * @property {string | null} step      the slow step in progress
  * @property {unknown} detail          more about the step, such as the state of each item
@@ -29,6 +30,8 @@ export function createJobs() {
   const jobs = new Map();
   /** How to stop each job that has not finished: job id -> its controller. */
   const stoppers = new Map();
+  // Ids are not used twice, also not after a restart: a page left open remembers jobs by their id.
+  const started = Date.now().toString(36);
   let nextId = 1;
   let queue = Promise.resolve();
 
@@ -36,12 +39,13 @@ export function createJobs() {
    * @param {string} kind
    * @param {string} label
    * @param {(onStep: (step: string, detail?: unknown) => void) => Promise<unknown>} work
+   * @param {string | null} [about]
    * @returns {Job}
    */
-  function add(kind, label, work) {
+  function add(kind, label, work, about = null) {
     /** @type {Job} */
     const job = {
-      id: String(nextId++), kind, label, status: 'queued', step: null, detail: null, error: null, result: null,
+      id: `${started}-${nextId++}`, kind, label, about, status: 'queued', step: null, detail: null, error: null, result: null,
       createdAt: Date.now(), startedAt: null, finishedAt: null,
     };
     jobs.set(job.id, job);

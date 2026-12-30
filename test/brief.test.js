@@ -1,6 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { containsTerm, runChecks } from '../src/brief/check.js';
+import { buildAss } from '../src/captions/ass.js';
 import { buildHashtags, buildPostText, parsePostText } from '../src/brief/postText.js';
 import { applyReplacements } from '../src/brief/replacements.js';
 import { loadBrief, parseBrief } from '../src/brief/schema.js';
@@ -173,9 +174,34 @@ describe('runChecks', () => {
 
   it('checks an on-screen disclosure against the subtitle file', () => {
     const brief = withBrief({ disclosure: { mode: 'onscreen', text: 'Sponsored by ForgeGUI' } });
-    expect(check({ ...brief, subtitleFile: 'Dialogue: ...,{\\q0}Sponsored by ForgeGUI' }).Disclosure.pass).toBe(true);
-    expect(check({ ...brief, subtitleFile: 'Dialogue: ...,HELLO' }).Disclosure.pass).toBe(false);
+    const file = (options) => buildAss({ layout: 'center', clipSeconds: 10, ...options });
+    expect(check({ ...brief, subtitleFile: file({ disclosure: 'Sponsored by ForgeGUI' }) }).Disclosure.pass).toBe(true);
+    // Drawn smaller, because of one very long word, it is still drawn.
+    const long = `Sponsored by ${'Forge'.repeat(8)}`;
+    expect(check({ ...withBrief({ disclosure: { mode: 'onscreen', text: long } }), subtitleFile: file({ disclosure: long }) }).Disclosure.pass).toBe(true);
+    expect(check({ ...brief, subtitleFile: file({ groups: [{ text: 'HELLO', start: 0, end: 1 }] }) }).Disclosure.pass).toBe(false);
     expect(check({ ...brief, subtitleFile: null }).Disclosure.pass).toBe(false);
+    // "Ad" was found in the word "Shadow" of the file's own header, and in a caption that said it.
+    const short = withBrief({ disclosure: { mode: 'onscreen', text: 'Ad' } });
+    expect(check({ ...short, subtitleFile: file({ groups: [{ text: 'AD', start: 0, end: 1 }], hook: 'So glad' }) }).Disclosure.pass).toBe(false);
+  });
+
+  it('finds a forbidden term in what is said as it would in a text', () => {
+    const said = (text) => text.split(' ').map((word, i) => ({ text: word, start: i, end: i + 0.5 }));
+    const found = (term, text) => check({ ...withBrief({ forbiddenTerms: [term] }), words: said(text) })['Forbidden terms'].detail ?? null;
+    expect(found('stake', "I love Stake's odds")).toBe('"stake" is in the captions at 0:02.00');
+    expect(found('stake', 'go to stake.com now')).toMatch(/at 0:02/);
+    expect(found('free-bet', 'a free-bet for you')).toMatch(/at 0:01/);
+    expect(found("don't do it", 'please don’t do it')).toMatch(/at 0:01/);
+    expect(found('100%', 'it is 100% sure')).toMatch(/at 0:02/);
+    expect(found('free robux', 'get "free," Robux!')).toMatch(/at 0:01/);
+    expect(found('stake', 'he made a mistake again')).toBeNull();
+  });
+
+  it('finds a forbidden term in a hashtag that was added, not in one the brief asks for', () => {
+    const brief = withBrief({ forbiddenTerms: ['gambling', 'roblox'] });
+    expect(check(brief)['Forbidden terms'].pass).toBe(true);
+    expect(check({ ...brief, hashtags: [...base.hashtags, '#gambling'] })['Forbidden terms'].detail).toBe('"gambling" is in the hashtags');
   });
 
   it('fails a disclosure hashtag that was removed from post.txt', () => {

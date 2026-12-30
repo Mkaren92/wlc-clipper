@@ -3,6 +3,7 @@ import path from 'node:path';
 import { checkRange, clipSlug } from './cut.js';
 import { probe } from './probe.js';
 import { run } from './run.js';
+import { withWhole } from './whole.js';
 
 /**
  * Save a part of a video as it is: the chosen time range at the original
@@ -32,12 +33,12 @@ export async function savePart({ source, start, end, outDir = './parts' }) {
   const partial = path.join(dir, `.${name}.partial.mp4`);
 
   try {
-    await run('ffmpeg', [
+    await withWhole({ source: sourcePath, start, end, dir }, (input) => run('ffmpeg', [
       '-hide_banner', '-loglevel', 'error', '-y',
       // Both before -i, so exactly the wanted range is read (see render.js).
       '-ss', start.toFixed(3),
       '-t', (end - start).toFixed(3),
-      '-i', sourcePath,
+      '-i', input,
       '-map', '0:v:0',
       '-map', '0:a?',
       // The picture is encoded again, not copied: copying can only start at
@@ -49,7 +50,7 @@ export async function savePart({ source, start, end, outDir = './parts' }) {
       '-c:a', 'aac', '-b:a', '192k',
       '-movflags', '+faststart',
       partial,
-    ]);
+    ]));
     await rename(partial, file);
   } finally {
     await rm(partial, { force: true });

@@ -5,7 +5,7 @@
 // Text and plain blocks of team colour, with one exception: a card shows a
 // club icon for each team when the owner has added one to the match. Nothing
 // here fetches a picture; an icon is only ever what the owner chose.
-import { CARD_SIZES, goalType, isIcon, minuteLabel, redType } from './config.js';
+import { CARD_SIZES, goalType, isIcon, matchScore, minuteLabel, redType } from './config.js';
 import { fitSize, textWidth } from './measure.js';
 
 /** Name the page and the PNG export give the bundled font. */
@@ -67,12 +67,12 @@ export function movingLogoPicture({ match, card, size }) {
   return [opening(logo.room, logo.room), icon(canvas(size), match, logo.team, { x: logo.room / 2, y: logo.room / 2, size: logo.size }), '</svg>'].join('');
 }
 
-/** The score a match stands at: its full-time card's, else the one after its last goal, else none yet. */
-export function matchScore(match) {
-  const cards = match.cards ?? [];
-  const last = cards.findLast((card) => card.type === 'fulltime') ?? cards.findLast((card) => card.type === 'goal');
-  return last ? { home: last.homeScore ?? 0, away: last.awayScore ?? 0 } : null;
-}
+export { matchScore };
+/** What stands for a club without a logo or a streamer without a picture. A whole character: half of one is drawn as nothing. */
+const firstLetter = (name) => ([...name.trim()][0] ?? '').toUpperCase();
+
+/** How many scorers a full-time card has room for, for each team. */
+export const MAX_SCORERS = 4;
 
 // The one name in a picture, for the blur behind the thumbnail. Cards have none, since several
 // cards can stand in one page; there is only ever one thumbnail.
@@ -160,7 +160,7 @@ export function thumbnail({ match, streamers = [], label: words = THUMBNAIL_LABE
     const drawn = isIcon(match.icons?.[side]) ? icon(c, match, side, { x: xs[i], y: logoY, size: logoSize }) : '';
     const logo = drawn
       ? (edged.includes(side) ? `<g filter="url(#${EDGE}-${side})">${drawn}</g>` : drawn)
-      : `<circle cx="${round(xs[i])}" cy="${round(logoY)}" r="${round(logoSize / 2)}" fill="${inks[i]}"/>${text(names[i].trim().charAt(0), { x: xs[i], y: logoY + logoSize * 0.18, size: logoSize * 0.5, anchor: 'middle', fill: colours[i] })}`;
+      : `<circle cx="${round(xs[i])}" cy="${round(logoY)}" r="${round(logoSize / 2)}" fill="${inks[i]}"/>${text(firstLetter(names[i]), { x: xs[i], y: logoY + logoSize * 0.18, size: logoSize * 0.5, anchor: 'middle', fill: colours[i] })}`;
     return [
       logo,
       text(names[i], { x: xs[i], y: base, size: nameSize, anchor: 'middle', fill: inks[i] }),
@@ -259,7 +259,7 @@ function streamerRows(c, streamers, bottom) {
       const inner = r - (STREAMER.ring + STREAMER.edge) * s;
       const face = isIcon(streamer.picture)
         ? `<image href="${streamer.picture}" x="${round(x - inner)}" y="${round(y - inner)}" width="${round(2 * inner)}" height="${round(2 * inner)}" preserveAspectRatio="xMidYMid meet"/>`
-        : `<circle cx="${round(x)}" cy="${round(y)}" r="${round(inner)}" fill="${PLATE}"/>${text(streamer.name.trim().charAt(0).toUpperCase(), { x, y: y + 0.36 * inner, size: inner, anchor: 'middle', fill: TEXT })}`;
+        : `<circle cx="${round(x)}" cy="${round(y)}" r="${round(inner)}" fill="${PLATE}"/>${text(firstLetter(streamer.name), { x, y: y + 0.36 * inner, size: inner, anchor: 'middle', fill: TEXT })}`;
       return `<circle cx="${round(x)}" cy="${round(y)}" r="${round(r)}" fill="${PLATE}"/><circle cx="${round(x)}" cy="${round(y)}" r="${round(r - STREAMER.edge * s)}" fill="${TEXT}"/>${face}`;
     }).join('');
   }).join('');
@@ -364,7 +364,7 @@ function canvas(size) {
         clubX: [290 * u, 790 * u], clubRoom: 440 * u,
         clubsY: 980 * u, clubIcon: 320 * u, clubNameSize: 52 * u, scoreY: 1480 * u,
         fullTimeClubsY: 640 * u, fullTimeIcon: 340 * u, fullTimeNameSize: 52 * u, fullTimeScoreY: 1150 * u,
-        scorersY: 1290 * u, scorerStep: 62 * u, scorerSize: 42 * u, maxScorers: 4,
+        scorersY: 1290 * u, scorerStep: 62 * u, scorerSize: 42 * u, maxScorers: MAX_SCORERS,
         loneIconY: 1180 * u, loneIcon: 400 * u,
       }
     : {
@@ -375,7 +375,7 @@ function canvas(size) {
         clubX: [400 * u, w - 400 * u], clubRoom: 600 * u,
         clubsY: 745 * u, clubIcon: 270 * u, clubNameSize: 50 * u, scoreY: null,
         fullTimeClubsY: 470 * u, fullTimeIcon: 280 * u, fullTimeNameSize: 54 * u, fullTimeScoreY: null,
-        scorersY: 780 * u, scorerStep: 54 * u, scorerSize: 42 * u, maxScorers: 4,
+        scorersY: 780 * u, scorerStep: 54 * u, scorerSize: 42 * u, maxScorers: MAX_SCORERS,
         loneIconY: 770 * u, loneIcon: 300 * u,
       };
 }
@@ -447,7 +447,7 @@ function icon(c, match, side, { x, y, size }) {
     return `<image href="${picture}" x="${round(x - size / 2)}" y="${round(y - size / 2)}" width="${round(size)}" height="${round(size)}" preserveAspectRatio="xMidYMid meet"/>`;
   }
   const fill = safeColour(match.colours[side]);
-  const letter = teamName(match, side).trim().charAt(0).toUpperCase();
+  const letter = firstLetter(teamName(match, side));
   return [
     `<circle cx="${round(x)}" cy="${round(y)}" r="${round(size / 2)}" fill="${fill}"/>`,
     text(letter, { x, y: y + size * 0.18, size: size * 0.5, anchor: 'middle', fill: readableOn(fill) }),

@@ -9,6 +9,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { COMBINE_SIZES, halves, lineUp, MAIN_SHARES, MAX_ZOOM, rangeOf, shownPart, timing } from '../../../src/combine/layout.js';
 import { api } from '../api.js';
+import { drafts } from '../drafts.js';
 import Icon from '../components/Icon.vue';
 import TrashButton from '../components/TrashButton.vue';
 import { describe, isActive, jobs, track } from '../jobs.js';
@@ -26,19 +27,18 @@ const SOUND_NAMES = {
 const PREVIEW_VOLUME = { low: 0.35, even: 1, off: 0 };
 
 const combinations = ref([]);
-const current = ref(null); // the combination being edited: a copy, saved with Save or when making the video
+// The combination being edited: a copy, saved with Save or when making the video. What is changed and
+// not saved yet is kept when another one or another page is opened (drafts.js).
+const { current, unsaved, kept } = drafts.combine;
 const library = reactive({ in: [], parts: [], clips: [] });
 const info = reactive({}); // "folder/name" -> { width, height, duration }, or null when the file cannot be read
 const error = ref('');
 const note = ref('');
 const confirming = ref('');
-const savedText = ref('');
 const playError = reactive({ left: '', right: '' });
 
 const key = (video) => `${video.library}/${video.name}`;
-const copy = (value) => JSON.parse(JSON.stringify(value));
 const draft = ({ result: _result, ...settings }) => JSON.stringify(settings);
-const unsaved = computed(() => current.value !== null && draft(current.value) !== savedText.value);
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(1).padStart(4, '0')}`;
 // A sync mark is shown to the hundredth: a frame of the result is a thirtieth of a second.
 const clockFine = (seconds) => `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, '0')}`;
@@ -58,20 +58,24 @@ async function load() {
 }
 onMounted(async () => {
   await load();
-  if (combinations.value.length > 0) open(combinations.value[0]);
+  const one = drafts.combine.pick(combinations.value);
+  if (one) open(one);
+});
+// "Open" in the side column, pressed while this page is open already.
+watch(drafts.combine.wanted, (id) => {
+  if (id && combinations.value.length > 0) load().then(() => openById(id)).then(() => (drafts.combine.wanted.value = ''));
 });
 
 const openById = (id) => {
   const saved = combinations.value.find((one) => one.id === id);
   if (saved) open(saved);
 };
-const status = (saved) => (!saved.result ? 'not made yet' : saved.result.changedSince ? 'changed since it was made' : 'made');
+const status = (saved) => (kept[saved.id] ? 'changes not saved' : !saved.result ? 'not made yet' : saved.result.changedSince ? 'changed since it was made' : 'made');
 const sideName = (side) => (boxes.value.wide ? (side === 'left' ? 'Left video' : 'Right video') : (side === 'left' ? 'Top video' : 'Bottom video'));
 
 function open(saved) {
   pause();
-  current.value = copy(saved);
-  savedText.value = draft(current.value);
+  drafts.combine.open(saved);
   note.value = '';
   confirming.value = '';
   time.value = 0;
@@ -95,8 +99,8 @@ async function remove(id) {
     const wasOpen = current.value?.id === id;
     if (wasOpen) {
       pause();
-      current.value = null;
     }
+    drafts.combine.remove(id);
     await load();
     // The box at the top always shows one of the combinations, so another is opened in its place.
     if (wasOpen && combinations.value.length > 0) open(combinations.value[0]);
@@ -311,30 +315,40 @@ watch(() => current.value && [current.value.left?.name, current.value.left?.star
 }, { flush: 'post' });
 watch(() => current.value?.sound, setVolumes);
 // Leaving the page stops every video on it.
+let onScreen = true;
 onUnmounted(() => {
+  onScreen = false;
   pause();
   pauseOwn();
 });
 
 // --- Saving and making the video ---------------------------------------------------
 
-const job = computed(() => jobs.list.find((j) => j.kind === 'combine' && isActive(j) && j.label === current.value?.name));
+const job = computed(() => jobs.list.find((j) => j.kind === 'combine' && isActive(j) && j.about === current.value?.id));
 
 async function save() {
   error.value = '';
+  const editing = current.value;
+  editing.name = editing.name.trim();
+  const sent = draft(editing);
   try {
-    const saved = await api.saveCombination(current.value);
+    const saved = await api.saveCombination(editing);
     await load();
     // Only what the server holds is taken back, so the preview does not start over.
-    current.value.result = saved.result;
-    current.value.name = saved.name;
-    savedText.value = draft(current.value);
-    note.value = 'Saved.';
+    note.value = drafts.combine.settle(editing, sent, saved) ? 'Saved as it was when you pressed Save. What you changed since is still here.' : 'Saved.';
     return saved;
   } catch (e) {
     error.value = e.message;
     return null;
   }
+}
+
+/** Put the combination back as it is saved. */
+function discard() {
+  const saved = combinations.value.find((one) => one.id === current.value.id);
+  drafts.combine.close();
+  confirming.value = '';
+  if (saved) open(saved);
 }
 
 async function generate() {
@@ -345,12 +359,12 @@ async function generate() {
   try {
     const started = await api.generateCombination(saved.id);
     await track(started);
-    // The result is on this page already, so the side column need not announce it.
-    jobs.dismissed.push(started.id);
+    // The result is on this page already, so the side column need not announce it, unless the owner has moved on.
+    if (onScreen && current.value?.id === saved.id) jobs.dismissed.push(started.id);
     await load();
     const fresh = combinations.value.find((one) => one.id === saved.id);
     if (fresh && current.value?.id === saved.id) current.value.result = fresh.result;
-    note.value = 'The combined video is ready. It is now in Compilations, under “Add videos”, in the “Combined” list.';
+    if (current.value?.id === saved.id) note.value = 'The combined video is ready. It is now in Compilations, under “Add videos”, in the “Combined” list.';
   } catch (e) {
     error.value = e.message;
   }
@@ -552,6 +566,13 @@ async function generate() {
           <span v-else-if="unsaved" class="chip warn">Changes not saved</span>
           <span v-else role="status" class="muted">{{ note || 'Everything is saved.' }}</span>
         </div>
+        <template v-if="unsaved && !job">
+          <button v-if="confirming !== 'discard'" @click="confirming = 'discard'">Discard changes</button>
+          <template v-else>
+            <button class="danger" @click="discard">Discard them</button>
+            <button @click="confirming = ''">Keep them</button>
+          </template>
+        </template>
         <button :disabled="Boolean(job) || !unsaved" @click="save">Save</button>
         <button class="primary" :disabled="Boolean(job) || !plan" @click="generate"><Icon name="film" /> Make the combined video</button>
       </div>

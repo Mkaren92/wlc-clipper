@@ -9,7 +9,7 @@ import { describe, isActive, jobs, track } from '../jobs.js';
 import FramePicker from './FramePicker.vue';
 import Icon from './Icon.vue';
 import MomentFinder from './MomentFinder.vue';
-import { BOTTOM_AREA_TOP, CAM_MAX_HEIGHT, CAM_MIN_HEIGHT, CAPTION_AREA, BLUR_MIN_SIZE, camPanelHeight, facecamGameWindow, MAX_BLURS, fitGameToPanel, gameFit, OUT_HEIGHT, OUT_WIDTH, OVERLAY_DEFAULTS, OVERLAY_POSITIONS, overlayBox, overlayWarnings } from '../../../src/layout.js';
+import { BOTTOM_AREA_TOP, CAPTION_AREA, BLUR_MIN_SIZE, camCropped, camPanelHeight, facecamGameWindow, MAX_BLURS, fitGameToPanel, gameFit, OUT_HEIGHT, OUT_WIDTH, OVERLAY_DEFAULTS, OVERLAY_POSITIONS, overlayBox, overlayWarnings } from '../../../src/layout.js';
 
 const props = defineProps({
   video: { type: String, required: true },
@@ -63,17 +63,21 @@ function changeBlur(i, change) {
   copy[i] = { ...copy[i], ...change };
   blurs.value = copy;
 }
-const inClip = (box) => startSeconds.value !== null && endSeconds.value !== null && box.to > startSeconds.value && box.from < endSeconds.value;
+// The box's seconds inside the clip, as the engine takes them: from the clip's start, in hundredths.
+// Null when nothing of it is left, also when it reaches in by less than a hundredth.
+function insideClip(box) {
+  if (startSeconds.value === null || endSeconds.value === null) return null;
+  const start = Math.round(Math.max(0, box.from - startSeconds.value) * 100) / 100;
+  const end = Math.round((Math.min(box.to, endSeconds.value) - startSeconds.value) * 100) / 100;
+  return end > start ? { start, end } : null;
+}
 function blurProblem(box) {
   if (!(box.to > box.from)) return 'It ends before it starts.';
-  if (startSeconds.value !== null && endSeconds.value !== null && !inClip(box)) return "It is outside the clip's range, so it is left out.";
+  if (startSeconds.value !== null && endSeconds.value !== null && !insideClip(box)) return "It is outside the clip's range, so it is left out.";
   return '';
 }
-// What the engine takes: seconds from the clip's start, cut to the clip.
-const blursToSend = () => blurs.value.filter(inClip).map((box) => ({
-  x: box.x, y: box.y, width: box.width, height: box.height, style: box.style,
-  start: Math.round(Math.max(0, box.from - startSeconds.value) * 100) / 100,
-  end: Math.round((Math.min(box.to, endSeconds.value) - startSeconds.value) * 100) / 100,
+const blursToSend = () => blurs.value.filter(insideClip).map((box) => ({
+  x: box.x, y: box.y, width: box.width, height: box.height, style: box.style, ...insideClip(box),
 }));
 function fitGame() {
   game.value = fitGameToPanel(game.value, camPanelHeight(cam.value));
@@ -89,8 +93,7 @@ function chooseCamShape(aspect) {
 const camPanel = computed(() => {
   if (!cam.value) return null;
   const height = camPanelHeight(cam.value);
-  const fitting = (1080 * cam.value.height) / cam.value.width;
-  return { height, game: OUT_HEIGHT - height, cropped: fitting < CAM_MIN_HEIGHT - 2 ? 'sides' : fitting > CAM_MAX_HEIGHT + 2 ? 'top and bottom' : null };
+  return { height, game: OUT_HEIGHT - height, cropped: camCropped(cam.value) };
 });
 const trim = ref(0);
 const hook = ref('');
@@ -169,9 +172,14 @@ const overlayProblems = computed(() => (overlayShown.value ? overlayWarnings(ove
 const sketch = (top, height) => ({ top: `${(top / OUT_HEIGHT) * 100}%`, height: `${(height / OUT_HEIGHT) * 100}%` });
 
 // --- Hooks from the AI: proposals for the clip being set up, clicked into the hook box ---
-const hookIdeas = ref([]);
+// Kept with the jobs, not on this screen, so they are still here after looking at something else.
+const hookAnswer = computed(() => jobs.hooks[props.video] ?? null);
+const hookIdeas = computed(() => hookAnswer.value?.hooks ?? []);
 const hookError = ref('');
-const hookUsed = ref(null); // { loud, chat }: what the last request carried besides the words
+const hookUsed = computed(() => hookAnswer.value?.used ?? null); // { loud, chat }: what the last request carried besides the words
+// The range they were written for, when the form has moved on to another one.
+const hookRange = computed(() => (hookAnswer.value && (hookAnswer.value.start !== startSeconds.value || hookAnswer.value.end !== endSeconds.value)
+  ? `${clock(hookAnswer.value.start)}–${clock(hookAnswer.value.end)}` : ''));
 // Off unless ticked: counts of chat's reactions in the range are sent, never its messages.
 const hookChat = ref(false);
 // Who the hooks are about: the sources list's name, else the channel tag without its "@".
@@ -179,8 +187,7 @@ const streamerName = computed(() => sourceName.value || tag.value.trim().replace
 const hookJob = computed(() => jobs.list.find((job) => job.kind === 'hook' && isActive(job) && job.label === props.video));
 async function suggestHook() {
   hookError.value = '';
-  hookIdeas.value = [];
-  hookUsed.value = null;
+  delete jobs.hooks[props.video];
   try {
     const started = await api.suggestHook({
       video: props.video, start: start.value, end: end.value, brief: brief.value, lang: lang.value,
@@ -189,13 +196,15 @@ async function suggestHook() {
     // The answer is shown here, beside the box; the side column need not announce it as well.
     jobs.dismissed.push(started.id);
     const result = await track(started);
-    hookIdeas.value = result.hooks;
-    hookUsed.value = result.used ?? null;
-    if (hookIdeas.value.length === 0) hookError.value = 'No usable hook came back. Try again.';
+    if (result.hooks.length === 0) hookError.value = 'No usable hook came back. Try again.';
   } catch (error) {
     hookError.value = error.message;
   }
 }
+// Leaving while hooks are being written: the side column then says when they are ready.
+onUnmounted(() => {
+  if (hookJob.value) jobs.dismissed = jobs.dismissed.filter((id) => id !== hookJob.value.id);
+});
 
 // The list itself is in MomentFinder.vue (transcript, chat or both). The marks above the
 // timeline follow what that list shows.
@@ -220,8 +229,8 @@ function useMoment(moment) {
   start.value = String(moment.start);
   end.value = String(moment.end);
   hook.value = moment.hook ?? '';
-  title.value = moment.title;
-  description.value = moment.description;
+  title.value = moment.title ?? '';
+  description.value = moment.description ?? '';
   seek(moment.start);
 }
 
@@ -350,7 +359,8 @@ const percent = (t) => `${(Math.min(Math.max(t ?? 0, 0), duration.value || 1) / 
 // Keys for the player. They are ignored while a box, a list or a slider has
 // the keyboard, so typing a title never moves the video. On a button or a
 // link only Space and Enter are left alone, because those press it: after
-// choosing a video or pressing Play, a button is where the keyboard is.
+// choosing a video or pressing Play, a button is where the keyboard is. The
+// heading of a section that opens (SUMMARY) is pressed by them as well.
 // Keys are told apart by their place on the keyboard, not by the letter they
 // type, so they work the same on a keyboard set to another alphabet.
 const KEYS = [
@@ -362,7 +372,7 @@ function onKey(event) {
   const target = event.target;
   if (target instanceof HTMLElement) {
     if (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-    if (['BUTTON', 'A'].includes(target.tagName) && ['Space', 'Enter', 'NumpadEnter'].includes(event.code)) return;
+    if (['BUTTON', 'A', 'SUMMARY'].includes(target.tagName) && ['Space', 'Enter', 'NumpadEnter'].includes(event.code)) return;
   }
   const step = event.shiftKey ? 0.1 : 1;
   const action = {
@@ -692,7 +702,7 @@ async function cut() {
           <p v-if="hookError" class="error" role="alert">{{ hookError }}</p>
           <label class="check"><input v-model="hookChat" type="checkbox" /> Let “Suggest” use chat's reactions to this range</label>
           <p v-if="hookUsed" class="hint" role="status">
-            Based on the words<template v-if="hookUsed.loud">, {{ hookUsed.loud }} loud {{ hookUsed.loud === 1 ? 'moment' : 'moments' }} in the voice</template><template v-if="hookUsed.chat">, {{ hookUsed.chat }} chat {{ hookUsed.chat === 1 ? 'reaction' : 'reactions' }}</template><template v-else-if="hookChat"> (no chat reactions: this video has no chat kept, or none in this range)</template><template v-if="streamerName"> · about {{ streamerName }}</template>.
+            <template v-if="hookRange">Written for {{ hookRange }}, not the range set now. </template>Based on the words<template v-if="hookUsed.loud">, {{ hookUsed.loud }} loud {{ hookUsed.loud === 1 ? 'moment' : 'moments' }} in the voice</template><template v-if="hookUsed.chat">, {{ hookUsed.chat }} chat {{ hookUsed.chat === 1 ? 'reaction' : 'reactions' }}</template><template v-else-if="hookChat"> (no chat reactions: this video has no chat kept, or none in this range)</template><template v-if="streamerName"> · about {{ streamerName }}</template>.
           </p>
           <p class="hint">
             A hook time of 0 keeps the hook for the whole clip. “Suggest” sends to {{ ai?.service ?? 'the AI' }} the words spoken in this range,

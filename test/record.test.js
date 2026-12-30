@@ -83,7 +83,7 @@ describe('what YouTube says about a live stream, checked', () => {
 describe('recording live streams', () => {
   let folders = 0;
   /** A recorder over made-up streams: `streams[id]` is what YouTube says about it. */
-  function standIns(streams, { free = 50e9 } = {}) {
+  function standIns(streams, { free = 50e9, retryWaits = [0.05, 0.05] } = {}) {
     const dir = path.join(root, `recordings${++folders}`);
     // `offset` moves the recorder's clock on, as a PC that slept finds it moved on when it wakes.
     // `held`: how many seconds of the stream a recording's file holds, as measuring it would say.
@@ -118,7 +118,7 @@ describe('recording live streams', () => {
         });
       });
     };
-    const recorder = createRecorder({ dir, sources: async () => sources, downloader, record: (job) => record(job), freeSpace: async () => state.free, every: 20, stalled: 60_000, retryWaits: [0.05, 0.05], now: () => Date.now() + state.offset,
+    const recorder = createRecorder({ dir, sources: async () => sources, downloader, record: (job) => record(job), freeSpace: async () => state.free, every: 20, stalled: 60_000, retryWaits, now: () => Date.now() + state.offset,
       measure: async () => {
         if (state.held === null) throw new Error('The recording could not be read yet.');
         return state.held;
@@ -385,6 +385,100 @@ describe('recording live streams', () => {
     expect(await until(async () => (await recorder.list()).find((one) => one.id === second.id && one.why === 'failed'))).toMatchObject({ status: 'ended' });
     expect(state.asked.filter((id) => id === B)).toHaveLength(1 + 3); // once to start, then at once and after each of the two waits
     expect(recorder.count()).toBe(0);
+  });
+
+  it('goes on from where the old file ends, however far behind it was and however long YouTube took to answer', async () => {
+    const { dir, state, recorder } = standIns({ [A]: {} });
+    const first = await recorder.start({ url: link(A) });
+    await until(() => state.ends.get(first.id));
+    // 300 s after it began the file holds 250 of the stream: it is 50 behind when its connection drops.
+    state.offset = 300_000;
+    state.held = 250;
+    await appendFile(path.join(dir, `${first.id}.ts`), 'more');
+    await until(async () => (await recorder.list())[0].behind >= 50);
+    state.down = true;
+    state.ends.get(first.id).fail();
+    await until(() => state.asked.length >= 2);
+    // YouTube answers again two minutes later.
+    state.offset += 120_000;
+    state.down = false;
+    const all = await until(async () => {
+      const list = await recorder.list();
+      return list.length === 2 ? list : null;
+    });
+    // 50 behind, 120 waited and 30 to begin in: with less there is a hole between the two files.
+    expect(state.backs[1]).toBeGreaterThanOrEqual(200);
+    expect(state.backs[1]).toBeLessThanOrEqual(206);
+    recorder.stop(all.find((one) => one.status === 'recording').id);
+    await until(() => recorder.count() === 0);
+  });
+
+  it('can be stopped while it waits to go on, and then does not', async () => {
+    const { dir, state, recorder } = standIns({ [A]: {} });
+    const first = await recorder.start({ url: link(A) });
+    await until(() => state.ends.get(first.id));
+    state.down = true;
+    state.ends.get(first.id).end();
+    await until(async () => (await recorder.list())[0].why === 'retrying');
+    expect(recorder.stop(first.id)).toBe(true);
+    expect((await recorder.list())[0]).toMatchObject({ status: 'ended', why: 'stopped' });
+    state.down = false;
+    await new Promise((resolve) => setTimeout(resolve, 200)); // longer than both waits
+    expect(recorder.count()).toBe(0);
+    expect((await recorder.list()).map((one) => one.why)).toEqual(['stopped']);
+    expect(JSON.parse(await readFile(path.join(dir, `${first.id}.json`), 'utf8')).why).toBe('stopped');
+    expect(recorder.stop(first.id)).toBe(false);
+  });
+
+  it('does not write the note of a recording removed while it waited to go on', async () => {
+    const { dir, state, recorder } = standIns({ [A]: {} }, { retryWaits: [0.05, 0.05, 0.6, 1.5, 1.5] });
+    const first = await recorder.start({ url: link(A) });
+    await until(() => state.ends.get(first.id));
+    state.down = true;
+    state.ends.get(first.id).end();
+    await until(async () => (await recorder.list())[0].why === 'retrying');
+    await until(async () => JSON.parse(await readFile(path.join(dir, `${first.id}.json`), 'utf8')).why === 'retrying');
+    await new Promise((resolve) => setTimeout(resolve, 1000)); // a file is named by its second
+    await recorder.remove(first.id);
+    state.down = false;
+    // The stream goes on in a new file all the same; the removed one does not come back as an empty row.
+    const list = await until(async () => {
+      const all = await recorder.list();
+      return all.some((one) => one.status === 'recording') ? all : null;
+    });
+    recorder.stop(list.find((one) => one.status === 'recording').id);
+    await until(() => recorder.count() === 0);
+    expect((await recorder.list()).map((one) => one.id)).not.toContain(first.id);
+    expect((await readdir(dir)).filter((name) => name.startsWith(`${first.id}.`))).toEqual([]);
+  });
+
+  it('takes Record pressed for a stream that waits to go on as its going on', async () => {
+    const { state, recorder } = standIns({ [A]: {} }, { retryWaits: [0.05, 0.05, 30] });
+    const first = await recorder.start({ url: link(A) });
+    await until(() => state.ends.get(first.id));
+    state.down = true;
+    state.ends.get(first.id).end();
+    await until(() => state.asked.length >= 4); // asked after the short waits; the next is far off
+    state.offset += 60_000;
+    state.down = false;
+    const second = await recorder.start({ url: link(A) });
+    expect(second.status).toBe('recording');
+    expect((await recorder.list()).find((one) => one.id === first.id)).toMatchObject({ why: 'restarted' });
+    expect(state.backs[1]).toBeGreaterThanOrEqual(90);
+    recorder.stop(second.id);
+    await until(() => recorder.count() === 0);
+  });
+
+  it('says of a recording that waited to go on when the dashboard was closed that it was closed', async () => {
+    const { dir, state, recorder } = standIns({ [A]: {} });
+    const first = await recorder.start({ url: link(A) });
+    await until(() => state.ends.get(first.id));
+    state.down = true;
+    state.ends.get(first.id).end();
+    await until(async () => JSON.parse(await readFile(path.join(dir, `${first.id}.json`), 'utf8')).why === 'retrying');
+    const later = createRecorder({ dir, sources: async () => sources, downloader: { isInstalled: async () => true } });
+    expect(await later.list()).toMatchObject([{ id: first.id, status: 'ended', why: 'closed' }]);
+    await recorder.stopAll();
   });
 
   it('gives a stream up when its recording ends at once three times in a row', async () => {

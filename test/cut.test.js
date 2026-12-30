@@ -4,8 +4,9 @@ import { mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promi
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { checkClip, checkRange, clipSlug, cut, localIsoTime, rerender } from '../src/cut.js';
+import { checkClip, checkRange, clipSlug, cut, localIsoTime, readClip, recheck, rerender, savePostText, saveTranscript } from '../src/cut.js';
 import { probe } from '../src/probe.js';
+import { extractAudio } from '../src/render.js';
 import { run } from '../src/run.js';
 
 let dir;
@@ -393,6 +394,48 @@ describe('captions and hook', () => {
     expect(await beep(muffled)).toBeGreaterThan(-10);
   }, 480_000);
 
+  it('keeps the sound muffled where a swear word was taken out of the captions, and not where it was corrected', async () => {
+    const said = { ...fakeTranscriber, transcribe: async () => ({ language: 'en', words: [{ text: 'oh', start: 0.2, end: 0.4 }, { text: 'fuck', start: 1.0, end: 1.1 }] }) };
+    const { clipDir } = await cut({ source, start: 1, end: 3, transcriber: said, outDir: path.join(dir, 'out-muffle-removed'), toolVersion: 'test' });
+    const file = path.join(clipDir, 'clip.mp4');
+    const beep = () => levelBetween(file, SIGNAL_AT - 1 + 0.03, 0.05);
+    const { transcript } = await readClip(clipDir);
+    await saveTranscript(clipDir, { ...transcript, words: transcript.words.slice(0, 1) });
+    const again = await rerender(clipDir);
+    expect(again.meta.output).toMatchObject({ muffled: 1, captionGroups: 1 });
+    expect(await beep()).toBeLessThan(-35);
+    expect(await readFile(path.join(clipDir, 'work', 'captions.ass'), 'utf8')).not.toMatch(/F\*?U?CK/);
+    // Saving something else later keeps it.
+    const later = (await readClip(clipDir)).transcript;
+    await saveTranscript(clipDir, { ...later, words: [{ ...later.words[0], text: 'Oh!' }] });
+    expect((await readClip(clipDir)).transcript.removed).toEqual([{ text: 'fuck', start: 1.0, end: 1.1 }]);
+    // Put back as another word, a mistake of the recogniser, it is heard again.
+    await saveTranscript(clipDir, { ...later, words: [...later.words, { text: 'duck', start: 1.0, end: 1.1 }] });
+    expect((await readClip(clipDir)).transcript.removed).toBeUndefined();
+    expect((await rerender(clipDir)).meta.output.muffled).toBe(0);
+    expect(await beep()).toBeGreaterThan(-10);
+  }, 120_000);
+
+  it('times words right when the sound of the video begins late or has a gap', async () => {
+    // Beeps at 2 and 5 s; the sound begins at 1 s and there is none stored from 3 to 4 s.
+    const gaps = path.join(dir, 'gaps.mkv');
+    await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=320x180:r=30', '-f', 'lavfi', '-i', "aevalsrc='if(between(t,2,2.1)+between(t,5,5.1),sin(2*PI*1000*t),0)':s=48000",
+      '-t', '7', '-af', "aselect='gte(t,1)*not(between(t,3,4))'", '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'pcm_s16le', gaps]);
+    const wav = await extractAudio({ source: gaps, start: 0, seconds: 7, workDir: dir });
+    const { stderr } = await run('ffmpeg', ['-hide_banner', '-i', wav, '-af', 'silencedetect=n=-40dB:d=0.1', '-f', 'null', '-']);
+    const beeps = [...stderr.matchAll(/silence_end: ([\d.]+)/g)].map((found) => Number(found[1]));
+    expect(Math.abs(beeps[0] - 2)).toBeLessThan(0.05);
+    expect(Math.abs(beeps[1] - 5)).toBeLessThan(0.05);
+  }, 30_000);
+
+  it('has a picture from its first frame, wherever the cut begins', async () => {
+    const film = path.join(dir, 'film.mp4');
+    await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24000/1001', '-t', '5', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', film]);
+    const { clipDir } = await cut({ source: film, start: 2.345, end: 3.345, captions: false, outDir: path.join(dir, 'out-first-frame'), toolVersion: 'test' });
+    const { stdout } = await run('ffprobe', ['-v', 'error', '-select_streams', 'v', '-count_frames', '-show_entries', 'stream=start_time,nb_read_frames', '-of', 'csv=p=0', path.join(clipDir, 'clip.mp4')]);
+    expect(stdout.trim()).toBe('0.000000,30');
+  }, 60_000);
+
   it('still shows the hook with captions off', async () => {
     const { clipDir, meta } = await cut({
       source, start: 1, end: 2, hook: 'Watch this', hookSeconds: 0, captions: false,
@@ -549,6 +592,15 @@ describe('briefs', () => {
     await rerender(clipDir);
     expect(await readFile(path.join(clipDir, 'post.txt'), 'utf8')).toBe('A scam? No\n\n#roblox #partner\n');
   }, 120_000);
+
+  it('saves the post text of a clip whose video is missing, and leaves its results as they are', async () => {
+    const { clipDir, checks } = await cut({
+      source, start: 1, end: 2, briefFile: briefs.card, title: 'A title', captions: false, outDir: path.join(dir, 'out-brief-no-video'), toolVersion: 'test',
+    });
+    await rm(path.join(clipDir, 'clip.mp4'));
+    await savePostText(clipDir, 'Another title\n\n#ad');
+    expect(await recheck(clipDir)).toEqual(checks);
+  }, 60_000);
 
   it('stops before making a folder when the brief does not allow the clip', async () => {
     const outDir = path.join(dir, 'out-brief-rejected');

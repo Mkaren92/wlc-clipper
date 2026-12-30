@@ -28,6 +28,10 @@ export const jobs = reactive({
   list: [],
   /** Moments last suggested for each video, by file name. */
   suggestions: {},
+  /** What the AI said of a video's chat moments: file name -> { "start-end": { ai, needsReview } }. */
+  chatChecks: {},
+  /** Hooks last suggested for each video, with the range they were asked for: { hooks, used, start, end }. */
+  hooks: {},
   // What the suggested-moments list shows, per video, for the marks above the timeline.
   momentMarks: {},
   /** Suggestions already sent for cutting, by file name: a list of "start-end" keys. */
@@ -42,7 +46,13 @@ export const jobs = reactive({
 const watched = new Set();
 // Callers waiting for a particular job: id -> { resolve, reject }.
 const waiting = new Map();
+// Finished jobs whose results were already put in the lists above. Done once for each: putting
+// them in again on every look made everything that follows a list run again, about once a second.
+const taken = new Set();
 let timer = null;
+// Looks can overlap (one is due while a job is being started). Only the newest one's answer is
+// used, so an older one that comes back late cannot take a just started job off the list.
+let latest = 0;
 
 export const isActive = (job) => job.status === 'queued' || job.status === 'running';
 
@@ -63,21 +73,39 @@ export function track(job) {
 /** Ask the server what it is doing. Keeps asking while anything is running. */
 export async function refresh() {
   clearTimeout(timer);
+  const mine = ++latest;
+  let list;
   try {
-    jobs.list = await api.jobs();
+    list = await api.jobs();
   } catch {
     // The server may be restarting; try again shortly.
-    timer = setTimeout(refresh, 2000);
+    if (mine === latest) timer = setTimeout(refresh, 2000);
     return;
   }
+  if (mine !== latest) return;
+  jobs.list = list;
   jobs.now = Date.now();
+  // A job someone waits for that the server no longer knows: the dashboard was started again.
+  for (const [id, waiter] of waiting) {
+    if (list.some((job) => job.id === id)) continue;
+    waiting.delete(id);
+    waiter.reject(new Error('The dashboard was started again before this finished. Start it once more.'));
+  }
 
   for (const job of jobs.list) {
     if (isActive(job)) {
       watched.add(job.id);
       continue;
     }
-    if (job.kind === 'suggest' && job.status === 'done') jobs.suggestions[job.label] = job.result.moments;
+    if (job.status === 'done' && !taken.has(job.id)) {
+      taken.add(job.id);
+      if (job.kind === 'suggest') jobs.suggestions[job.label] = job.result.moments;
+      if (job.kind === 'hook') jobs.hooks[job.label] = job.result;
+      if (job.kind === 'chat-check' && !job.result.error) {
+        const checks = (jobs.chatChecks[job.label] ??= {});
+        job.result.windows.forEach((window, i) => (checks[`${window.start}-${window.end}`] = job.result.results[i]));
+      }
+    }
     const waiter = waiting.get(job.id);
     if (waiter) {
       waiting.delete(job.id);
@@ -126,7 +154,7 @@ export function describe(job) {
     const where = job.detail?.streams > 1 ? ` (stream ${job.detail.stream} of ${job.detail.streams})` : '';
     return `${what}: ${which ?? STEP_NAMES[job.step] ?? (job.kind === 'part' || job.kind === 'combine' ? 'encoding' : 'starting')}${where}… ${seconds} s`;
   }
-  if (job.status === 'stopped') return `${what}: stopped.`;
+  if (job.status === 'stopped') return `${what}: stopped.${job.note ? ` ${job.note}` : ''}`;
   if (job.status === 'failed') return `${what} failed. ${job.error}`;
   return {
     cut: `${job.result.clip} is ready.`,

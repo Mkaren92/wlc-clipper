@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runChecks } from './brief/check.js';
 import { buildHashtags, buildPostText, parsePostText } from './brief/postText.js';
@@ -6,7 +6,7 @@ import { applyReplacements } from './brief/replacements.js';
 import { loadBrief } from './brief/schema.js';
 import { buildAss, checkHook, checkTag, cleanOverlayText, HOOK_SECONDS, tagText } from './captions/ass.js';
 import { groupWords } from './captions/group.js';
-import { maskProfanity, swearWindows } from './captions/mask.js';
+import { isSwear, maskProfanity, swearWindows } from './captions/mask.js';
 import { findVoiceLevels, snapToVoice } from './captions/onsets.js';
 import { findPauses, snapToSpeech } from './captions/pauses.js';
 import { buildFilter, camPanelHeight, checkBlurs, OUT_FPS, OUT_HEIGHT, OUT_WIDTH, SUBTITLE_FILE } from './layout.js';
@@ -290,6 +290,10 @@ export async function readClip(clipDir) {
  * Replace a clip's transcript, for example with corrected words. The clip
  * itself changes only when it is rendered again.
  *
+ * A swear word taken out of the captions is still spoken, so its times are kept beside the words
+ * (`removed`) and the sound stays muffled there; until 2026-12-22 clearing the word on the clip
+ * page brought the sound back. A word that was only corrected is not kept.
+ *
  * @param {string} clipDir
  * @param {unknown} transcript
  */
@@ -297,7 +301,14 @@ export async function saveTranscript(clipDir, transcript) {
   const workDir = await findWorkDir(path.resolve(clipDir));
   const meta = await readMeta(workDir);
   if (!meta.captions) throw new Error('This clip has no captions to edit.');
-  await writeJson(path.join(workDir, TRANSCRIPT_FILE), checkTranscript(transcript));
+  const next = checkTranscript(transcript);
+  const before = await readTranscript(workDir).catch(() => ({ words: [] }));
+  const stays = new Set(next.words.map((word) => `${word.start}-${word.end}`));
+  const removed = [...(before.removed ?? []), ...before.words.filter((word) => isSwear(word.text))]
+    .filter((word) => !stays.has(`${word.start}-${word.end}`))
+    .map(({ text, start, end }) => ({ text, start, end }));
+  const { removed: _sent, ...rest } = next;
+  await writeJson(path.join(workDir, TRANSCRIPT_FILE), removed.length > 0 ? { ...rest, removed } : rest);
 }
 
 /**
@@ -332,7 +343,8 @@ export async function removeClip(clipDir) {
 /**
  * Run the clip's own brief on it again and save the result in meta.json,
  * for example after its post text was edited. Does nothing for a clip
- * without a brief.
+ * without a brief, or one that has no clip.mp4 yet (its render failed): the
+ * rules are run when it is rendered.
  *
  * @param {string} clipDir
  * @returns {Promise<CheckResult[]>}
@@ -342,7 +354,9 @@ export async function recheck(clipDir) {
   const workDir = await findWorkDir(dir);
   const meta = await readMeta(workDir);
   if (!meta.brief) return [];
-  meta.checks = await checkAgainst(dir, workDir, meta, meta.brief, await probe(path.join(dir, CLIP_FILE)));
+  const file = path.join(dir, CLIP_FILE);
+  if (!(await stat(file).catch(() => null))) return meta.checks;
+  meta.checks = await checkAgainst(dir, workDir, meta, meta.brief, await probe(file));
   await writeJson(path.join(workDir, META_FILE), meta);
   return meta.checks;
 }
@@ -368,8 +382,9 @@ async function renderClip(clipDir, workDir, meta, info, warnings, onStep) {
 
   let groups = [];
   let words = [];
+  let removed = []; // swear words taken out of the captions: not drawn, still muffled
   if (meta.captions) {
-    ({ words } = await readTranscript(workDir));
+    ({ words, removed = [] } = await readTranscript(workDir));
     groups = groupWords(words, seconds);
     if (groups.length === 0) warnings.push('No speech was found in this range, so the clip has no captions.');
     // Swear words are covered in what is drawn only; the transcript keeps the real words.
@@ -377,7 +392,7 @@ async function renderClip(clipDir, workDir, meta, info, warnings, onStep) {
   }
 
   // The sound is muffled while a swear word is spoken. It needs the word times, so only with captions on.
-  const muffle = meta.muffle ? swearWindows(words, seconds) : [];
+  const muffle = meta.muffle ? swearWindows([...words, ...removed].sort((a, b) => a.start - b.start), seconds) : [];
 
   const shown = onScreenTexts(meta.hook, meta.brief, meta.tag);
   const subtitles = groups.length > 0 || Boolean(shown.hook || shown.disclosure || shown.tag || shown.endCard);

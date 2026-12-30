@@ -61,3 +61,20 @@ export function minuteLabel(minute, added) {
   if (minute === null || minute === undefined || minute === '') return '';
   return `${minute}${added ? `+${added}` : ''}'`;
 }
+
+/**
+ * The score after the goals a match has cards for, or null when it has none. The goal with the most
+ * goals on it is the last one, whatever order the cards were made in; a missed penalty is no goal.
+ */
+export function goalsScore(match) {
+  const goals = (match.cards ?? []).filter((card) => card.type === 'goal' && !goalType(card.goalType).missed);
+  const total = (card) => (card.homeScore ?? 0) + (card.awayScore ?? 0);
+  const last = goals.reduce((most, card) => (most && total(most) > total(card) ? most : card), null);
+  return last ? { home: last.homeScore ?? 0, away: last.awayScore ?? 0 } : null;
+}
+
+/** The score a match stands at: its full-time card's, else the one after its goals, else none yet. */
+export function matchScore(match) {
+  const end = (match.cards ?? []).findLast((card) => card.type === 'fulltime');
+  return end ? { home: end.homeScore ?? 0, away: end.awayScore ?? 0 } : goalsScore(match);
+}

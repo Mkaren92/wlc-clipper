@@ -8,7 +8,7 @@
 // and ranks. So the chat settings change the list at once, with nothing sent anywhere.
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { PRESETS } from '../../../src/chat/presets.js';
-import { activitySeries, detectSpikes, SPIKE_DEFAULTS, windowActivity } from '../../../src/chat/spikes.js';
+import { activitySeries, detectSpikes, greetingSeconds, SPIKE_DEFAULTS, windowActivity } from '../../../src/chat/spikes.js';
 import { parseTermGroups } from '../../../src/chat/terms.js';
 import { enrich, mergeMoments } from '../../../src/moments/merge.js';
 import { api } from '../api.js';
@@ -129,6 +129,7 @@ async function fetchChat() {
   chatError.value = '';
   try {
     await track(await api.fetchChat(props.video, { url: chatUrl.value, offset: Number(chatOffset.value) || 0 }));
+    forgetChecks();
     await loadChat();
   } catch (error) {
     chatError.value = error.message;
@@ -142,6 +143,7 @@ async function importFile(event) {
   chatError.value = '';
   try {
     showChat(await api.importChat(props.video, file.name, await file.text(), Number(chatOffset.value) || 0));
+    forgetChecks();
   } catch (error) {
     chatError.value = error.message;
   }
@@ -155,6 +157,7 @@ async function applyOffset() {
   }
   try {
     showChat(await api.setChatOffset(props.video, offset));
+    forgetChecks();
   } catch (error) {
     chatError.value = error.message;
   }
@@ -164,7 +167,7 @@ async function removeChat() {
   try {
     await api.deleteChat(props.video);
     chatInfo.value = { ...chatInfo.value, chat: null };
-    aiResults.value = {};
+    forgetChecks();
   } catch (error) {
     chatError.value = error.message;
   }
@@ -192,8 +195,11 @@ const usesTranscript = computed(() => source.value !== 'chat');
 const usesChat = computed(() => source.value !== 'transcript' && hasChat.value);
 const chatReason = computed(() => (hasChat.value ? '' : 'Bring in a chat below first: these need a chat replay.'));
 
+// Where in its stream this video begins: the chat's offset, or what a downloaded part's name says.
+const streamSecond = computed(() => Math.max(chatInfo.value?.chat?.offset ?? 0, chatInfo.value?.suggested?.offset ?? 0));
 const chatOptions = computed(() => ({
   duration: duration.value,
+  ignoreFirstSeconds: greetingSeconds(streamSecond.value),
   terms: terms.value,
   termMode: terms.value.length > 0 ? termMode.value : 'off',
   spikeRatio: Number(spikeRatio.value) || SPIKE_DEFAULTS.spikeRatio,
@@ -204,7 +210,10 @@ const chatOptions = computed(() => ({
 const series = computed(() => (hasChat.value && duration.value > 0 ? activitySeries(messages.value, chatOptions.value) : null));
 
 // The AI's verdicts on chat moments, by window. A changed setting gives new windows, which have none yet.
-const aiResults = ref({});
+// Kept with the jobs, so they are still here after leaving this video or reloading the page.
+const aiResults = computed(() => jobs.chatChecks[props.video] ?? {});
+// Another chat, or the same one moved, makes them verdicts on something else.
+const forgetChecks = () => delete jobs.chatChecks[props.video];
 const aiError = ref('');
 const windowKey = (item) => `${item.start}-${item.end}`;
 const chatCandidates = computed(() => {
@@ -235,9 +244,6 @@ async function findMoments() {
         terms: terms.value, guidance: guidance.value, donations: donations.value, lang: props.lang,
       })).then((result) => {
         aiError.value = result.error ?? '';
-        const next = { ...aiResults.value };
-        asked.forEach((candidate, index) => (next[windowKey(candidate)] = result.results[index]));
-        aiResults.value = next;
       }));
     }
     await Promise.all(waits);
@@ -272,25 +278,27 @@ const visible = computed(() => merged.value.filter((item) => {
   if (labelFilter.value !== 'all') return item.label === labelFilter.value || item.labels.transcript === labelFilter.value || item.labels.chat === labelFilter.value;
   return true;
 }));
-// The marks above the cutting screen's timeline follow this list.
-watch(visible, (list) => {
-  jobs.momentMarks[props.video] = list.map((item) => ({ ...shown(item), reason: item.transcript?.reason ?? item.chat?.ai?.description ?? describeChat(item.chat) }));
-}, { immediate: true });
+// What the form is filled with from a moment, with its times as they were edited here.
+function formOf(item) {
+  const { start, end } = shown(item);
+  return {
+    key: `${start}-${end}`, start, end,
+    hook: item.transcript?.hook ?? '',
+    title: item.transcript?.title ?? '',
+    description: item.transcript?.description ?? item.chat?.ai?.description ?? '',
+  };
+}
+// The marks above the cutting screen's timeline follow this list, edited times included. Pressing
+// one fills the form just as "Send to cut" does, so it carries the same things.
+const marks = computed(() => visible.value.map((item) => ({ ...formOf(item), reason: item.transcript?.reason ?? item.chat?.ai?.description ?? describeChat(item.chat) })));
+watch(marks, (list) => (jobs.momentMarks[props.video] = list), { immediate: true });
 
 function describeChat(chat) {
   if (!chat) return '';
   return `Chat burst: ${chat.messageCount} messages, ${chat.peakRatio.toFixed(1)}× the usual rate${chat.topWords.length ? `; ${chat.topWords.slice(0, 3).map((word) => word.word).join(', ')}` : ''}`;
 }
 const keyOfShown = (item) => `${shown(item).start}-${shown(item).end}`;
-function send(item) {
-  const { start, end } = shown(item);
-  emit('use', {
-    key: `${start}-${end}`, start, end,
-    hook: item.transcript?.hook ?? '',
-    title: item.transcript?.title ?? '',
-    description: item.transcript?.description ?? item.chat?.ai?.description ?? '',
-  });
-}
+const send = (item) => emit('use', formOf(item));
 const percentOf = (share) => `${Math.round(share * 100)}%`;
 
 // --- The chart: chat per bucket, its usual level, the bursts, the terms, and the transcript's moments ---

@@ -6,7 +6,7 @@
 //
 // Nothing here reads a file or the network, so the Compilations page uses the
 // same functions to show the text as the engine uses to write description.txt.
-import { goalType, minuteLabel, redType } from '../cards/config.js';
+import { goalType, matchScore, minuteLabel, redType } from '../cards/config.js';
 
 /** The longest title YouTube takes. */
 export const MAX_TITLE = 100;
@@ -248,16 +248,6 @@ export function tagsLength(text) {
   return tags.reduce((sum, tag) => sum + tag.length + (tag.includes(' ') ? 2 : 0), 0) + Math.max(0, tags.length - 1);
 }
 
-/** The match's score: its full-time card's, else its last goal's, else none yet. */
-function finalScore(match) {
-  const cards = match.cards ?? [];
-  // Without a full-time card, the goal with the most goals on it is the last one, whatever order the cards are in.
-  const goals = cards.filter((card) => card.type === 'goal' && !goalType(card.goalType).missed);
-  const total = (card) => (card.homeScore ?? 0) + (card.awayScore ?? 0);
-  const last = cards.findLast((card) => card.type === 'fulltime') ?? goals.reduce((most, card) => (most && total(most) >= total(card) ? most : card), null);
-  return last ? { home: last.homeScore ?? 0, away: last.awayScore ?? 0 } : null;
-}
-
 /** From this minute on, a goal that decides the result is a late one. */
 export const LATE_MINUTE = 85;
 
@@ -283,7 +273,7 @@ export const LATE_MINUTE = 85;
  *   `comeback`: the winner was behind, by `down` goals at most; `levelled`: in a draw, the side that
  *   scored last, and how far behind it had been; `scoredMore`: who scored two or more.
  */
-export function matchStory(match, score = finalScore(match)) {
+export function matchStory(match, score = matchScore(match)) {
   const cards = match.cards ?? [];
   const story = {
     score, winner: null, margin: 0, total: 0, complete: false, goals: [], comeback: null, levelled: null, late: null,

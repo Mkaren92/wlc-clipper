@@ -1,10 +1,11 @@
 // Every call the pages make to the server (server/app.js).
 
-async function request(path, { method = 'GET', body, headers = {} } = {}) {
+async function request(path, { method = 'GET', body, headers = {}, signal } = {}) {
   // A picture is sent as it is; everything else as JSON.
   const isPicture = body instanceof Blob;
   const response = await fetch(path, {
     method,
+    signal,
     headers: { ...headers, ...(body === undefined ? {} : { 'Content-Type': isPicture ? 'image/png' : 'application/json' }) },
     body: body === undefined ? undefined : isPicture ? body : JSON.stringify(body),
   });
@@ -76,6 +77,7 @@ export const api = {
   syncLook: (address) => request('/api/sync/look', { method: 'POST', body: { address } }),
   syncConnect: (address, wins) => request('/api/sync/connect', { method: 'POST', body: { address, wins } }),
   syncNow: () => request('/api/sync/now', { method: 'POST' }),
+  syncSeen: () => request('/api/sync/seen', { method: 'POST' }),
   syncOff: () => request('/api/sync', { method: 'DELETE' }),
   sources: () => request('/api/sources'),
   // `version` is the mark the list came with; the server refuses the save when the list has changed since.
@@ -148,7 +150,9 @@ export const api = {
   markClip: (options) => request('/api/marks/clip', { method: 'POST', body: options }),
   fixWords: (name) => request(`/api/clips/${enc(name)}/fix-words`, { method: 'POST' }),
   render: (name) => request(`/api/clips/${enc(name)}/render`, { method: 'POST' }),
-  jobs: () => request('/api/jobs'),
+  // Given up after ten seconds and asked again by whoever asked: one answer that never came stopped
+  // the looking for good, and an upload's bar stayed where it was to the end (2026-12-22).
+  jobs: () => request('/api/jobs', { signal: AbortSignal.timeout(10_000) }),
   stopJob: (id) => request(`/api/jobs/${enc(id)}/stop`, { method: 'POST' }),
   saveTranscript: (name, transcript) => request(`/api/clips/${enc(name)}/transcript`, { method: 'PUT', body: transcript }),
   savePost: (name, text) => request(`/api/clips/${enc(name)}/post`, { method: 'PUT', body: { text } }),

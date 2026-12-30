@@ -1,6 +1,7 @@
 // The compilation builder, with the real ffmpeg. These are the request's
 // acceptance checks: unlike clips and cards joined into one file that plays
 // in sync, at the right length, with a description beside it.
+import { writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -140,6 +141,31 @@ describe('buildCompilation', () => {
     expect(progress.filter((p) => p.status === 'done').map((p) => p.index)).toEqual([0, 1, 2, 3, 4]);
     expect(progress.at(-1)).toEqual({ joining: true });
   }, 240_000);
+
+  it('keeps the sound in step through many pieces, and writes the text as it stands when the video is done', async () => {
+    // Twelve times the same short piece with a flash and a beep, so only one is encoded and there are eleven joins.
+    const id = 'many';
+    const items = Array.from({ length: 12 }, (_, i) => ({ id: `n${i}`, kind: 'video', library: 'in', name: 'c.mkv', start: 1, end: 2.1 }));
+    const timeline = await saveTimeline(dataDir, { id, name: 'Many', preset: 'landscape', items });
+    const made = await buildCompilation({
+      timeline, dataDir, resolveVideo,
+      onProgress: (progress) => {
+        // The owner writes the call to action while the pieces are being joined.
+        if (progress.joining) writeFileSync(path.join(dataDir, 'compilations', id, 'timeline.json'), JSON.stringify({ ...timeline, post: { ...timeline.post, callToAction: 'Written meanwhile' } }));
+      },
+    });
+    expect(made.items.filter((item) => !item.reused)).toHaveLength(1);
+    expect(made.description).toContain('Written meanwhile');
+    const { stdout: levels } = await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', made.file, '-an', '-vf', 'signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-', '-f', 'null', '-']);
+    const seen = [...levels.matchAll(/pts_time:([\d.]+)\s+lavfi\.signalstats\.YAVG=([\d.]+)/g)].map((found) => [Number(found[1]), Number(found[2]) > 60]);
+    const flashes = seen.filter(([, bright], i) => bright && !seen[i - 1]?.[1]).map(([time]) => time);
+    const { stderr } = await run('ffmpeg', ['-hide_banner', '-i', made.file, '-vn', '-af', 'silencedetect=n=-40dB:d=0.3', '-f', 'null', '-']);
+    const beeps = [...stderr.matchAll(/silence_end: ([\d.]+)/g)].map((found) => Number(found[1]));
+    expect(flashes).toHaveLength(12);
+    const apart = flashes.map((time, i) => beeps[i] - time);
+    // Copied end to end, the sound slid up to 90 ms behind the picture from piece to piece.
+    expect(Math.max(...apart) - Math.min(...apart)).toBeLessThan(0.008);
+  }, 120_000);
 
   it('makes again only the segment whose settings changed', async () => {
     const workDir = path.join(dataDir, 'compilations', 'goals', 'work');

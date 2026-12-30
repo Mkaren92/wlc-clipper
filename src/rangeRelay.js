@@ -154,9 +154,13 @@ export async function startRangeRelay(streams, { fetchImpl = fetch, slice = SLIC
     res.end();
   }
 
+  // Set when a slice could not be had while ffmpeg was still reading. ffmpeg 4.4.2 takes a
+  // connection that ends early for the end of the file and reports success (measured 2026-12-22:
+  // a part of 100 s came out with 46 s of picture), so whoever runs it asks here.
+  let broken = false;
   const server = http.createServer((req, res) => {
     serve(req, res).catch(() => {
-      // A failed slice ends the connection early, and ffmpeg reports the read error.
+      if (!res.destroyed) broken = true; // not when ffmpeg had closed the connection itself
       res.destroy();
     });
   });
@@ -168,6 +172,8 @@ export async function startRangeRelay(streams, { fetchImpl = fetch, slice = SLIC
 
   return {
     urls: targets.map((_, i) => `http://127.0.0.1:${port}/${i}`),
+    /** Whether part of a stream could not be had, so what ffmpeg made of it is not whole. */
+    broken: () => broken,
     close: () => new Promise((resolve) => {
       server.closeAllConnections();
       server.close(() => resolve());

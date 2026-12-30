@@ -187,6 +187,7 @@ program
     console.log(`Wrote ${fetched.file}`);
     console.log(`${fetched.seconds.toFixed(2)} s from ${fetched.source.name}: ${fetched.title}`);
     if (fetched.slow) console.log(`It came the slow way, because the fast way did not work: ${fetched.slow}`);
+    if (fetched.holes) console.log('Twitch did not give every piece of it, so the picture stops for a moment somewhere in this video.');
     if (fetched.early > 0.05) console.log(`It starts ${fetched.early.toFixed(1)} s before the time you asked, where the video could be cut without losing quality.`);
   });
 

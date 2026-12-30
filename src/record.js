@@ -56,8 +56,15 @@ const QUICK = 30_000;
 // it is asked again after these waits, in seconds, before the stream is given up.
 const RETRY_WAITS = [5, 15, 30, 60, 60, 120, 120];
 // A recording that goes on starts this many seconds of the stream back at most, to cover what
-// was lost while nothing was recorded.
+// was lost while nothing was recorded. How far the old file was behind its stream comes on top.
 const MAX_BACK = 600;
+// How far the times in a stream may jump ahead and still be kept as they are, in seconds. ffmpeg's
+// own limit is 10: when only the picture jumps further than that (a streamer whose picture stops for
+// a while and whose sound goes on), it closes the gap for the picture alone, and picture and sound
+// are apart from there to the end of the file. That is what was seen on 2026-12-02 and 2026-12-10,
+// and it was made again on 2026-12-22 with a generated stream (docs/decisions.md). A real break
+// longer than this never gets here: the file would have stood still, and the recording was ended.
+const KEEP_JUMPS = 600;
 // A recording further behind its stream than SLOW_BEHIND seconds that has not caught up by
 // SLOW_GAIN seconds within SLOW_FOR is started again from a fresh lookup, where its file ends
 // (the owner's word on 2026-12-16, after Papillon's fell 20 minutes behind during a match). So
@@ -194,7 +201,7 @@ export async function recordLive({ manifest, agent, file, seconds, back = 0, onP
     const start = back <= 3 ? { pieces: 0, seconds: 0 } : (relay?.back(back) ?? { pieces: Math.round(back), seconds: back });
     onPicked({ height: chosen.height, late: start.seconds });
     await run('ffmpeg', [
-      '-y', '-hide_banner', '-loglevel', 'error', ...(start.pieces > 3 ? ['-live_start_index', String(-start.pieces)] : []), ...input,
+      '-y', '-hide_banner', '-loglevel', 'error', '-dts_delta_threshold', String(KEEP_JUMPS), ...(start.pieces > 3 ? ['-live_start_index', String(-start.pieces)] : []), ...input,
       '-map', chosen.video, ...(chosen.audio === null ? [] : ['-map', chosen.audio]),
       '-c', 'copy', '-t', String(seconds), '-f', 'mpegts', file,
     ]);
@@ -268,11 +275,19 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
   // Set when the dashboard is closing: nothing is started again after that.
   let closing = false;
   const pause = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000).unref?.());
+  /**
+   * The recordings that broke off and are waiting to go on in a new file, by id: `url` is the
+   * stream, `lost` where the old file ends (see `start`), `goesOn` what its row says once the new
+   * recording runs, and `end(why)` ends the waiting.
+   */
+  const waiting = new Map();
 
   const fileOf = (id) => path.join(dir, `${id}.ts`);
   const noteOf = (id) => path.join(dir, `${id}.json`);
-  // Written under another name first and then renamed, so the list never reads half a note.
-  const note = async (entry) => {
+  // Written under another name first and then renamed, so the list never reads half a note, and one
+  // after another, so two notes of one recording are never written at once.
+  const note = (entry) => (entry.noted = (entry.noted ?? Promise.resolve()).then(() => writeNote(entry)));
+  const writeNote = async (entry) => {
     const partial = `${noteOf(entry.id)}.writing`;
     try {
       await writeFile(partial, `${JSON.stringify(entry.facts, null, 2)}\n`);
@@ -371,11 +386,14 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
   /**
    * Start recording a live stream.
    *
-   * @param {{ url: string, restarts?: number, resumes?: number, quick?: number, slows?: number, back?: number }} ask
-   *   all but `url` are the recorder's own, for a recording that goes on after a break
+   * @param {{ url: string, restarts?: number, resumes?: number, quick?: number, slows?: number, after?: string }} ask
+   *   all but `url` are the recorder's own, for a recording that goes on after a break; `after` is
+   *   the old recording's id
    * @returns {Promise<Recording>}
    */
-  async function start({ url, restarts = 0, resumes = 0, quick = 0, slows = 0, back = 0 }) {
+  async function start({ url, restarts = 0, resumes = 0, quick = 0, slows = 0, after = '' }) {
+    /** Where the file this one goes on from ends: `behind` seconds behind its stream at the moment `at`. */
+    let lost = null;
     const checked = videoLink(url);
     if (checked.site !== 'youtube') throw new Error('Only a YouTube stream can be recorded.');
     const taken = () => {
@@ -406,15 +424,27 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
     if (free !== null && free < START_FREE) {
       throw new Error(`There is too little free disk space to record: at least ${(START_FREE / 1e9).toFixed(0)} GB is needed.`);
     }
-    taken(); // asked again: another request may have started the same stream meanwhile
 
     const startedAt = Date.now();
     const base = `${filePrefix(source.name)}_${checked.fileId}_rec-${stamp(startedAt)}`;
     const names = await readdir(dir);
     let id = base;
     for (let n = 2; names.includes(`${id}.ts`) || names.includes(`${id}.json`); n++) id = `${base}_${n}`;
+    // Asked again, with no wait between here and the new recording being listed as running: another
+    // request may have started the same stream, the dashboard may have begun to close, or Stop may
+    // have been pressed, while the stream was looked up.
+    taken();
+    if (closing) throw new Error('The dashboard is closing.');
+    // What this recording goes on from. Record pressed for a stream that is waiting to go on is
+    // how it goes on, so that one is covered from the old file's end too.
+    const before = after ? waiting.get(after) : [...waiting.values()].find((one) => one.url === checked.url);
+    if (after && !before) throw new Error('This recording was stopped.');
+    if (before) {
+      lost = before.lost;
+      before.end(before.goesOn);
+    }
     const entry = {
-      id, stopper: new AbortController(), why: null, size: 0, grewAt: now(), wokeAt: 0, restarts, resumes, quick, slows, late: 0, slow: null, height: 0, checked: false,
+      id, stopper: new AbortController(), why: null, size: 0, grewAt: now(), wokeAt: 0, restarts, resumes, quick, slows, lost, late: 0, slow: null, height: 0, checked: false,
       facts: { url: checked.url, videoId: checked.fileId, channel: source.name, title: String(stream.title ?? '').slice(0, 200), startedAt, late: 0, endedAt: null, status: 'recording', why: null },
     };
     live.set(id, entry);
@@ -427,13 +457,18 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
 
     // Kept in the note too: with the time it was started, it says which moment the file begins at,
     // which is how a goal marked in one recording is looked for in the others (src/marks/sums.js).
-    let noted = Promise.resolve();
     const onPicked = ({ height, late = 0 }) => {
       entry.height = height;
       entry.late = late;
       entry.facts = { ...entry.facts, late };
-      noted = note(entry);
+      note(entry);
     };
+    // Far enough back, in seconds, to reach the old file's end, and the half minute a new recording
+    // takes to begin (measured: started 10 pieces back, it began 5 s after the old one's end). What
+    // the two files both hold does no harm. Counted here, where the recording begins, and not when
+    // the old one broke off: until 2026-12-22 it was, so every second spent waiting for YouTube's
+    // answer, and every second the old file was behind, was a hole between the two.
+    const back = lost ? Math.min(MAX_BACK, 30 + Math.ceil((now() - lost.at) / 1000)) + lost.behind : 0;
     withStop(entry.stopper.signal, () => record({ manifest, agent: stream.agent, file: fileOf(id), seconds: MAX_RECORD_SECONDS, back, onPicked }))
       // ffmpeg ended by itself and without complaint: the longest length was reached, the stream
       // ended, or the connection dropped. It ends the same way for the last two (measured on
@@ -452,26 +487,27 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
           resumes: entry.resumes + (why === 'wrong-picture' ? 0 : 1),
           quick: lasted < QUICK ? entry.quick + 1 : 0,
           slows: entry.slows + (why === 'slow' ? 1 : 0),
-          // Far enough back, in seconds, to cover what was lost since the file last grew, and the
-          // half minute a new recording takes to begin (measured: started 10 pieces back, it began
-          // 5 s after the old one's end). What the two files both hold does no harm. One that was
-          // too slow goes on from where its file ends, however far back that is.
-          back: why === 'wrong-picture' ? 0 : why === 'slow' ? entry.behind + 30 : Math.min(MAX_BACK, 30 + Math.ceil((now() - entry.grewAt) / 1000)),
+          after: id,
         };
+        // Where this file ends. One that broke off before anything was seen in it ends where the
+        // one before it did, and one that was never measured is as far behind as it began.
+        const endsAt = why === 'wrong-picture' || (entry.size === 0 && entry.lost) ? entry.lost : { at: entry.grewAt, behind: entry.behind ?? Math.ceil(entry.late) };
         const allowed = broke && !closing && (why === 'wrong-picture' ? entry.restarts < MAX_RESTARTS : entry.resumes < MAX_RESUMES && again.quick < 3);
         const say = async (reason) => {
           entry.facts = { ...entry.facts, why: reason };
-          if (ended.has(id)) ended.set(id, entry.facts);
+          waiting.delete(id);
+          if (!ended.has(id)) return; // removed meanwhile: its note is not written again
+          ended.set(id, entry.facts);
           await note(entry);
         };
         entry.facts = { ...entry.facts, endedAt: Date.now(), status: 'ended', why: broke ? (allowed && why !== 'wrong-picture' ? 'retrying' : 'failed') : why };
         ended.set(id, entry.facts);
+        if (allowed) waiting.set(id, { url: checked.url, lost: endsAt, goesOn: why === 'slow' ? 'reconnected' : 'restarted', end: say });
         live.delete(id);
         if (live.size === 0 && watcher) {
           clearInterval(watcher);
           watcher = null;
         }
-        await noted; // never two notes of one recording written at once
         await note(entry);
         if (why === 'wrong-picture') {
           // The tool's own file, begun a moment ago with the wrong picture: not kept, so no clip is ever cut from it.
@@ -482,28 +518,38 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
         if (!allowed) return;
         // The stream is asked about again. Still live: the recording goes on in a new file. Not
         // live: it simply ended with the stream. No answer: asked again after a wait, since the
-        // connection that broke the recording may still be down.
-        for (const wait of [0, ...retryWaits]) {
+        // connection that broke the recording may still be down. After a recording that ended at
+        // once it is given a moment first: three of those in a row give the stream up, and without
+        // the wait a connection that came and went for a few seconds used up all three.
+        const first = again.quick === 0 || why === 'wrong-picture' ? 0 : (retryWaits[again.quick] ?? 0);
+        for (const wait of [first, ...retryWaits]) {
           if (wait > 0) await pause(wait);
-          if (closing) return;
-          const outcome = await start(again).then(() => (why === 'slow' ? 'reconnected' : 'restarted'), (error) => (error.notLive ? 'stream-ended' : error.lookup ? null : 'failed'));
-          if (outcome === null) continue;
-          if (why !== 'wrong-picture') await say(outcome);
+          if (closing || !waiting.has(id)) return; // stopped, or started by hand, while it waited
+          const problem = await start(again).then(() => null, (error) => error);
+          // Gone from the list of those waiting: it goes on (`start` said so), or it was stopped.
+          if (problem === null || !waiting.has(id)) return;
+          if (problem.lookup) continue;
+          await say(problem.notLive ? 'stream-ended' : 'failed');
           return;
         }
-        if (why !== 'wrong-picture') await say('failed');
+        await say('failed');
       });
     return (await list()).find((one) => one.id === id);
   }
 
   /**
-   * Stop a recording that is running. What was recorded is kept.
+   * Stop a recording that is running, or one that broke off and is waiting to go on. What was
+   * recorded is kept.
    *
    * @param {string} id
    * @returns {boolean} false when no such recording is running
    */
   function stop(id) {
     const entry = live.get(id);
+    if (!entry && waiting.has(id)) {
+      waiting.get(id).end('stopped').catch(() => {});
+      return true;
+    }
     if (!entry) return false;
     end(entry, 'stopped');
     return true;
@@ -526,7 +572,8 @@ export function createRecorder({ dir, sources, downloader = ytDlp(), record = re
       const facts = live.get(id)?.facts ?? ended.get(id) ?? await readFile(noteOf(id), 'utf8').then(JSON.parse).catch(() => null);
       if (!facts || typeof facts.videoId !== 'string') continue;
       // Marked as recording but not running here: the dashboard was closed while it ran.
-      const closed = facts.status === 'recording' && !running;
+      // The same for one that was waiting to go on.
+      const closed = (facts.status === 'recording' && !running) || (facts.why === 'retrying' && !waiting.has(id));
       all.push({
         id, name: `${id}.ts`, url: String(facts.url ?? ''), videoId: facts.videoId, channel: String(facts.channel ?? ''), title: String(facts.title ?? ''),
         startedAt: Number(facts.startedAt) || 0, late: Number(facts.late) || 0, endedAt: closed ? (file ? Math.round(file.mtimeMs) : null) : (facts.endedAt ?? null),

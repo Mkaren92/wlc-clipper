@@ -46,8 +46,14 @@ export function runChecks(input) {
  * @param {string} term
  */
 export function containsTerm(text, term) {
-  const escaped = term.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu').test(text);
+  return placeOf(text, term) !== -1;
+}
+
+/** Where in `text` the term begins, or -1. A typed and a curly apostrophe are the same letter. */
+function placeOf(text, term) {
+  const plain = (words) => words.replace(/’/g, "'");
+  const escaped = plain(term).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  return plain(text).search(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu'));
 }
 
 const RULES = [
@@ -95,12 +101,16 @@ const RULES = [
     );
   },
 
-  function forbiddenTerms({ brief, title, description, onScreen, words }) {
+  function forbiddenTerms({ brief, title, description, hashtags, onScreen, words }) {
     const terms = brief.forbiddenTerms;
     if (terms.length === 0) return null;
+    // Hashtags the brief itself asks for are its own business; only added ones are judged.
+    const own = [...brief.hashtags.required, ...brief.hashtags.optional, ...(brief.disclosure.mode === 'hashtag' ? [brief.disclosure.text] : [])].map((tag) => tag.toLowerCase());
+    const added = hashtags.filter((tag) => !own.includes(tag.toLowerCase()));
     const places = [
       ['the title', title],
       ['the description', description],
+      ['the hashtags', added.join(' ')],
       ['the hook', onScreen.hook],
       ['the on-screen disclosure', onScreen.disclosure],
       ['the channel tag', onScreen.tag],
@@ -126,7 +136,10 @@ const RULES = [
     }
     // Looked up in the subtitle file itself, so it reflects what was drawn.
     if (subtitleFile === undefined) return null;
-    const drawn = Boolean(subtitleFile) && subtitleFile.includes(cleanOverlayText(text));
+    // Only in the lines at the top and on the end card: a caption that happens to say "ad", or a
+    // font's name, is not a disclosure.
+    const lines = (subtitleFile ?? '').split('\n').filter((line) => line.startsWith('Dialogue:') && line.split(',')[3] === 'Hook');
+    const drawn = lines.some((line) => containsTerm(line.split(',').slice(9).join(',').replace(/^\{[^}]*\}/, ''), cleanOverlayText(text)));
     return result('Disclosure', drawn, `"${text}" is not drawn on the video`);
   },
 
@@ -167,13 +180,22 @@ function result(rule, pass, detail) {
 
 /**
  * Find a term in the transcript and return the time it is spoken, or null.
- * Punctuation attached to the transcript's words is ignored.
+ *
+ * It is looked for as in any other text, so "Stake's odds" and "stake-free" hold "stake" (until
+ * 2026-12-22 a word had to be the term exactly, and those passed), and once more with the
+ * punctuation around each word taken off, so "free, Robux" holds "free robux".
  */
 function findSpoken(words, term) {
-  const wanted = term.toLowerCase().split(/\s+/).filter(Boolean);
-  const spoken = words.map((word) => word.text.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''));
-  for (let i = 0; i + wanted.length <= spoken.length; i++) {
-    if (wanted.every((part, j) => spoken[i + j] === part)) return words[i].start;
-  }
-  return null;
+  const bare = (text) => text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  const times = [(text) => text, bare].flatMap((write) => {
+    const starts = []; // where each word begins in the joined text
+    let joined = '';
+    for (const word of words) {
+      starts.push(joined.length);
+      joined += `${write(word.text)} `;
+    }
+    const at = placeOf(joined, term);
+    return at === -1 ? [] : [words[starts.findLastIndex((start) => start <= at)].start];
+  });
+  return times.length === 0 ? null : Math.min(...times);
 }

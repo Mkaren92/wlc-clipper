@@ -62,6 +62,11 @@ const disconnect = () => syncDo('Disconnecting…', async () => {
   leaving.value = false;
 });
 
+/** The notice about things changed on both computers is taken away once the owner has seen it, and not before. */
+const seen = () => syncDo('', async () => {
+  takeSync(await api.syncSeen());
+});
+
 // While this page is open it asks every few seconds how syncing stands, so what arrives from the
 // other computer is shown when it arrives. (The server does the syncing; asking it costs nothing.)
 let asking = null;
@@ -98,10 +103,11 @@ onUnmounted(() => clearInterval(asking));
           <p v-if="sync.result.sent">Sent this computer's changes to GitHub at {{ clock(sync.result.at) }}.</p>
           <p v-if="sync.result.arrived?.length">Arrived from your other computer at {{ clock(sync.result.at) }}: {{ short(sync.result.arrived) }}.</p>
           <p v-if="sync.result.setAside?.length">Replaced or removed on the other computer, and kept here in <code>data/backups/sync</code>: {{ short(sync.result.setAside) }}.</p>
-          <div v-if="sync.result.clashes?.length" class="confirm" role="note">
-            <span><strong>Changed on both computers before they synced.</strong> The other computer's version was kept; this one's is in the repository's history:</span>
-            <ul><li v-for="clash in sync.result.clashes" :key="clash">{{ clash }}</li></ul>
-          </div>
+        </div>
+        <div v-if="sync.clashes.length" class="confirm" role="note">
+          <span><strong>Changed on both computers before they synced.</strong> The other computer's version was kept; this one's is in the repository's history:</span>
+          <ul><li v-for="clash in sync.clashes" :key="clash">{{ clash }}</li></ul>
+          <button class="small" @click="seen"><Icon name="check" /> I have seen this</button>
         </div>
         <div class="row middle actions">
           <button class="fixed primary" :disabled="Boolean(syncBusy)" @click="syncNow"><Icon name="sync" /> Sync now</button>

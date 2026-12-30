@@ -53,9 +53,12 @@ function drag(event, onMove) {
   const stop = () => {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', stop);
+    window.removeEventListener('pointercancel', stop);
   };
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', stop);
+  // The browser took the pointer away (a system gesture, a lost window): the drag is over too.
+  window.addEventListener('pointercancel', stop);
 }
 
 const clamp = (n, low, high) => Math.min(Math.max(n, low), high);
@@ -142,7 +145,7 @@ const gameBox = computed(() => game.value ?? facecamGameWindow(windows.value.are
     <video
       ref="video" :src="src" preload="metadata" playsinline
       @timeupdate="$emit('time', video.currentTime)"
-      @loadedmetadata="$emit('duration', video.duration)"
+      @loadedmetadata="$emit('duration', $event.target.duration)"
       @play="$emit('playing', true)" @pause="$emit('playing', false)"
       @error="$emit('unplayable')"
     />

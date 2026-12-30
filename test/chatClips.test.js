@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { clipsFromChat } from '../src/chat/chatClips.js';
+import { readSuggested } from '../src/chat/chatStore.js';
 import { commentMarks, commentMoments } from '../src/chat/comments.js';
 import { expandWords, pickChatMoments } from '../src/chat/pick.js';
 import { reactionStream, readMessage } from '../src/chat/reactions.js';
@@ -109,6 +110,13 @@ describe('moments viewers pointed to in the comments', () => {
     expect(moments[1].texts[0]).toBe('10:00:01 panic');
   });
 
+  it('ends a moment after a minute, however long the marks go on without a break', () => {
+    // A mark every 20 s for four minutes: one moment of the whole stretch kept clips near its end out.
+    const comments = Array.from({ length: 13 }, (_, i) => ({ text: `${10 + Math.floor(i / 3)}:${String((i % 3) * 20).padStart(2, '0')}`, likes: 0 }));
+    const moments = commentMoments(commentMarks(comments, 3600));
+    expect(moments.map(({ at, until }) => [at, until])).toEqual([[600, 660], [680, 740], [760, 820], [840, 840]]);
+  });
+
   it('puts a moment two viewers pointed to ahead of a small chat burst, and spans its clip over their times', () => {
     const messages = stream({ bursts: [[1200, 'lol', 8], [2400, 'lmao', 40]] });
     const comments = [{ text: '30:00 the jump scare', likes: 5 }, { text: '30:10 lmao this part', likes: 1 }];
@@ -131,6 +139,16 @@ describe('choosing the moments', () => {
     // The goal: the chat exploded at 600 s, the moment is taken 5 s earlier, and the clip is 30 s either side.
     const goal = moments.find((moment) => moment.label === 'Goal');
     expect(goal).toMatchObject({ at: 595, start: 565, end: 625 });
+  });
+
+  it('goes on looking until there are as many clips as asked, when chat and comments point to the same moments', () => {
+    // Three big bursts, each also written down by a viewer, and three small ones only a gentler look finds.
+    // Counted apart, chat and comments together made six and the looking ended with three clips.
+    const both = [[600, 'LOL', 60], [1200, 'LMAO', 60], [1800, 'OMG', 60]];
+    const chat = stream({ bursts: [...both, [2400, 'haha', 9], [2800, 'lol', 9], [3200, 'omg', 9]] });
+    const comments = both.map(([at]) => ({ text: `${Math.floor(at / 60)}:00 this one`, likes: 1 }));
+    expect(pickChatMoments(chat, { duration: 3600, comments: [], count: 3 })).toHaveLength(3);
+    expect(pickChatMoments(chat, { duration: 3600, comments, count: 6 })).toHaveLength(6);
   });
 
   it('without words, takes the biggest explosions', () => {
@@ -259,6 +277,22 @@ describe('the whole request', () => {
     for (const clip of second.clips) {
       for (const old of first.clips) expect(clip.start >= old.end || clip.end <= old.start).toBe(true);
     }
+  }, 60_000);
+
+  it('remembers each part as it arrives, also when the rest never comes', async () => {
+    const dataDir = path.join(dir, 'data-stopped');
+    const stand = downloader();
+    const download = stand.download;
+    const work = clipsFromChat({
+      url: 'https://youtu.be/pkStu8LFpq8', count: 3, sources, outDir: path.join(dir, 'in-stopped'), dataDir,
+      downloader: { ...stand, download: async (job) => {
+        // While the second is on its way the first is written down: a stop here used to lose it.
+        if (stand.done.download.length === 1) expect(await readSuggested(dataDir, 'pkStu8LFpq8')).toHaveLength(1);
+        return download(job);
+      } },
+    });
+    expect((await work).clips.filter((clip) => clip.name)).toHaveLength(3);
+    expect(await readSuggested(dataDir, 'pkStu8LFpq8')).toHaveLength(3);
   }, 60_000);
 
   it('counts parts of the stream already in the videos folder as suggested', async () => {

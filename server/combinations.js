@@ -53,7 +53,7 @@ export function addCombinationRoutes(app, { dataDir, jobs, resolveVideo }) {
     const job = jobs.add('combine', combination.name, async () => {
       const built = await buildCombination({ combination, dataDir, resolveVideo });
       return { combination: combination.id, seconds: built.seconds, split: built.split };
-    });
+    }, combination.id);
     res.status(202).json(job);
   });
 

@@ -1,6 +1,6 @@
 import { CAM_HEIGHT, OUT_HEIGHT, OUT_WIDTH } from '../layout.js';
 import { formatAssTime } from '../time.js';
-import { CAPTION_SIZE, captionWidth, TAG_OUTLINE, TAG_SIZE, tagWidth } from './width.js';
+import { CAPTION_SIZE, captionWidth, HOOK_SIZE, longestHookWord, TAG_OUTLINE, TAG_SIZE, tagWidth } from './width.js';
 
 // The bundled font. The file sits in assets/fonts, and the name here must
 // match the family name inside it.
@@ -16,9 +16,10 @@ export const TAG_MAX_CHARS = 40;
 // Top margin of the hook. Its white box reaches 18 px above the text, so 240
 // keeps the box below the top 200 px of the frame.
 const HOOK_MARGIN = 240;
-// In the facecam layout the hook sits just under the webcam panel, off the face.
 // In the facecam layout the hook sits just under the webcam panel, however tall it is.
 const HOOK_BELOW_CAM = 30;
+const HOOK_SIDE_MARGIN = 80;
+const HOOK_MAX_WIDTH = OUT_WIDTH - 2 * HOOK_SIDE_MARGIN;
 // Captions end 520 px above the bottom edge, clear of the player's buttons.
 const CAPTION_MARGIN = 520;
 const CAPTION_SIDE_MARGIN = 60;
@@ -43,7 +44,7 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Caption,${FONT_NAME},${CAPTION_SIZE},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,6,0,2,${CAPTION_SIDE_MARGIN},${CAPTION_SIDE_MARGIN},${CAPTION_MARGIN},1
-Style: Hook,${FONT_NAME},64,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,18,0,8,80,80,${HOOK_MARGIN},1`;
+Style: Hook,${FONT_NAME},${HOOK_SIZE},&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,18,0,8,${HOOK_SIDE_MARGIN},${HOOK_SIDE_MARGIN},${HOOK_MARGIN},1`;
 
 // Channel tag: white with a black outline and a soft shadow, top centre. Only
 // written when a clip has a tag, so every other subtitle file is as it was.
@@ -85,17 +86,17 @@ export function buildAss({ groups = [], hook = null, hookSeconds = HOOK_SECONDS,
   // together, the renderer puts the earlier event above the later one.
   if (disclosure) {
     const end = Math.min(DISCLOSURE_SECONDS, clipSeconds);
-    lines.push(event(1, 0, end, 'Hook', topMargin, `{\\q0}${cleanOverlayText(disclosure)}`));
+    lines.push(event(1, 0, end, 'Hook', topMargin, wrapped(disclosure)));
   }
   if (hook) {
     // 0 means for as long as the footage runs. The end card is not footage,
     // so the hook never sits on it.
     const end = hookSeconds === 0 ? clipSeconds : Math.min(hookSeconds, clipSeconds);
-    lines.push(event(1, 0, end, 'Hook', topMargin, `{\\q0}${cleanOverlayText(hook)}`));
+    lines.push(event(1, 0, end, 'Hook', topMargin, wrapped(hook)));
   }
   if (endCard?.text) {
     // \an2 moves this one line to the bottom centre.
-    const text = `{\\an2\\q0}${cleanOverlayText(endCard.text)}`;
+    const text = wrapped(endCard.text, '\\an2');
     lines.push(event(1, clipSeconds, clipSeconds + endCard.seconds, 'Hook', CARD_TEXT_MARGIN, text));
   }
 
@@ -152,6 +153,21 @@ export function checkTag(text) {
 /** The tag as it is drawn: in capitals, like the captions. */
 export function tagText(tag) {
   return cleanOverlayText(tag).toUpperCase();
+}
+
+/**
+ * A line that may wrap: the hook, the disclosure and the end card's text. It wraps only at spaces,
+ * so when its longest word is wider than the line ("GOOOOOOOOOOOOOOOAL"), the whole line is drawn
+ * smaller; before, such a word ran off both sides of the picture (2026-12-22).
+ *
+ * @param {string} text
+ * @param {string} [place]   a tag that places the line
+ */
+function wrapped(text, place = '') {
+  const clean = cleanOverlayText(text);
+  const width = longestHookWord(clean);
+  const percent = Math.floor((HOOK_MAX_WIDTH / width) * 100);
+  return `{${place}\\q0${width > HOOK_MAX_WIDTH ? `\\fscx${percent}\\fscy${percent}` : ''}}${clean}`;
 }
 
 /** The tag never wraps; a long one is shrunk to fit inside the side margins. */

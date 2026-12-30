@@ -37,6 +37,21 @@ describe('covering swear words in drawn text', () => {
     ]) expect(maskProfanity(text), text).toBe(text);
   });
 
+  it('covers a word with "\'s" after it too, typed either way', () => {
+    expect(maskProfanity("THE BASTARD'S FAULT")).toBe("THE B*STARD'S FAULT");
+    expect(maskProfanity('that asshole’s car')).toBe('that a**hole’s car');
+    expect(maskProfanity("retard's")).toBe("r*****'s");
+    expect(isSwear("bitch's")).toBe(true);
+  });
+
+  it('leaves innocent words that hold one of the roots: a mishit shot, a mushroom, a name', () => {
+    for (const word of ['mishit', 'MISHITS', 'mishitting', 'shiitake', 'Yamashita', "Kinoshita's", 'Matsushita']) {
+      expect(maskProfanity(word), word).toBe(word);
+      expect(isSwear(word), word).toBe(false);
+    }
+    expect(maskProfanity('bullshit shit shitty')).toBe('bullsh*t sh*t sh*tty');
+  });
+
   it('covers a hateful word wholly after its first letter', () => {
     expect(maskProfanity('you RETARDS')).toBe('you R******');
     expect(maskProfanity('faggot.')).toBe('f*****.');

@@ -33,6 +33,15 @@ export const SPIKE_DEFAULTS = {
   maxCandidates: 20, termMode: 'boost', minTermShare: 0.15, termBoost: 2, minTermMessages: 5, minClipSeconds: 10,
 };
 
+/**
+ * How much of a video's beginning to leave out: a stream opens with two minutes of greetings,
+ * which are no moment. A part cut from later in a stream has none, so it is searched from its
+ * first second; one that begins 40 s into the stream still has 80 s of them.
+ *
+ * @param {number} streamSecond   where in the stream the video begins
+ */
+export const greetingSeconds = (streamSecond) => Math.max(0, SPIKE_DEFAULTS.ignoreFirstSeconds - Math.max(0, streamSecond || 0));
+
 /** The defaults with the given options laid over them, the messages that count, and their words and groups. */
 function prepare(messages, options = {}) {
   const o = { ...SPIKE_DEFAULTS, ...options };
@@ -79,8 +88,13 @@ function median(values) {
  */
 function findSpikes({ counts, authors }, o, minMessages) {
   const k = Math.max(1, Math.floor(o.baselineWindowSeconds / o.bucketSeconds));
+  // Searched from the start, the first buckets have next to nothing before them to be compared
+  // with, and an ordinary busy chat would look like a burst. They take the usual level of the
+  // video's first two minutes instead.
+  const early = o.ignoreFirstSeconds < SPIKE_DEFAULTS.ignoreFirstSeconds ? Math.ceil(SPIKE_DEFAULTS.ignoreFirstSeconds / o.bucketSeconds) : 0;
+  const opening = median(counts.slice(0, early));
   return counts.map((count, i) => {
-    const baseline = Math.max(1, median(counts.slice(Math.max(0, i - k), i)));
+    const baseline = Math.max(1, i < early ? opening : median(counts.slice(Math.max(0, i - k), i)));
     const ratio = count / baseline;
     const spike = ratio >= o.spikeRatio && count >= minMessages && authors[i] >= o.minUniqueAuthors
       && i * o.bucketSeconds >= o.ignoreFirstSeconds;

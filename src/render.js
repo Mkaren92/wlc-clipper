@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { FONT_FILE } from './captions/ass.js';
 import { CARD_COLOUR, FONTS_LINK, OUT_FPS, OUT_HEIGHT, OUT_WIDTH } from './layout.js';
 import { isStopped, run } from './run.js';
+import { withWhole } from './whole.js';
 
 export const CLIP_FILE = 'clip.mp4';
 export const AUDIO_FILE = 'audio.wav';
@@ -128,15 +129,17 @@ export async function render({ clipDir, workDir, subtitles = false, ...options }
 
   try {
     const encoder = await clipEncoder();
-    try {
-      await run('ffmpeg', renderArgs({ ...options, output: partial, encoder }), { cwd: workDir });
-    } catch (error) {
-      // If the card fails partway, the clip is made on the processor instead. A stop is a stop.
-      if (encoder === 'cpu' || isStopped()) throw error;
-      console.warn('The graphics card could not make this clip; making it on the processor.');
-      await rm(partial, { force: true });
-      await run('ffmpeg', renderArgs({ ...options, output: partial, encoder: 'cpu' }), { cwd: workDir });
-    }
+    await withWhole({ source: options.source, start: options.start, end: options.start + options.seconds, dir: workDir }, async (source) => {
+      try {
+        await run('ffmpeg', renderArgs({ ...options, source, output: partial, encoder }), { cwd: workDir });
+      } catch (error) {
+        // If the card fails partway, the clip is made on the processor instead. A stop is a stop.
+        if (encoder === 'cpu' || isStopped()) throw error;
+        console.warn('The graphics card could not make this clip; making it on the processor.');
+        await rm(partial, { force: true });
+        await run('ffmpeg', renderArgs({ ...options, source, output: partial, encoder: 'cpu' }), { cwd: workDir });
+      }
+    });
     await rename(partial, path.join(clipDir, CLIP_FILE));
   } finally {
     await rm(partial, { force: true });
@@ -147,6 +150,10 @@ export async function render({ clipDir, workDir, subtitles = false, ...options }
 /**
  * Write the range's sound as 16 kHz mono WAV for the transcriber. It uses the
  * same seek and the same audio track as the render, so word times match the clip.
+ *
+ * Where the sound begins after the picture, or has a gap (a stream that dropped out for a moment),
+ * the missing time is written as silence. Without that every word after it was timed too early by
+ * the length of the gap (measured 2026-12-22); a file with neither comes out exactly as before.
  *
  * @param {{ source: string, start: number, seconds: number, workDir: string }} options
  * @returns {Promise<string>} path of the WAV file
@@ -160,6 +167,7 @@ export async function extractAudio({ source, start, seconds, workDir }) {
       '-t', toSeconds(seconds),
       '-i', source,
       '-vn', '-map', '0:a:0',
+      '-af', 'aresample=async=1:first_pts=0',
       '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le',
       AUDIO_FILE,
     ],

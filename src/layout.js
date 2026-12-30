@@ -38,6 +38,20 @@ export function camPanelHeight(cam) {
 }
 
 /**
+ * Which edges of a webcam box are cut off because its shape is outside what the
+ * panel can take: null when the box is shown whole (give or take 2 px of rounding).
+ *
+ * @param {{ width: number, height: number }} cam
+ * @returns {'sides' | 'top and bottom' | null}
+ */
+export function camCropped(cam) {
+  const fitting = (OUT_WIDTH * cam.height) / cam.width;
+  if (fitting < CAM_MIN_HEIGHT - 2) return 'sides';
+  if (fitting > CAM_MAX_HEIGHT + 2) return 'top and bottom';
+  return null;
+}
+
+/**
  * How a content box the owner drew sits in the lower panel: whole, filling the
  * panel when it has the panel's shape, otherwise with a blurred copy of itself
  * behind it at the sides or above and below.
@@ -214,10 +228,11 @@ export function checkBlurs(blurs, source, length) {
  * are on only between their start and end. Ends in a stream the layout goes on from.
  *
  * @param {BlurBox[]} blurs   already checked
+ * @param {string} input   the graph's first steps
  */
-function coverSteps(blurs) {
+function coverSteps(blurs, input) {
   const steps = [];
-  let from = INPUT;
+  let from = input;
   blurs.forEach((box, i) => {
     const when = `enable='between(t,${box.start},${box.end})'`;
     if (box.style === 'black') {
@@ -245,7 +260,22 @@ const ASPECT_TOLERANCE = 0.005;
 // Every graph starts by converting to the output frame rate. Doing it here,
 // and not with ffmpeg's `-r` output option, keeps picture and sound aligned:
 // on ffmpeg 4.4.2, `-r 30` on a 60 fps source put the picture two frames late.
-const INPUT = `[0:v]fps=${OUT_FPS}`;
+//
+// `start_time=0` puts a picture at the clip's very first moment. A cut rarely begins exactly on a
+// frame of the source, and without this the clip then began one frame late, with nothing in its
+// place (measured on 2026-12-22 on 24, 25 and 30 fps videos; at 60 fps never), or seconds late when
+// the cut began inside a still, where a video stores no new pictures: a hook over it was never seen.
+const INPUT = `[0:v]fps=${OUT_FPS}:start_time=0`;
+
+/**
+ * The step that stretches a picture stored squeezed to the shape it is shown in, with a comma
+ * after it; empty for every other video, so its graph is what it always was.
+ *
+ * @param {{ width: number, height: number, squeezed?: boolean }} info   from `probe`
+ */
+export function squarePixels(info) {
+  return info.squeezed ? `scale=${info.width}:${info.height},setsar=1,` : '';
+}
 // --trim is for a thin frame baked into a recording, not for cutting content
 // away, so it is limited to this share of the shorter side.
 const MAX_TRIM_SHARE = 0.05;
@@ -305,7 +335,8 @@ export function buildFilter({ layout, source, cropX, cropWidth, trim = 0, cam, c
 
   const area = usableArea(source, trim);
   const end = pictureEnd({ subtitles, endCard, overlay });
-  const input = blurs.length > 0 ? coverSteps(blurs) : INPUT;
+  const first = source.squeezed ? `${INPUT},${squarePixels(source).slice(0, -1)}` : INPUT;
+  const input = blurs.length > 0 ? coverSteps(blurs, first) : first;
 
   let picture;
   if (layout === 'center') picture = centerFilter(area, cropX, cropWidth, end, input);

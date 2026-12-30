@@ -1,14 +1,21 @@
+<script>
+// Rows with something typed and not saved, kept while another page is looked at.
+let left = null;
+</script>
+
 <script setup>
 // The channels whose videos may be brought in. A channel is added here only
 // once it has agreed, so being in the list is what allows fetching from it
 // (on the Download page).
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api.js';
 import ClubPicker from '../components/ClubPicker.vue';
 import Icon from '../components/Icon.vue';
 import TrashButton from '../components/TrashButton.vue';
 import { isActive, jobs, track } from '../jobs.js';
 import { checkLive, live, liveCount } from '../live.js';
+import { takeList } from '../sourcesRows.js';
+import { sync as synced } from '../sync.js';
 
 const sources = ref([]);
 const pictures = ref({}); // source id -> a number that changes with the picture
@@ -84,7 +91,7 @@ async function setFavourite(source) {
   clubError.value = { ...clubError.value, [source.id]: '' };
   try {
     const answer = await api.setSourceFavourite(source.id, !before);
-    takeSaved(answer, source.id);
+    take(answer);
     note.value = `${source.name}: ${before ? 'no longer a favourite' : 'a favourite'}. Saved.`;
   } catch (e) {
     // Not saved: the row goes back to what is saved, so it never shows a mark that is not on disk.
@@ -104,7 +111,7 @@ async function setClubs(source, chosen) {
   try {
     // The server changes this one channel in the list it holds; nothing else on disk is touched.
     const answer = await api.setSourceClubs(source.id, chosen);
-    takeSaved(answer, source.id);
+    take(answer);
     note.value = `${source.name}: ${chosen.join(', ') || 'no club'}. Saved.`;
   } catch (e) {
     // Not saved: the row goes back to what is saved, so it never shows a choice that is not on disk.
@@ -115,13 +122,12 @@ async function setClubs(source, chosen) {
 const clubError = ref({}); // source id -> why its club could not be saved
 
 /**
- * After one channel was changed on the server: what the page counts as saved follows, for that
- * channel only, so everything else still being typed stays "not saved".
+ * After something changed on the server: the page follows the list as it is saved now, and
+ * everything still being typed stays as it is, "not saved" (web/src/sourcesRows.js).
  */
-function takeSaved(answer, sourceId) {
-  const fresh = answer.sources.find((known) => known.id === sourceId);
-  const saved = JSON.parse(savedText.value).filter((known) => known.id !== sourceId || fresh).map((known) => (known.id === sourceId ? fresh : known));
-  savedText.value = JSON.stringify(saved);
+function take(answer) {
+  sources.value = takeList(sources.value, JSON.parse(savedText.value), answer.sources);
+  savedText.value = JSON.stringify(answer.sources);
   version.value = answer.version ?? version.value;
   pictures.value = answer.pictures ?? {};
   subscribers.value = answer.subscribers ?? {};
@@ -141,8 +147,9 @@ async function remove(source) {
   note.value = '';
   try {
     // The server takes this one channel out of the list it holds; anything else still being typed stays as it is.
-    takeSaved(await api.deleteSource(source.id), source.id);
+    const answer = await api.deleteSource(source.id);
     sources.value = sources.value.filter((known) => known.id !== source.id);
+    take(answer);
     note.value = `${source.name || 'The channel'} was removed.`;
   } catch (e) {
     error.value = e.message;
@@ -183,17 +190,28 @@ const warnBeforeLeaving = (event) => {
   event.preventDefault();
   event.returnValue = '';
 };
-onUnmounted(() => window.removeEventListener('beforeunload', warnBeforeLeaving));
+onUnmounted(() => {
+  left = unsaved.value ? { rows: JSON.parse(JSON.stringify(sources.value)), saved: JSON.parse(savedText.value) } : null;
+  window.removeEventListener('beforeunload', warnBeforeLeaving);
+});
 
 onMounted(async () => {
   window.addEventListener('beforeunload', warnBeforeLeaving);
+  const typed = left;
+  left = null;
   try {
     show(await api.sources());
+    if (typed) sources.value = takeList(typed.rows, typed.saved, sources.value);
     takeClubs(await api.clubs());
   } catch (e) {
     error.value = e.message;
   }
   loaded.value = true;
+});
+// What a sync brings from the other PC is shown as it arrives.
+watch(() => synced.result?.at, async (at) => {
+  if (!at || !loaded.value || !synced.result.arrived?.some((name) => name.startsWith('data/'))) return;
+  await api.sources().then(take).catch(() => {});
 });
 
 function add() {
@@ -223,14 +241,16 @@ async function getPictures() {
     // What came is on this page already, so the side column need not announce it, unless some failed.
     if (result.failed.length === 0) jobs.dismissed.push(started.id);
     else pictureError.value = `Not fetched: ${result.failed.map((one) => `${one.name} (${one.error})`).join('; ')}`;
-    show(await api.sources());
+    take(await api.sources());
     note.value = `${result.fetched.length} ${result.fetched.length === 1 ? 'channel' : 'channels'} updated: picture and subscribers.`;
+    // A count that does not come used to pass in silence, and the old one stayed (2026-12-22).
+    if (result.uncounted?.length) note.value += ` No subscriber count came for: ${result.uncounted.join(', ')}.`;
   } catch (e) {
     pictureError.value = e.message;
   }
 }
 
-// One channel, from its address alone: its name when the box is empty, and its picture.
+// One channel, from its address alone: its name when the box is empty, its picture and its subscriber count.
 // The server puts it in the saved list, so only this row is brought up to date here
 // and anything else still being typed stays as it is.
 const syncing = computed(() => jobs.list.find((job) => job.kind === 'channel' && isActive(job)));
@@ -245,13 +265,12 @@ async function sync(source) {
     const result = await track(started);
     jobs.dismissed.push(started.id);
     Object.assign(source, result.source);
-    const answer = await api.sources();
-    version.value = answer.version ?? version.value;
-    pictures.value = answer.pictures ?? {};
-    subscribers.value = answer.subscribers ?? {};
-    savedText.value = JSON.stringify(answer.sources);
-    if (result.pictureError) pictureError.value = `${result.source.name} is saved, but its picture was not fetched: ${result.pictureError}`;
-    else note.value = `${result.source.name} is in your list, with its picture.`;
+    take(await api.sources());
+    const count = result.subscribers === null || result.subscribers === undefined
+      ? `${siteName(result.source)} gave no ${countWord(result.source).slice(0, -1)} count`
+      : `${short.format(result.subscribers)} ${countWord(result.source)}`;
+    if (result.pictureError) pictureError.value = `${result.source.name} is saved (${count}), but its picture was not fetched: ${result.pictureError}`;
+    else note.value = `${result.source.name} is in your list, with its picture: ${count}.`;
   } catch (e) {
     error.value = e.message;
   }
@@ -351,7 +370,7 @@ async function sync(source) {
         <span v-else class="fixed go off" title="Give the channel's address first" aria-hidden="true"><Icon name="external" /></span>
         <button
           class="fixed quiet icon-only sync" :disabled="!source.url.trim() || Boolean(syncing) || Boolean(gettingPictures) || !installed"
-          :aria-label="`Get the name and picture of ${source.name || 'this channel'} from ${siteName(source)}`" :title="`Get the name, picture and ${onTwitch(source) ? 'follower' : 'subscriber'} count from ${siteName(source)}`" @click="sync(source)"
+          :aria-label="`Get the name, picture and ${onTwitch(source) ? 'follower' : 'subscriber'} count of ${source.name || 'this channel'} from ${siteName(source)}`" :title="`Get the name, picture and ${onTwitch(source) ? 'follower' : 'subscriber'} count from ${siteName(source)}`" @click="sync(source)"
         >
           <span v-if="syncing && syncingId === source.id" class="spinner" aria-hidden="true" /><Icon v-else name="sync" />
         </button>

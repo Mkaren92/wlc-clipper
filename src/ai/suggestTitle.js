@@ -24,6 +24,10 @@ const TITLE_ASKED = 14;
 
 const answerSchema = z.object({ titles: z.array(z.string()) });
 
+// Letters without their accents, so "Atletico" is found where the match says "Atlético".
+const bare = (text) => text.normalize('NFD').replace(/\p{M}/gu, '');
+// Words of a club's name that say nothing about which club it is.
+const COMMON = new Set(['real', 'club', 'team', 'football']);
 const plain = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
@@ -166,15 +170,18 @@ export function titleProblem(title, match, fans = null) {
 
   const clubs = { home: plain(match.home), away: plain(match.away) };
   // A club goes by its name or by the short name the owner gave it for the match.
-  const called = (side) => [clubs[side], plain(match.short?.[side])].filter((name) => name.length > 1).map((name) => name.toLowerCase());
-  const lower = ` ${title.toLowerCase().replace(/[’′]/g, "'")} `;
+  const called = (side) => [clubs[side], plain(match.short?.[side])].filter((name) => name.length > 1).map((name) => bare(name.toLowerCase()));
+  // One word of its name names a club's fans too ("ATLETICO FANS"), unless the other club has that word as well.
+  const wordsOf = (side) => bare(clubs[side].toLowerCase()).split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 3 && !COMMON.has(word));
+  const partly = (side) => wordsOf(side).filter((word) => !wordsOf(side === 'home' ? 'away' : 'home').includes(word));
+  const lower = ` ${bare(title.toLowerCase()).replace(/[’′]/g, "'")} `;
   const named = (name) => new RegExp(`(?<![\\p{L}\\p{N}])${escaped(name)}(?![\\p{L}\\p{N}])`, 'u').test(lower);
   if (![...called('home'), ...called('away')].some(named)) return 'neither club is named';
 
   // Whose fans: a club with nobody in the video has no fans in a title.
-  const fansOf = (name) => new RegExp(`(?<![\\p{L}\\p{N}])${escaped(name)}(\\s+fc)?\\s+(fans|supporters|faithful|fan\\b)`, 'u').test(lower);
+  const fansOf = (name) => new RegExp(`(?<![\\p{L}\\p{N}])${escaped(name)}(\\s+fc)?('s?)?\\s+(fans|supporters|faithful|fan\\b)`, 'u').test(lower);
   for (const side of ['home', 'away']) {
-    if (called(side).some(fansOf) && !(fans?.known && fans[side] > 0)) return `it names ${clubs[side]} fans, and none is in the video`;
+    if ([...called(side), ...partly(side)].some(fansOf) && !(fans?.known && fans[side] > 0)) return `it names ${clubs[side]} fans, and none is in the video`;
   }
   if (/rival|hater|neutral/.test(lower) && !(fans?.known && fans.others.length > 0)) return 'it names rivals, and none is in the video';
 
@@ -182,7 +189,7 @@ export function titleProblem(title, match, fans = null) {
   // called "Schalke 04" or a competition with "Final" in its name is not read as a claim.
   const people = (match.cards ?? []).flatMap((card) => [card.scorer, card.assist, card.player]);
   const names = [clubs.home, clubs.away, match.competition, match.short?.home, match.short?.away, ...(fans?.others ?? []).map((one) => one.club), ...people]
-    .map((name) => plain(name).toLowerCase()).filter((name) => name.length > 1).sort((a, b) => b.length - a.length);
+    .map((name) => bare(plain(name).toLowerCase())).filter((name) => name.length > 1).sort((a, b) => b.length - a.length);
   let rest = lower;
   for (const name of names) rest = rest.replaceAll(name, ' ');
 

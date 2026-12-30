@@ -9,10 +9,10 @@
 // The list starts with four leagues and their clubs (see SEED below), as a
 // starting point to correct, not as a record: clubs go up and down each year,
 // and the colours are approximate. No logos come with it. A logo is only ever a picture the owner chose (see ICON in config.js).
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { keepCopy } from '../backup.js';
+import { inTurn, LIST_CHANGED, readList, writeList } from '../listFile.js';
 import { isIcon } from './config.js';
 
 const ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
@@ -135,52 +135,69 @@ const libraryFile = (dataDir) => path.join(dataDir, 'clubs.json');
  * @returns {Promise<ClubLibrary>}
  */
 export async function readLibrary(dataDir) {
-  let text;
-  try {
-    text = await readFile(libraryFile(dataDir), 'utf8');
-  } catch {
-    return saveLibrary(dataDir, startingLibrary());
-  }
-  return parseLibrary(JSON.parse(text));
+  const text = await readList(libraryFile(dataDir));
+  return text === null ? inTurn(libraryFile(dataDir), () => readOrStart(dataDir)) : parseLibrary(JSON.parse(text));
 }
 
-/** Put a whole list of leagues and clubs in place of the saved one, as a load of the owner's data does. */
-export function replaceLibrary(dataDir, data) {
-  return saveLibrary(dataDir, data);
+/** The list as it is on disk, or the starting one, written out. Only inside a turn on it (`inTurn`). */
+async function readOrStart(dataDir) {
+  const text = await readList(libraryFile(dataDir));
+  return text === null ? saveLibrary(dataDir, startingLibrary()) : parseLibrary(JSON.parse(text));
 }
 
+/**
+ * Put a whole list of leagues and clubs in place of the saved one, as a sync does.
+ *
+ * @param {string} dataDir
+ * @param {unknown} data
+ * @param {{ still?: (text: string | null) => boolean }} [options]   as for `saveSources`
+ */
+export function replaceLibrary(dataDir, data, { still } = {}) {
+  return inTurn(libraryFile(dataDir), async () => {
+    if (still && !still(await readList(libraryFile(dataDir)))) throw new Error(LIST_CHANGED);
+    return saveLibrary(dataDir, data);
+  });
+}
+
+/** Change the saved list: `change` is given it as it is on disk and returns the new one, with nothing else written in between. */
+function changeLibrary(dataDir, change) {
+  return inTurn(libraryFile(dataDir), async () => saveLibrary(dataDir, change(await readOrStart(dataDir))));
+}
+
+/** Write the list. Only inside a turn on it (`inTurn`). */
 async function saveLibrary(dataDir, data) {
   const library = parseLibrary(data);
   // Leagues keep the order they were made in. Clubs are kept by name.
   library.clubs.sort((a, b) => a.name.localeCompare(b.name));
-  await mkdir(dataDir, { recursive: true });
   const text = `${JSON.stringify(library, null, 2)}\n`;
   // The list as it stood is copied first (data/backups/clubs). It holds every logo, so only a few copies are kept.
   await keepCopy(libraryFile(dataDir), text, { dataDir, name: 'clubs', keep: 5 });
-  await writeFile(libraryFile(dataDir), text);
+  await writeList(libraryFile(dataDir), text);
   return library;
 }
 
 /** Add a league, or rename one when `leagueId` is given. */
-export async function saveLeague(dataDir, { id: leagueId, name }) {
-  const library = await readLibrary(dataDir);
-  if (leagueId) {
-    const league = library.leagues.find((known) => known.id === leagueId);
-    if (!league) throw new Error('No such league.');
-    league.name = name;
-  } else {
-    library.leagues.push({ id: freeId(String(name ?? ''), new Set(library.leagues.map((league) => league.id))), name });
-  }
-  return saveLibrary(dataDir, library);
+export function saveLeague(dataDir, { id: leagueId, name }) {
+  return changeLibrary(dataDir, (library) => {
+    if (leagueId) {
+      const league = library.leagues.find((known) => known.id === leagueId);
+      if (!league) throw new Error('No such league.');
+      league.name = name;
+    } else {
+      library.leagues.push({ id: freeId(String(name ?? ''), new Set(library.leagues.map((league) => league.id))), name });
+    }
+    return library;
+  });
 }
 
 /** Remove a league and every club in it. */
-export async function removeLeague(dataDir, leagueId) {
-  const library = await readLibrary(dataDir);
-  if (!library.leagues.some((league) => league.id === leagueId)) throw new Error('No such league.');
-  return saveLibrary(dataDir, {
-    leagues: library.leagues.filter((league) => league.id !== leagueId),
-    clubs: library.clubs.filter((club) => club.league !== leagueId),
+export function removeLeague(dataDir, leagueId) {
+  return changeLibrary(dataDir, (library) => {
+    if (!library.leagues.some((league) => league.id === leagueId)) throw new Error('No such league.');
+    return {
+      leagues: library.leagues.filter((league) => league.id !== leagueId),
+      clubs: library.clubs.filter((club) => club.league !== leagueId),
+    };
   });
 }
 
@@ -188,20 +205,22 @@ export async function removeLeague(dataDir, leagueId) {
  * Add a club, or change one when `id` is given. A change may leave out
  * anything that stays as it is, so sending only a new colour is enough.
  */
-export async function saveClub(dataDir, { id: clubId, ...changes }) {
-  const library = await readLibrary(dataDir);
-  if (clubId) {
-    const at = library.clubs.findIndex((club) => club.id === clubId);
-    if (at < 0) throw new Error('No such club.');
-    library.clubs[at] = { ...library.clubs[at], ...changes, id: clubId };
-  } else {
-    library.clubs.push({ ...changes, id: freeId(String(changes.name ?? ''), new Set(library.clubs.map((club) => club.id))) });
-  }
-  return saveLibrary(dataDir, library);
+export function saveClub(dataDir, { id: clubId, ...changes }) {
+  return changeLibrary(dataDir, (library) => {
+    if (clubId) {
+      const at = library.clubs.findIndex((club) => club.id === clubId);
+      if (at < 0) throw new Error('No such club.');
+      library.clubs[at] = { ...library.clubs[at], ...changes, id: clubId };
+    } else {
+      library.clubs.push({ ...changes, id: freeId(String(changes.name ?? ''), new Set(library.clubs.map((club) => club.id))) });
+    }
+    return library;
+  });
 }
 
-export async function removeClub(dataDir, clubId) {
-  const library = await readLibrary(dataDir);
-  if (!library.clubs.some((club) => club.id === clubId)) throw new Error('No such club.');
-  return saveLibrary(dataDir, { ...library, clubs: library.clubs.filter((club) => club.id !== clubId) });
+export function removeClub(dataDir, clubId) {
+  return changeLibrary(dataDir, (library) => {
+    if (!library.clubs.some((club) => club.id === clubId)) throw new Error('No such club.');
+    return { ...library, clubs: library.clubs.filter((club) => club.id !== clubId) };
+  });
 }

@@ -50,6 +50,7 @@ export function addSyncRoutes(app, { folders, codeDir, jobs, every = 60_000, any
       status.state = 'syncing';
       try {
         const result = await sync.sync();
+        await sync.keepClashes(result.clashes);
         // As the round saw this machine, not as it is now: a change made while it ran is then still seen as new.
         mark = result.mark;
         if (result.state === 'offline') Object.assign(status, { state: 'offline', message: 'GitHub could not be reached. Your changes are kept and will be sent on the next try.' });
@@ -78,7 +79,7 @@ export function addSyncRoutes(app, { folders, codeDir, jobs, every = 60_000, any
     setInterval(() => look().catch(() => {}), every).unref();
   }
 
-  const answer = async () => ({ ...(await sync.state()), ...status, state: (await sync.state()).connected ? (status.state === 'off' ? 'idle' : status.state) : 'off' });
+  const answer = async () => ({ ...(await sync.state()), ...status, clashes: await sync.clashesKept(), state: (await sync.state()).connected ? (status.state === 'off' ? 'idle' : status.state) : 'off' });
   const whileIdle = () => {
     if (jobs.busy()) throw new HttpError(409, 'A video is being made right now. Try again when it has finished.');
   };
@@ -108,6 +109,12 @@ export function addSyncRoutes(app, { folders, codeDir, jobs, every = 60_000, any
   app.post('/api/sync/now', async (req, res) => {
     whileIdle();
     await round();
+    res.json(await answer());
+  });
+
+  // The owner has seen what was changed on both computers.
+  app.post('/api/sync/seen', async (req, res) => {
+    await sync.clearClashes();
     res.json(await answer());
   });
 

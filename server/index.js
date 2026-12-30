@@ -48,6 +48,12 @@ app.listen(port, '127.0.0.1', (error) => {
   console.log('Press Ctrl+C to stop.');
 });
 
+// Work that failed with nobody waiting for it is said here and the dashboard goes on. Node would
+// end the process for it, and every live recording is read through this process.
+process.on('unhandledRejection', (reason) => {
+  console.error('Something failed in the background:', String(reason?.message ?? reason).split('\n')[0]);
+});
+
 // A live stream being recorded is a program of its own, and one left behind when the dashboard
 // goes would record on with nobody to stop it. So they are ended first.
 for (const signal of ['SIGINT', 'SIGTERM']) {

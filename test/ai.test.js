@@ -585,6 +585,15 @@ describe('titles from the AI', () => {
     expect(titleProblem('RIV FANS IN DREAMLAND 🤩 NOR 1-4 RIV', short, fans)).toBe('');
     expect(titleProblem('NOR FANS IN TEARS 😭 NOR 1-4 RIV', short, fans)).toMatch(/Northfield fans, and none is in the video/);
     expect(titleFacts(short, fans)[1]).toBe('Short names that may be used: NOR for Northfield, RIV for Rivermouth 04.');
+    // Accents do not matter, and neither does "'s"; a club's fans are also named by one word of its name.
+    const spain = { ...match, home: 'Atlético Norte', away: 'Unión Norte', competition: 'Peñón Cup' };
+    const norte = fansIn(spain, [['Unión Norte']]);
+    expect(titleProblem('UNION NORTE FANS IN DREAMLAND 🤩 ATLETICO NORTE 1-4 UNION NORTE', spain, norte)).toBe('');
+    for (const title of ['ATLETICO FANS IN TEARS 😭 UNION NORTE 4-1', "ATLÉTICO NORTE'S FANS IN TEARS 😭 4-1", 'Atletico’s supporters, Union Norte 4-1']) {
+      expect(titleProblem(title, spain, norte), title).toMatch(/Atlético Norte fans, and none is in the video/);
+    }
+    // "Norte" is in both names, so it says nothing about which club's fans are meant.
+    expect(titleProblem('NORTE FANS GO WILD, UNION NORTE 4-1', spain, norte)).toBe('');
     // A name is matched as a whole word: "RIV" is not named by "RIVALS", nor "Northfield" by "NORTHFIELDS".
     expect(titleProblem('RIVALS LAUGH 😂 1-4', short, fans)).toMatch(/neither club is named/);
   });

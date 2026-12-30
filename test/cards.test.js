@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readLibrary, removeClub, removeLeague, saveClub, saveLeague, startingLibrary } from '../src/cards/clubs.js';
-import { GOAL_TYPES, isIcon, minuteLabel, THUMBNAIL_SIZE } from '../src/cards/config.js';
+import { goalsScore, GOAL_TYPES, isIcon, minuteLabel, THUMBNAIL_SIZE } from '../src/cards/config.js';
 import { deleteMatch, listMatches, newMatchId, parseMatch, readMatch, saveCardPng, saveMatch, scorersFromGoals } from '../src/cards/match.js';
 import { fitSize, textWidth } from '../src/cards/measure.js';
 import { matchScore, movingLogo, movingLogoPicture, renderCard, thumbnail, THUMBNAIL_LABEL, THUMBNAIL_STREAMERS } from '../src/cards/templates.js';
@@ -269,6 +269,12 @@ describe('card templates', () => {
     expect(matchScore({ ...match, cards: [goal, red] })).toEqual({ home: 1, away: 0 });
     expect(matchScore({ ...match, cards: [goal, { ...goal, id: 'g2', homeScore: 2, awayScore: 1 }, red] })).toEqual({ home: 2, away: 1 });
     expect(matchScore({ ...match, cards: [fullTime, goal] })).toEqual({ home: 3, away: 1 });
+    // Cards made out of order, a missed penalty made last, and a goal typed again after one that did not count.
+    const at = (homeScore, awayScore, more) => ({ ...goal, homeScore, awayScore, ...more });
+    expect(matchScore({ ...match, cards: [at(2, 1), at(1, 0)] })).toEqual({ home: 2, away: 1 });
+    expect(matchScore({ ...match, cards: [at(2, 1), at(3, 1, { goalType: 'penalty-miss' })] })).toEqual({ home: 2, away: 1 });
+    expect(matchScore({ ...match, cards: [at(1, 0), at(0, 1)] })).toEqual({ home: 0, away: 1 });
+    expect(goalsScore({ ...match, cards: [fullTime, goal] })).toEqual({ home: 1, away: 0 });
   });
 
   it('draws the YouTube thumbnail: each half its club\'s bright colour with its logo blurred in it, and both logos, the names and the score in front', () => {

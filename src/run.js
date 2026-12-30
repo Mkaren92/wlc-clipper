@@ -67,7 +67,13 @@ export function run(command, args, options = {}) {
       env: options.env ? { ...process.env, ...options.env } : undefined,
       stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     });
-    if (options.input !== undefined) child.stdin.end(options.input);
+    if (options.input !== undefined) {
+      // A program that ends before it has read all of its input breaks the pipe. Its own ending says
+      // what went wrong; left without a listener, the broken pipe ended the whole dashboard, and
+      // every live recording with it (found on 2026-12-22 with a stand-in that quits at once).
+      child.stdin.on('error', () => {});
+      child.stdin.end(options.input);
+    }
     // Read as text, so a letter of several bytes that falls across two pieces is not broken in two.
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');

@@ -81,7 +81,21 @@ const ready = computed(() => actions.value.filter((one) => !one.empty && !one.er
 function addAction() {
   if (props.form.actions.length < MAX_MARK_ACTIONS) props.form.actions.push(newAction());
 }
+/** What the page is asking about before it is thrown away: 'match', or an action's key. */
+const asking = ref('');
+const hasMarks = (action) => Object.keys(action.marks ?? {}).length > 0;
+/** Whether clearing the match would lose anything typed or marked. */
+const holdsWork = computed(() => props.form.streams.some((row) => row.url.trim()) || props.form.actions.some((action) => action.time.trim() || action.label.trim() || hasMarks(action)));
+function clearAll() {
+  asking.value = '';
+  emit('clear');
+}
+function askRemoveAction(index) {
+  if (hasMarks(props.form.actions[index])) asking.value = props.form.actions[index].key;
+  else removeAction(index);
+}
 function removeAction(index) {
+  asking.value = '';
   const [gone] = props.form.actions.splice(index, 1);
   if (desk.value?.key === gone?.key) closeDesk();
   if (props.form.actions.length === 0) props.form.actions.push(newAction());
@@ -136,7 +150,11 @@ const windows = computed(() => {
   for (const job of jobs.list) if (job.kind === 'mark-window' && job.status === 'done' && job.result?.url) (by[job.result.url] ??= []).push(job.result);
   return by;
 });
-const windowJob = ref(null);
+// Counted up whenever another goal, stream, recording or part is asked for. An answer that comes
+// after that belongs to what was asked before, and is dropped: until 2026-12-22 a slow one was put
+// under the stream on the screen, and "The goal is here" would have cut its clip from another stream.
+let asked = 0;
+let pieceAsked = 0;
 
 /** The marks of the other actions of this stream in one source, for the guess. */
 const marksIn = (url, src) => ready.value.flatMap((one) => {
@@ -201,13 +219,14 @@ async function openDesk(action, url) {
   const mark = markOf(action, url);
   const recs = recordingsOf(url);
   if (recs.length > 0) {
-    // The recording the goal was marked in before, or the one with other marks of this stream, or the
-    // one that was running when the goal probably happened, or the newest.
+    // The recording the goal was marked in before, or the one that was running when the goal probably
+    // happened (after a recording broke off, that is not the one with the earlier marks), or the one
+    // with other marks of this stream, or the newest.
     const marked = mark?.src.startsWith('rec:') ? recs.find((one) => `rec:${one.id}` === mark.src) : null;
     const withMarks = recs.find((one) => marksIn(url, `rec:${one.id}`).length > 0);
     const moment = momentOf(action);
     const running = moment === null ? null : recs.find((one) => beganAt(one) <= moment && (one.endedAt === null || one.endedAt / 1000 >= moment));
-    await useSource('rec', (marked ?? withMarks ?? running ?? recs[0]).id);
+    await useSource('rec', (marked ?? running ?? withMarks ?? recs[0]).id);
     return;
   }
   // A finished stream: a stretch already here that holds the place, or else the place to download one around.
@@ -219,6 +238,9 @@ async function openDesk(action, url) {
 }
 
 function closeDesk() {
+  asked += 1;
+  pieceAsked += 1;
+  loadingPiece.value = false;
   stopRefreshing();
   desk.value = null;
   source.value = null;
@@ -228,31 +250,38 @@ function closeDesk() {
 
 /**
  * Look through one source: how much of it there is, then the piece around the place asked for
- * (`asked`, on the stream's own clock: what the owner typed for a finished stream), or else
+ * (`typed`, on the stream's own clock: what the owner typed for a finished stream), or else
  * around where the goal probably is. Until 2026-12-20 the typed place was only downloaded around
  * and then forgotten, so a stream's first goal opened nowhere.
  */
-async function useSource(kind, id, asked = null) {
+async function useSource(kind, id, typed = null) {
+  const mine = ++asked;
+  pieceAsked += 1;
+  loadingPiece.value = false;
   deskError.value = '';
   piece.value = null;
+  source.value = null;
   stopRefreshing();
   try {
-    source.value = await api.markSource(kind, id);
+    const answer = await api.markSource(kind, id);
+    if (mine !== asked) return;
+    source.value = answer;
   } catch (e) {
-    source.value = null;
-    deskError.value = e.message;
+    if (mine === asked) deskError.value = e.message;
     return;
   }
   // A recording still being written grows: asked again every ten seconds while the desk is open.
   if (source.value.running) {
     refreshing = setInterval(async () => {
       if (document.hidden || !source.value) return;
-      source.value = await api.markSource(source.value.kind, source.value.id).catch(() => source.value);
+      const answer = await api.markSource(kind, id).catch(() => null);
+      if (answer && mine === asked) source.value = answer;
     }, 10_000);
   }
-  const place = asked ?? target.value;
+  const place = typed ?? target.value;
   const at = place === null ? null : place - source.value.offset;
   if (at !== null && at >= 0 && at <= source.value.seconds) await showPiece(at);
+  if (mine !== asked) return;
   await nextTick();
   scrollStripTo(at ?? source.value.seconds);
 }
@@ -265,13 +294,16 @@ function scrollStripTo(at) {
 /** The piece of the source around a place (seconds of the source's file), in the player. */
 async function showPiece(at) {
   if (!source.value) return;
+  const mine = ++pieceAsked;
   loadingPiece.value = true;
   deskError.value = '';
   now.value = at; // the chosen picture is lit at once, while its part is cut
   try {
     const made = await api.markPiece({ kind: source.value.kind, id: source.value.id, at });
+    if (mine !== pieceAsked) return;
     piece.value = { ...made, target: at };
   } catch (e) {
+    if (mine !== pieceAsked) return;
     deskError.value = e.message;
     heard(); // the part still in the player is lit again
   }
@@ -305,16 +337,15 @@ async function downloadWindow() {
   deskError.value = '';
   try {
     const job = await api.markWindow({ url, at: placeRead.value.seconds });
-    windowJob.value = job.id;
     const result = await track(job);
     // Another goal of the same stream may have been opened meanwhile: the typed place was not for that one.
     if (desk.value?.url === url) await useSource('win', result.window, desk.value.key === key ? result.at : target.value ?? result.at);
   } catch (e) {
     if (desk.value?.url === url) deskError.value = e.message;
   }
-  windowJob.value = null;
 }
-const windowRunning = computed(() => jobs.list.find((job) => job.id === windowJob.value && isActive(job)));
+// From the list of jobs, so it is still shown after another page was on the screen.
+const windowRunning = computed(() => jobs.list.find((job) => job.kind === 'mark-window' && isActive(job)));
 
 /** "The goal is here": the mark is kept with the action at once, and the clip is cut around it. */
 async function markHere() {
@@ -354,7 +385,10 @@ const nextCell = computed(() => {
 watch([ready, urls], () => {
   if (desk.value && (!deskAction.value || !urls.value.includes(desk.value.url))) closeDesk();
 });
-watch(() => props.match, closeDesk);
+watch(() => props.match, () => {
+  closeDesk();
+  asking.value = '';
+});
 </script>
 
 <template>
@@ -418,7 +452,12 @@ watch(() => props.match, closeDesk);
           <label :for="`mg-name-${action.raw.id}`">Start of the files' names (the score after it, say)</label>
           <input :id="`mg-name-${action.raw.id}`" v-model="action.raw.label" type="text" :maxlength="MAX_FILE_LABEL * 2" placeholder="10" autocomplete="off" spellcheck="false" />
         </div>
-        <button class="fixed small icon-only go" :aria-label="`Remove action ${index + 1}`" title="Remove this action" @click="removeAction(index)"><Icon name="cross" /></button>
+        <button class="fixed small icon-only go" :aria-label="`Remove action ${index + 1}`" title="Remove this action" @click="askRemoveAction(index)"><Icon name="cross" /></button>
+      </div>
+      <div v-if="asking === action.raw.key" class="confirm" role="alertdialog" aria-label="Remove this action?">
+        <span>Remove this action and where it was marked? Clips already made stay in your videos.</span>
+        <button class="small danger" @click="removeAction(index)">Remove</button>
+        <button class="small" @click="asking = ''">Keep</button>
       </div>
       <p v-if="action.error" class="error" role="alert">{{ action.error }}</p>
       <p v-else-if="action.saidHalf" class="hint">Added time of the {{ action.saidHalf === 'first' ? '1st' : '2nd' }} half: {{ formatMatchTime(action.seconds) }} on a clock that runs on.</p>
@@ -433,9 +472,14 @@ watch(() => props.match, closeDesk);
     </div>
     <div class="row middle actions-end">
       <button class="fixed" :disabled="form.actions.length >= MAX_MARK_ACTIONS" @click="addAction"><Icon name="plus" /> Add an action</button>
-      <button class="fixed" @click="emit('clear')">Clear match {{ match + 1 }}</button>
+      <button class="fixed" @click="holdsWork ? (asking = 'match') : clearAll()">Clear match {{ match + 1 }}</button>
       <span />
       <span v-if="ready.length && urls.length" class="muted fixed">{{ markedCount }} of {{ ready.length * urls.length }} clips made</span>
+    </div>
+    <div v-if="asking === 'match'" class="confirm" role="alertdialog" :aria-label="`Clear match ${match + 1}?`">
+      <span>Clear the streams, the goals and the marks of match {{ match + 1 }}? Clips already made stay in your videos, and recordings go on.</span>
+      <button class="small danger" @click="clearAll">Clear</button>
+      <button class="small" @click="asking = ''">Keep</button>
     </div>
     <p class="hint">
       Your text goes in front of the name the tool gives each file, so all the clips of one goal start alike:
@@ -508,7 +552,7 @@ watch(() => props.match, closeDesk);
           <button class="fixed go" :disabled="!installed || placeRead.seconds === null || Boolean(windowRunning)" @click="downloadWindow">
             <Icon name="download" /> {{ windowRunning ? describe(windowRunning) : `Download ${WINDOW_SECONDS / 60} minutes around it` }}
           </button>
-          <template v-if="(windows[desk.url] ?? []).length > 1">
+          <template v-if="(windows[desk.url] ?? []).length > (source ? 1 : 0)">
             <button
               v-for="one in windows[desk.url]" :key="one.window" class="small fixed go" :class="{ primary: source?.kind === 'win' && source.id === one.window }"
               @click="useSource('win', one.window, one.at)"
@@ -528,7 +572,9 @@ watch(() => props.match, closeDesk);
         <p class="muted held numbers">
           <template v-if="source.kind === 'rec'">This recording holds {{ formatPlace(source.seconds) }}{{ source.running ? ' so far, and is still recording' : '' }}.</template>
           <template v-else>Downloaded: {{ formatPlace(source.offset) }} to {{ formatPlace(source.offset + source.seconds) }} of the stream.</template>
-          <template v-if="target !== null && target - source.offset > source.seconds"> Where this goal should be ({{ formatPlace(target) }}) is not recorded yet: wait, then press its place again.</template>
+          <template v-if="target !== null && target - source.offset > source.seconds">
+            Where this goal should be ({{ formatPlace(target) }}) {{ source.running ? 'is not recorded yet: wait, then press its place again.' : `is after the end of this ${source.kind === 'rec' ? 'recording' : 'stretch'}.` }}
+          </template>
           <template v-if="target !== null && source.kind === 'win' && target < source.offset"> Where this goal should be ({{ formatPlace(target) }}) is before this stretch.</template>
           <template v-if="target === null && !piece && !loadingPiece"> No goal is marked yet to work this one's place out from: choose the picture nearest the goal.</template>
         </p>

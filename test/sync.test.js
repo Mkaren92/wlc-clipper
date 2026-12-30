@@ -2,7 +2,7 @@
 // "GitHub" here is a bare repository in a scratch folder: nothing in these
 // tests touches the network or the owner's own data.
 import { mkdtempSync } from 'node:fs';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -11,7 +11,7 @@ import { run } from '../src/run.js';
 import { readSources, saveSources, setSourceClubs, setSourceFavourite } from '../src/sources.js';
 import { githubRepo } from '../src/sync/git.js';
 import { joinLogos, splitLogos } from '../src/sync/logos.js';
-import { mergeLibrary, mergeRecords, mergeSources, mergeSubscribers } from '../src/sync/merge.js';
+import { mergeLibrary, mergeRecords, mergeSources, mergeSubscribers, twinsIn } from '../src/sync/merge.js';
 import { createSync } from '../src/sync/sync.js';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'clipper-sync-'));
@@ -275,6 +275,91 @@ describe('syncing two machines', () => {
     expect(await clubsOf(home)).toMatchObject({ one: 'Milan', three: 'Porto' });
     expect(await has(home, 'sounds/mid.wav')).toBe('added while syncing');
     expect(await office.sync.sync()).toMatchObject({ sent: false, arrived: [], setAside: [] });
+  });
+
+  it('does not let what it sent itself win over what was changed here since', async () => {
+    // A round done again started from before what it had just sent, took that for the other PC's
+    // change, and let it win: a star taken off meanwhile came back, and nothing said so (2026-12-22).
+    await setSourceClubs(office.folders.data, 'one', ['Wrong']);
+    await setSourceFavourite(office.folders.data, 'two', true);
+    await put(office, 'briefs/mine.json', '{"id":"mine","draft":1}');
+    await put(office, 'sounds/copying.wav', 'the first half');
+    office.hooks.pause = async () => {
+      office.hooks.pause = null;
+      await setSourceClubs(office.folders.data, 'one', ['Right']);
+      await setSourceFavourite(office.folders.data, 'two', false);
+      await put(office, 'briefs/mine.json', '{"id":"mine","draft":2}');
+      await put(office, 'sounds/copying.wav', 'the first half and the second');
+    };
+    expect(await office.sync.sync()).toMatchObject({ state: 'synced', arrived: [], setAside: [], clashes: [] });
+    expect((await clubsOf(office)).one).toBe('Right');
+    expect(await favouritesOf(office)).toEqual([]);
+    expect(await has(office, 'briefs/mine.json')).toBe('{"id":"mine","draft":2}');
+    expect(await has(office, 'sounds/copying.wav')).toBe('the first half and the second');
+    await home.sync.sync();
+    expect((await clubsOf(home)).one).toBe('Right');
+    expect(await has(home, 'sounds/copying.wav')).toBe('the first half and the second');
+    // Put back as the tests after this one expect it.
+    await setSourceClubs(office.folders.data, 'one', ['Milan']);
+    await office.sync.sync();
+    await home.sync.sync();
+  });
+
+  it('does not write over a list changed while it was writing the files before it', async () => {
+    await setSourceClubs(home.folders.data, 'two', ['Roma']);
+    for (let n = 0; n < 40; n++) await put(home, `sounds/many-${n}.wav`, `sound ${n}`);
+    await home.sync.sync();
+    // The club is chosen once the first of the arriving sounds is here, before the lists are written.
+    const watching = (async () => {
+      for (;;) {
+        if (await has(office, 'sounds/many-0.wav')) return setSourceClubs(office.folders.data, 'three', ['Genoa']);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    })();
+    const result = await office.sync.sync();
+    await watching;
+    expect(result.arrived.filter((name) => name.startsWith('sounds/many-'))).toHaveLength(40);
+    expect(await clubsOf(office)).toMatchObject({ two: 'Roma', three: 'Genoa' });
+    await office.sync.sync();
+    await home.sync.sync();
+    expect(await clubsOf(home)).toMatchObject({ two: 'Roma', three: 'Genoa' });
+    await setSourceClubs(office.folders.data, 'three', ['Porto']);
+    for (let n = 0; n < 40; n++) await rm(path.join(office.folders.sounds, `many-${n}.wav`));
+    await office.sync.sync();
+    await home.sync.sync();
+  }, 60_000); // six rounds of real git: 2 s alone, over 5 beside the whole suite
+
+  it('never sends a list no list can be read from, and goes on once it is put right', async () => {
+    const good = await has(office, 'data/sources.json');
+    const before = await sh(['-C', github, 'rev-parse', 'main']);
+    await put(office, 'data/sources.json', good.slice(0, 200));
+    await expect(office.sync.sync()).rejects.toThrow(/nothing was sent/);
+    expect((await sh(['-C', github, 'rev-parse', 'main'])).stdout).toBe(before.stdout);
+    await put(office, 'data/sources.json', good);
+    expect(await office.sync.sync()).toMatchObject({ state: 'synced', arrived: [], clashes: [] });
+  });
+
+  it('removes an old lock git left when it was cut off, and leaves a fresh one alone', async () => {
+    const lock = path.join(office.folders.data, '.sync', 'repo', '.git', 'index.lock');
+    await writeFile(lock, '');
+    await expect(office.sync.sync()).rejects.toThrow();
+    const old = new Date(Date.now() - 11 * 60_000);
+    await utimes(lock, old, old);
+    expect(await office.sync.sync()).toMatchObject({ state: 'synced' });
+  });
+
+  it('keeps what clashed until the owner has seen it', async () => {
+    await office.sync.keepClashes(['channel one']);
+    await office.sync.keepClashes([]);
+    await office.sync.keepClashes(['channel one', 'brief x']);
+    expect(await office.sync.clashesKept()).toEqual(['channel one', 'brief x']);
+    await office.sync.clearClashes();
+    expect(await office.sync.clashesKept()).toEqual([]);
+  });
+
+  it('names a channel that was added on both machines', () => {
+    expect(twinsIn([channel('a'), channel('b'), { ...channel('c'), name: 'Again', url: 'https://www.youtube.com/@A' }])).toEqual([expect.stringMatching(/^Again \(added on both PCs/)]);
+    expect(twinsIn([channel('a'), channel('b')])).toEqual([]);
   });
 
   it('changes nothing without the internet, and sends the work on the next try', async () => {

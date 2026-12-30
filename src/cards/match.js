@@ -9,7 +9,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { movingLogo } from './templates.js';
-import { CARD_SIZES, GOAL_TYPES, goalType, isIcon, minuteLabel, RED_TYPES } from './config.js';
+import { CARD_SIZES, GOAL_TYPES, goalsScore, goalType, isIcon, minuteLabel, RED_TYPES } from './config.js';
 
 const ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const id = z.string().regex(ID, 'an id is lower-case letters, digits and dashes');
@@ -210,11 +210,11 @@ export function scorersFromGoals(match) {
     lines[goal.team].set(scorer, minutes);
   }
   const write = (map) => [...map].map(([scorer, minutes]) => `${scorer} ${minutes.filter(Boolean).join(', ')}`.trim());
-  const last = goals.at(-1);
+  const score = goalsScore(match);
   return {
     homeScorers: write(lines.home),
     awayScorers: write(lines.away),
-    homeScore: last?.homeScore ?? 0,
-    awayScore: last?.awayScore ?? 0,
+    homeScore: score?.home ?? 0,
+    awayScore: score?.away ?? 0,
   };
 }

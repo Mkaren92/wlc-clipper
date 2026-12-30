@@ -29,6 +29,16 @@ describe('readProbeJson', () => {
     expect([info.width, info.height, info.isVertical]).toEqual([1080, 1920, true]);
   });
 
+  it('gives the size a squeezed picture is shown at, upright or on its side, and leaves nearly square pixels alone', () => {
+    const read = (stream) => readProbeJson('a.mp4', { streams: [{ codec_type: 'video', width: 720, height: 576, avg_frame_rate: '25/1', ...stream }], format: { duration: '10' } });
+    expect(read({ sample_aspect_ratio: '64:45' })).toMatchObject({ width: 1024, height: 576, squeezed: true });
+    expect(read({ sample_aspect_ratio: '64:45', tags: { rotate: '90' } })).toMatchObject({ width: 576, height: 1024, squeezed: true });
+    for (const ratio of ['1:1', '0:1', 'N/A', undefined, '1081:1080']) {
+      const info = read({ sample_aspect_ratio: ratio });
+      expect([info.width, info.height, 'squeezed' in info], String(ratio)).toEqual([720, 576, false]);
+    }
+  });
+
   it('ignores cover art and rejects a file with no video', () => {
     const cover = { ...video, disposition: { attached_pic: 1 } };
     expect(() => readProbeJson('a.mp3', { streams: [cover, audio], format: { duration: '1' } })).toThrow(

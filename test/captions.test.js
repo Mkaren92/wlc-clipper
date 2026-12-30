@@ -7,7 +7,7 @@ import { displayText, groupWords } from '../src/captions/group.js';
 import { findVoiceLevels, LEVEL_STEP, readVoiceLevels, snapToVoice } from '../src/captions/onsets.js';
 import { findPauses, readPauses, snapToSpeech } from '../src/captions/pauses.js';
 import { run } from '../src/run.js';
-import { captionWidth } from '../src/captions/width.js';
+import { captionWidth, longestHookWord } from '../src/captions/width.js';
 import { CAPTION_AREA } from '../src/layout.js';
 import { formatAssTime } from '../src/time.js';
 import { checkTranscript } from '../src/transcribe/index.js';
@@ -72,6 +72,22 @@ describe('groupWords', () => {
       10,
     );
     expect(groups).toEqual([{ text: 'LAST', start: 9.8, end: 10 }]);
+  });
+
+  it('shows both lines when two begin at the same instant', () => {
+    const at = (text, start, end) => ({ text, start, end });
+    // Several words with one time: the first line was never shown.
+    const groups = groupWords([at('one', 1, 1), at('two.', 1, 1), at('three', 1, 2), at('four', 2.1, 2.4)], 10);
+    expect(groups.map((group) => group.text)).toEqual(['ONE TWO', 'THREE FOUR']);
+    expect(groups[0]).toMatchObject({ start: 1, end: groups[1].start });
+    expect(groups[1].start - 1).toBeCloseTo(0.3, 5);
+    // None has any length at all: each still gets a moment, in order.
+    const bare = groupWords([at('a.', 5, 5), at('b.', 5, 5), at('c.', 5, 5)], 10);
+    expect(bare.map((group) => group.text)).toEqual(['A', 'B', 'C']);
+    for (const [i, group] of bare.entries()) {
+      expect(group.end).toBeGreaterThan(group.start);
+      if (i > 0) expect(group.start).toBeGreaterThanOrEqual(bare[i - 1].end);
+    }
   });
 
   it('skips words that are only punctuation', () => {
@@ -225,6 +241,15 @@ describe('displayText', () => {
     ['{\\b1}bold', 'B1BOLD'],
     ['$5', '$5'],
     ['—', ''],
+    // What belongs to a number stays: "2.5 goals" was drawn as "25 GOALS".
+    ['2.5', '2.5'],
+    ['$1,000.', '$1,000'],
+    ['10:30,', '10:30'],
+    ['1.', '1'],
+    ['a.m.', 'AM'],
+    // A long dash between two of them is drawn as a hyphen, not left out.
+    ['2–1', '2-1'],
+    ['wait—what', 'WAIT-WHAT'],
   ])('shows %j as %j', (text, shown) => {
     expect(displayText(text)).toBe(shown);
   });
@@ -294,6 +319,17 @@ describe('buildAss', () => {
     const ass = buildAss({ groups: wide, layout: 'center', clipSeconds: 30 });
     // At size 76 the line is 1016 px wide against 960 allowed, so it is shrunk to 94% (81% at the old 88).
     expect(ass).toContain(',,{\\fscx94\\fscy94}WWWWWW MMMMM WWWWW');
+  });
+
+  it('draws a hook smaller when one of its words is wider than the line, and leaves every other hook as it was', () => {
+    const hookOf = (hook) => buildAss({ hook, layout: 'center', clipSeconds: 10 }).split('\n').find((line) => line.startsWith('Dialogue:')).split(',').slice(9).join(',');
+    expect(hookOf('He did NOT expect that at all, not even a little')).toBe('{\\q0}He did NOT expect that at all, not even a little');
+    const long = hookOf('GOOOOOOOOOOOOOOOOOOOOOOOOAL by him');
+    const percent = Number(/^\{\\q0\\fscx(\d+)\\fscy\1\}GOOOO/.exec(long)?.[1]);
+    expect(percent).toBeGreaterThan(50);
+    expect((longestHookWord('GOOOOOOOOOOOOOOOOOOOOOOOOAL') * percent) / 100).toBeLessThanOrEqual(920);
+    // The end card's text keeps its place at the bottom.
+    expect(buildAss({ endCard: { text: 'W'.repeat(30), seconds: 2 }, layout: 'center', clipSeconds: 10 })).toMatch(/\{\\an2\\q0\\fscx\d+\\fscy\d+\}WWW/);
   });
 
   it('ends the captions where the overlay warning expects them', () => {

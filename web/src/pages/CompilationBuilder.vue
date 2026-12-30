@@ -5,11 +5,12 @@ import { goalType, isIcon, minuteLabel, soundKindOf, THUMBNAIL_SIZE } from '../.
 import { matchScore, thumbnail } from '../../../src/cards/templates.js';
 import { COMBINE_SIZES } from '../../../src/combine/layout.js';
 import { goalInClip, GOAL_SHARES, GOAL_SHOWN_AFTER, goalSourceOf, goalSplit, lineUpGoal } from '../../../src/compilation/goal.js';
-import { afterGoal } from '../../../src/marks/sums.js';
+import { afterGoal, MARK_AFTER } from '../../../src/marks/sums.js';
 import { buildDescription, chapterProblem, chaptersOf, countHashtags, creditsOf, fansIn, MAX_DESCRIPTION_BYTES, MAX_HASHTAGS, MAX_TAGS_LENGTH, MAX_TITLE, STANDING_POST, suggestHashtags, suggestTags, tagsLength, tagsOf, titleIdeas } from '../../../src/compilation/description.js';
 import { madeName } from '../../../src/fetchLink.js';
 import { api } from '../api.js';
 import { cardPng, download, loadCardFont } from '../cardPng.js';
+import { drafts } from '../drafts.js';
 import { creditedStreamers, facePicture, thumbnailMatch } from '../thumbnail.js';
 import { clock } from '../format.js';
 import Icon from '../components/Icon.vue';
@@ -22,7 +23,9 @@ const LIBRARIES = { in: 'Videos', parts: 'Parts', clips: 'Clips', combined: 'Com
 const STATE_NAMES = { waiting: 'Waiting', working: 'Working…', done: 'Done', reused: 'Done (kept from last time)' };
 
 const compilations = ref([]);
-const current = ref(null); // the compilation being edited: a copy, saved with Save or Generate
+// The compilation being edited: a copy, saved with Save or Generate. What is changed and not saved
+// yet is kept when another one or another page is opened (drafts.js).
+const { current, unsaved, kept } = drafts.compilations;
 const matches = ref([]);
 const sounds = ref({ files: [], automatic: {}, lengths: {} }); // what can play under a card
 const sources = ref([]); // for filling in the credit of a fetched video
@@ -48,28 +51,14 @@ const dropping = ref(false);
 const confirming = ref('');
 const dragged = ref(-1);
 const lastResult = ref(null);
-
-// What the open compilation looked like when it was last saved or opened, to tell when it has changes.
-const savedText = ref('');
 const draft = (value) => JSON.stringify({ name: value.name, preset: value.preset, items: value.items, post: value.post, outline: value.outline });
-const unsaved = computed(() => current.value !== null && draft(current.value) !== savedText.value);
 
 let onScreen = true;
-// The typed text for the video's page waits for Save, so the browser asks before a reload or a
-// closed tab would lose it.
-const askBeforeLeaving = (event) => {
-  if (!unsaved.value) return;
-  event.preventDefault();
-  event.returnValue = '';
-};
-window.addEventListener('beforeunload', askBeforeLeaving);
 onUnmounted(() => {
   onScreen = false;
   stopHearing();
-  window.removeEventListener('beforeunload', askBeforeLeaving);
 });
 
-const copy = (value) => JSON.parse(JSON.stringify(value));
 const newId = () => `i${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
 const key = (item) => `${item.library}/${item.name}`;
 
@@ -99,12 +88,21 @@ async function load() {
 onMounted(async () => {
   // The thumbnail's words are in the cards' font, which the page has to be given.
   await Promise.all([load(), loadCardFont().catch(() => {})]);
-  if (compilations.value.length > 0) open(compilations.value[0]);
+  const one = drafts.compilations.pick(compilations.value);
+  if (one) open(one);
+});
+// "Open" in the side column, pressed while this page is open already.
+watch(drafts.compilations.wanted, async (id) => {
+  if (!id || compilations.value.length === 0) return;
+  drafts.compilations.wanted.value = '';
+  await load();
+  const one = compilations.value.find((c) => c.id === id);
+  if (one) open(one);
 });
 
 function open(saved) {
-  current.value = copy(saved);
-  savedText.value = draft(current.value);
+  confirming.value = '';
+  drafts.compilations.open(saved);
   lastResult.value = null;
   note.value = '';
   for (const item of current.value.items) {
@@ -133,7 +131,7 @@ async function remove(id) {
   try {
     await api.deleteCompilation(id);
     confirming.value = '';
-    if (current.value?.id === id) current.value = null;
+    drafts.compilations.remove(id);
     await load();
   } catch (e) {
     error.value = e.message;
@@ -424,7 +422,7 @@ const blankIsNull = (item, field, value) => (item[field] = value === '' || value
 
 // --- Saving and generating ----------------------------------------------------------
 
-const job = computed(() => jobs.list.find((j) => j.kind === 'compile' && isActive(j) && j.label === current.value?.name));
+const job = computed(() => jobs.list.find((j) => j.kind === 'compile' && isActive(j) && j.about === current.value?.id));
 /** What to show beside an item: its state in the run going on, or in the one just finished. */
 function state(index) {
   const running = job.value?.detail?.items?.[index];
@@ -435,17 +433,24 @@ function state(index) {
 
 async function save() {
   error.value = '';
+  const editing = current.value;
+  const sent = draft(editing);
   try {
-    const saved = await api.saveCompilation(current.value);
+    const saved = await api.saveCompilation(editing);
     await load();
-    current.value = copy(saved);
-    savedText.value = draft(current.value);
-    note.value = 'Saved.';
+    note.value = drafts.compilations.settle(editing, sent, saved) ? 'Saved as it was when you pressed Save. What you changed since is still here.' : 'Saved.';
     return saved;
   } catch (e) {
     error.value = e.message;
     return null;
   }
+}
+/** Put the compilation back as it is saved. */
+function discard() {
+  const saved = compilations.value.find((c) => c.id === current.value.id);
+  drafts.compilations.close();
+  confirming.value = '';
+  if (saved) open(saved);
 }
 
 // --- The thumbnail --------------------------------------------------------------
@@ -586,9 +591,12 @@ async function generate() {
   note.value = '';
   try {
     const started = await api.generate(saved.id);
-    lastResult.value = await track(started);
-    // The result is on this page already, so the side column need not announce it.
-    if (onScreen) jobs.dismissed.push(started.id);
+    const result = await track(started);
+    // The result is on this page already, so the side column need not announce it, unless the owner has moved on.
+    if (current.value?.id === saved.id) {
+      lastResult.value = result;
+      if (onScreen) jobs.dismissed.push(started.id);
+    }
     await load();
     const fresh = compilations.value.find((c) => c.id === saved.id);
     if (fresh && current.value?.id === saved.id) Object.assign(current.value, { final: fresh.final, description: fresh.description, made: fresh.made });
@@ -607,6 +615,7 @@ async function generate() {
       <div v-for="saved in compilations" :key="saved.id" class="entry" :class="{ current: current?.id === saved.id }">
         <button class="open" @click="open(saved)">
           <strong>{{ saved.name }}</strong>
+          <span v-if="kept[saved.id]" class="chip warn">changes not saved</span>
           <span class="muted">{{ saved.items.length }} {{ saved.items.length === 1 ? 'item' : 'items' }} · {{ saved.preset === 'portrait' ? '1080×1920' : '1920×1080' }}</span>
         </button>
         <div v-if="confirming !== saved.id" class="row tools">
@@ -687,7 +696,7 @@ async function generate() {
         <p class="hint first">
           A card plays a sound and is shown exactly as long as that sound. The sounds are your own: put audio files
           in the project's <code>sounds</code> folder and reload. A file named <code>goal</code>,
-          <code>red</code>, <code>var</code> or <code>fulltime</code> (for example <code>goal.mp3</code>) is used for every card of that
+          <code>red</code>, <code>var</code>, <code>penalty</code> or <code>fulltime</code> (for example <code>goal.mp3</code>) is used for every card of that
           kind without choosing anything. A card with no such file is silent and shown for 3 seconds.
         </p>
         <p v-if="matches.length === 0" class="empty">No saved cards yet. Make some on the Cards page first.</p>
@@ -971,8 +980,10 @@ async function generate() {
                       {{ item.goal.after }} s after the goal. Then the streamer fills the screen.
                     </p>
                     <p class="hint">
-                      The player shows the part of the picture that will show. In each clip below the goal is taken to
-                      be 25 s before the clip's end; mark it on a clip only where the streamer reacts somewhere else.
+                      The player shows the part of the picture that will show. In a clip made with “Mark goals by hand”
+                      the goal is where you marked it. In any other clip it is taken to be some seconds before the end
+                      ({{ MARK_AFTER }} for a marked clip from before, {{ afterGoal('') }} for the rest): each clip below says which, and you
+                      can mark it there.
                     </p>
                   </div>
                 </div>
@@ -1153,6 +1164,13 @@ async function generate() {
         <span v-if="job" class="say" role="status"><span class="spinner" aria-hidden="true" /> {{ job.step === 'joining' ? 'Joining the segments…' : 'Making the segments…' }}</span>
         <span v-else-if="unsaved" class="say"><span class="chip warn">Changes not saved</span></span>
         <span v-else role="status" class="say muted">{{ note || 'Everything is saved.' }}</span>
+        <template v-if="unsaved && !job">
+          <button v-if="confirming !== 'discard'" @click="confirming = 'discard'">Discard changes</button>
+          <template v-else>
+            <button class="danger" @click="discard">Discard them</button>
+            <button @click="confirming = ''">Keep them</button>
+          </template>
+        </template>
         <button :disabled="Boolean(job) || !unsaved" @click="save">Save</button>
         <button class="primary" :disabled="Boolean(job) || current.items.length === 0" @click="generate"><Icon name="film" /> Generate the video</button>
       </div>

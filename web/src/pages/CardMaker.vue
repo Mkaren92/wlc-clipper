@@ -3,10 +3,11 @@
 // The preview and the exported PNG come from the same template functions
 // (src/cards/templates.js), so they always match.
 import { computed, onMounted, ref } from 'vue';
-import { CARD_SIZES, GOAL_TYPES, goalType, minuteLabel, RED_TYPES } from '../../../src/cards/config.js';
-import { movingLogo, movingLogoPicture, renderCard } from '../../../src/cards/templates.js';
+import { CARD_SIZES, GOAL_TYPES, goalsScore, goalType, minuteLabel, RED_TYPES } from '../../../src/cards/config.js';
+import { MAX_SCORERS, movingLogo, movingLogoPicture, renderCard } from '../../../src/cards/templates.js';
 import { api } from '../api.js';
 import { cardPng, download, iconFromFile, loadCardFont } from '../cardPng.js';
+import { drafts } from '../drafts.js';
 import ClubLibrary from '../components/ClubLibrary.vue';
 import Icon from '../components/Icon.vue';
 import TrashButton from '../components/TrashButton.vue';
@@ -18,17 +19,16 @@ const pickLeague = ref('');
 const clubsToPick = computed(() => library.value.clubs.filter((club) => club.league === pickLeague.value));
 
 const matches = ref([]);
-const match = ref(null); // the match being edited: a copy, saved with the Save button
+// The match being edited: a copy, saved with the Save button. What is changed and not saved yet is
+// kept when another match or page is opened (drafts.js).
+const { current: match, unsaved, kept, waitingNew, isNew } = drafts.cards;
 const cardId = ref('');
 const size = ref('landscape');
-const note = ref('');
+const note = ref(''); // what was done, shown while everything is saved
+const waitingNote = ref(''); // about what is not saved yet, shown beside "Changes not saved"
 const error = ref('');
 const saving = ref(false);
 const confirming = ref('');
-
-// What the open match looked like when it was last saved or opened, to tell when it has changes.
-const savedText = ref('');
-const unsaved = computed(() => match.value !== null && JSON.stringify(match.value) !== savedText.value);
 
 const card = computed(() => match.value?.cards.find((c) => c.id === cardId.value) ?? null);
 const svg = computed(() => (card.value ? renderCard({ match: match.value, card: card.value, size: size.value }) : ''));
@@ -46,49 +46,70 @@ async function load() {
 onMounted(async () => {
   await Promise.all([load(), loadCardFont().catch(() => {}), api.clubs().then((answer) => (library.value = answer), () => {})]);
   pickLeague.value = library.value.leagues[0]?.id ?? '';
-  if (matches.value.length > 0) open(matches.value[0]);
+  if (isNew() && unsaved.value) showFirstCard(); // a match typed in before and never saved is still here
+  else {
+    const one = drafts.cards.pick(matches.value);
+    if (one) open(one);
+  }
 });
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const newId = () => `c${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
 
+/** Show the first card, unless one of this match's is shown already. */
+function showFirstCard() {
+  if (!match.value.cards.some((c) => c.id === cardId.value)) cardId.value = match.value.cards[0]?.id ?? '';
+}
 function open(saved) {
-  match.value = copy(saved);
-  savedText.value = JSON.stringify(match.value);
-  cardId.value = match.value.cards[0]?.id ?? '';
+  drafts.cards.open(saved);
+  showFirstCard();
   note.value = '';
+  waitingNote.value = '';
+  confirming.value = '';
+}
+function resume(key) {
+  drafts.cards.resume(key);
+  showFirstCard();
+  note.value = '';
+  waitingNote.value = '';
+  confirming.value = '';
+}
+/** Put the match back as it is saved. One that was never saved is closed. */
+function discard() {
+  const saved = matches.value.find((one) => one.id === match.value.id) ?? matches.value[0];
+  drafts.cards.close();
+  if (saved) open(saved);
+  confirming.value = '';
 }
 
 function newMatch() {
-  match.value = { id: null, home: '', away: '', competition: '', date: '', colours: { home: '#a50044', away: '#1d4ed8' }, short: { home: '', away: '' }, icons: { home: '', away: '' }, cards: [] };
+  drafts.cards.openNew({ id: null, home: '', away: '', competition: '', date: '', colours: { home: '#a50044', away: '#1d4ed8' }, short: { home: '', away: '' }, icons: { home: '', away: '' }, cards: [] });
   cardId.value = '';
   note.value = '';
-  savedText.value = '';
+  waitingNote.value = '';
 }
 
 function duplicateMatch(saved) {
-  match.value = { ...copy(saved), id: null, cards: copy(saved.cards).map((c) => ({ ...c, id: newId() + c.id.slice(-2) })) };
-  cardId.value = match.value.cards[0]?.id ?? '';
-  note.value = 'This is a copy. Change what you need, then save it as a new match.';
-  savedText.value = '';
+  drafts.cards.openNew({ ...copy(saved), id: null, cards: copy(saved.cards).map((c) => ({ ...c, id: newId() + c.id.slice(-2) })) }, { worthKeeping: true });
+  showFirstCard();
+  waitingNote.value = 'This is a copy. Change what you need, then save it as a new match.';
 }
 
 async function removeMatch(id) {
   try {
     await api.deleteMatch(id);
     confirming.value = '';
-    if (match.value?.id === id) match.value = null;
+    drafts.cards.remove(id);
     await load();
   } catch (e) {
     error.value = e.message;
   }
 }
 
-/** The score after the latest goal card, as a starting point for the next card. */
+/** The score after the goals so far, as a starting point for the next card. */
 function latestScore() {
-  const goals = match.value.cards.filter((c) => c.type === 'goal');
-  const last = goals.at(-1);
-  return { homeScore: last?.homeScore ?? 0, awayScore: last?.awayScore ?? 0 };
+  const score = goalsScore(match.value);
+  return { homeScore: score?.home ?? 0, awayScore: score?.away ?? 0 };
 }
 
 /**
@@ -128,26 +149,19 @@ function duplicateCard(original) {
   cardId.value = twin.id;
 }
 
-// Deleting a card of a saved match takes effect at once: the match is saved
-// without it, and the server removes the card's pictures. Other changes made
-// since the last save are saved with it.
+// Deleting a card of a saved match takes effect at once: the match is saved without it, and the
+// server removes the card's pictures. Other changes made since the last save are saved with it,
+// so the other cards are drawn again too: a compilation shows their pictures, not their text.
 async function removeCard(target) {
   match.value.cards = match.value.cards.filter((c) => c.id !== target.id);
   if (cardId.value === target.id) cardId.value = match.value.cards[0]?.id ?? '';
   confirming.value = '';
   if (!match.value.id) return; // a match that was never saved has nothing stored to delete
   if (problem.value) {
-    note.value = 'The card is removed here. Enter both team names and save to make it final.';
+    waitingNote.value = 'The card is removed here. Enter both team names and save to make it final.';
     return;
   }
-  try {
-    await api.saveMatch(match.value);
-    await load();
-    savedText.value = JSON.stringify(match.value);
-    note.value = 'Card deleted.';
-  } catch (e) {
-    error.value = e.message;
-  }
+  if (await save()) note.value = 'Card deleted.';
 }
 
 // --- Club icons -------------------------------------------------------------------
@@ -213,13 +227,17 @@ const problem = computed(() => {
   return '';
 });
 
-/** Save the match, then draw and store the pictures of every card, in both sizes. */
+/** Save the match, then draw and store the pictures of every card, in both sizes. True when all of it went well. */
 async function save() {
   saving.value = true;
   error.value = '';
   note.value = '';
+  waitingNote.value = '';
+  const editing = match.value;
+  const sent = JSON.stringify(editing);
+  let done = false;
   try {
-    const saved = match.value.id ? await api.saveMatch(match.value) : await api.createMatch(match.value);
+    const saved = editing.id ? await api.saveMatch(editing) : await api.createMatch(editing);
     for (const c of saved.cards) {
       for (const [name, { width, height }] of Object.entries(CARD_SIZES)) {
         await api.saveCardPng(saved.id, c.id, name, await cardPng(renderCard({ match: saved, card: c, size: name }), width, height));
@@ -233,16 +251,17 @@ async function save() {
         }
       }
     }
-    const keep = cardId.value;
     await load();
-    match.value = copy(saved);
-    savedText.value = JSON.stringify(match.value);
-    cardId.value = saved.cards.some((c) => c.id === keep) ? keep : saved.cards[0]?.id ?? '';
+    const changed = drafts.cards.settle(editing, sent, saved);
+    if (match.value) showFirstCard();
+    if (changed) waitingNote.value = 'Saved as it was when you pressed Save. What you changed since is still here.';
     note.value = `Saved, with ${saved.cards.length} ${saved.cards.length === 1 ? 'card' : 'cards'} ready for compilations.`;
+    done = true;
   } catch (e) {
     error.value = e.message;
   }
   saving.value = false;
+  return done;
 }
 
 async function exportPng(name) {
@@ -265,15 +284,23 @@ async function exportPng(name) {
         <button :aria-pressed="mode === 'clubs'" @click="mode = 'clubs'">Leagues and clubs</button>
       </div>
       <h2>Matches</h2>
-      <button class="primary" @click="newMatch(); mode = 'matches'"><Icon name="plus" /> New match</button>
+      <button class="primary" :disabled="saving" @click="newMatch(); mode = 'matches'"><Icon name="plus" /> New match</button>
       <p v-if="matches.length === 0" class="empty">No saved matches yet. Start one with “New match”.</p>
+      <!-- Typed in and never saved, put aside when another match was opened. -->
+      <div v-for="[key, waiting] in waitingNew()" :key="key" class="entry">
+        <button class="open" :disabled="saving" @click="resume(key); mode = 'matches'">
+          <strong>{{ waiting.home || 'Home' }} v {{ waiting.away || 'Away' }}</strong>
+          <span class="chip warn">not saved yet</span>
+        </button>
+      </div>
       <div v-for="saved in matches" :key="saved.id" class="entry" :class="{ current: match?.id === saved.id }">
-        <button class="open" @click="open(saved); mode = 'matches'">
+        <button class="open" :disabled="saving" @click="open(saved); mode = 'matches'">
           <strong>{{ saved.home }} v {{ saved.away }}</strong>
+          <span v-if="kept[saved.id]" class="chip warn">changes not saved</span>
           <span class="muted">{{ [saved.competition, saved.date].filter(Boolean).join(' · ') || 'No details' }} · {{ saved.cards.length }} cards</span>
         </button>
         <div v-if="confirming !== `match:${saved.id}`" class="row tools">
-          <button class="fixed small" @click="duplicateMatch(saved)">Duplicate</button>
+          <button class="fixed small" :disabled="saving" @click="duplicateMatch(saved)">Duplicate</button>
           <TrashButton class="fixed" :label="`Delete the match ${saved.home} v ${saved.away}`" @click="confirming = `match:${saved.id}`" />
         </div>
         <div v-else class="confirm" role="alertdialog">
@@ -472,6 +499,9 @@ async function exportPng(name) {
             <button class="fixed" @click="fillFromGoals">Fill from the goal cards</button>
           </div>
           <p class="muted hint">One scorer per line. “Fill from the goal cards” replaces both lists and the score with what the goal cards say.</p>
+          <p v-if="Math.max(card.homeScorers?.length ?? 0, card.awayScorers?.length ?? 0) > MAX_SCORERS" class="hint bad" role="status">
+            The card has room for {{ MAX_SCORERS }} scorers on each side. The ones below that are not on it: put two on one line.
+          </p>
           <div class="row">
             <div><label for="home-scorers">{{ match.home || 'Home' }} scorers</label><textarea id="home-scorers" v-model="homeLines" rows="4" /></div>
             <div><label for="away-scorers">{{ match.away || 'Away' }} scorers</label><textarea id="away-scorers" v-model="awayLines" rows="4" /></div>
@@ -482,8 +512,15 @@ async function exportPng(name) {
       <!-- Always in view, so a change is never left unsaved by accident. -->
       <div class="savebar">
         <span v-if="problem" class="say problem"><Icon name="alert" /> {{ problem }}</span>
-        <span v-else-if="unsaved" class="say"><span class="chip warn">Changes not saved</span> {{ note }}</span>
-        <span v-else role="status" class="say muted">{{ note || 'Everything is saved.' }}</span>
+        <span v-else-if="unsaved" class="say"><span class="chip warn">Changes not saved</span> {{ waitingNote }}</span>
+        <span v-else role="status" class="say muted">{{ note || (match.id ? 'Everything is saved.' : 'Nothing to save yet.') }}</span>
+        <template v-if="unsaved && !saving">
+          <button v-if="confirming !== 'discard'" @click="confirming = 'discard'">Discard changes</button>
+          <template v-else>
+            <button class="danger" @click="discard">{{ match.id ? 'Discard them' : 'Discard this match' }}</button>
+            <button @click="confirming = ''">Keep them</button>
+          </template>
+        </template>
         <button class="primary" :disabled="saving || Boolean(problem)" @click="save">
           <span v-if="saving" class="spinner" aria-hidden="true" /> {{ saving ? 'Saving…' : 'Save match and cards' }}
         </button>

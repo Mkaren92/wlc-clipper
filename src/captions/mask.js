@@ -49,6 +49,12 @@ const ENDINGS = ['', 's', 'es', 'ed', 'ing', 'y'];
 // the name of a country.
 const SLUR = /^(nigger|nigga|faggot|retard)(s|ed)?$/;
 
+// Innocent words with a root of INSIDE in them, as they are compared (doubled letters taken out):
+// a mishit shot, which commentary is full of, the mushroom, and Japanese names (Yamashita, Kinoshita).
+const INNOCENT = /^(mishit.*|shitake.*|\p{L}{2,}shita)$/u;
+// "The bastard's fault": the ending is not part of the word that is compared.
+const OWNER = /['’]s$/i;
+
 /**
  * Cover the swear words in a line of text. Everything else, and the length
  * of the text, stays as it is.
@@ -67,19 +73,22 @@ function maskWord(word) {
   const core = found[0];
   const [before, after] = [word.slice(0, found.index), word.slice(found.index + core.length)];
 
-  if (SLUR.test(core.toLowerCase())) return before + core[0] + '*'.repeat(core.length - 1) + after;
+  const owned = core.replace(OWNER, '');
+  if (SLUR.test(owned.toLowerCase())) return before + core[0] + '*'.repeat(owned.length - 1) + core.slice(owned.length) + after;
 
   // A shouted word is written with its letters stretched ("fuuuck"), so the
   // word is compared as runs of the same letter, each counted once.
   const runs = runsOf(core);
   const bare = runs.map((run) => run.letter).join('');
+  const whole = bare.replace(OWNER, '');
+  if (INNOCENT.test(whole)) return word;
   const cover = new Set(); // which runs to cover
 
   for (const { root, at } of INSIDE) {
     for (let from = bare.indexOf(root); from !== -1; from = bare.indexOf(root, from + 1)) at.forEach((i) => cover.add(from + i));
   }
   for (const { root, at } of WHOLE) {
-    if (ENDINGS.some((ending) => bare === root + ending)) at.forEach((i) => cover.add(i));
+    if (ENDINGS.some((ending) => whole === root + ending)) at.forEach((i) => cover.add(i));
   }
   if (cover.size === 0) return word;
 

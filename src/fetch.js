@@ -6,7 +6,8 @@
 // of at most 3 hours, and only from a channel the owner has marked as agreed in
 // the sources list.
 import { lstatSync } from 'node:fs';
-import { access, chmod, mkdir, readdir, rename, rm, statfs } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, statfs } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { clipSlug } from './cut.js';
@@ -28,8 +29,9 @@ import { formatClock } from './time.js';
  * @property {() => Promise<boolean>} isInstalled
  * @property {(url: string) => Promise<{ site?: 'youtube' | 'twitch', id: string, title: string, channel: string, channelId: string, handle: string, login?: string, duration: number, live?: string, chat?: boolean }>} info
  *   `live` is the stream's state: "is_live" while it is going on. `login` is a Twitch video's channel
- * @property {(job: { url: string, start: number, end: number, whole?: boolean, dir: string, name: string, onStep?: (step: string) => void }) => Promise<{ slow?: string } | void>} download
- *   writes `<dir>/<name>.mp4`; `slow` says why the fast way was not used, when it was not
+ * @property {(job: { url: string, start: number, end: number, whole?: boolean, dir: string, name: string, onStep?: (step: string) => void }) => Promise<{ slow?: string, holes?: boolean } | void>} download
+ *   writes `<dir>/<name>.mp4`; `slow` says why the fast way was not used, when it was not; `holes` that
+ *   some pieces of the video could not be had
  * @property {(job: { url: string, dir: string, name: string }) => Promise<string>} [chat]
  *   fetches only a video's chat replay into `<dir>/<name>.live_chat.json` and returns that path
  * @property {(url: string) => Promise<Array<{ text: string, likes: number }>>} [comments]
@@ -85,8 +87,9 @@ const diskFree = (dir) => statfs(dir).then((disk) => disk.bavail * disk.bsize, (
  * @param {(step: string) => void} [options.onStep]
  * @param {(dir: string) => Promise<number | null>} [options.freeSpace]   free bytes on the disk that holds
  *   `dir`, or null when it cannot be told; replaced in tests, which must not depend on this machine's disk
- * @returns {Promise<{ name: string, file: string, seconds: number, early: number, source: Source, title: string, slow: string | null }>}
- *   `early` is how many seconds before the asked start the file begins; `slow` says why it came the slow way, if it did
+ * @returns {Promise<{ name: string, file: string, seconds: number, early: number, source: Source, title: string, slow: string | null, holes: boolean }>}
+ *   `early` is how many seconds before the asked start the file begins; `slow` says why it came the slow way, if it did;
+ *   `holes` says some pieces of it could not be had
  */
 export async function fetchVideo({ url, start, end, whole = false, upToEnd = false, label = '', sources, outDir, downloader = ytDlp(), onStep = () => {}, freeSpace = diskFree }) {
   const checked = videoLink(url);
@@ -162,7 +165,7 @@ export async function fetchVideo({ url, start, end, whole = false, upToEnd = fal
     throw new Error('The downloaded video could not be prepared, so it was not kept. Try again.');
   });
   const made = await probe(file);
-  return { name: `${name}.mp4`, file, seconds: made.duration, early, source, title: video.title, slow: how?.slow ?? null };
+  return { name: `${name}.mp4`, file, seconds: made.duration, early, source, title: video.title, slow: how?.slow ?? null, holes: how?.holes === true };
 }
 
 /**
@@ -286,6 +289,8 @@ export async function relayDownload({ call, url, start, end, whole = false, file
     const inputs = relay.urls.flatMap((address) => (whole ? ['-i', address] : ['-ss', String(start), '-t', String(end - start), '-i', address]));
     const maps = streams.length === 2 ? ['-map', '0:v:0', '-map', '1:a:0'] : ['-map', '0:v:0', '-map', '0:a:0?'];
     await run('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', ...inputs, ...maps, '-c', 'copy', '-f', 'mp4', partial], { timeout: downloadTimeout(end - start) });
+    // ffmpeg does not say so itself: it takes the break for the end of the stream.
+    if (relay.broken()) throw new Error('YouTube stopped answering in the middle of the video.');
     await rename(partial, file);
   } catch (error) {
     await rm(partial, { force: true });
@@ -334,6 +339,15 @@ export function checkTwitchStream(address) {
 }
 
 /**
+ * Whether ffmpeg left out a piece of a playlist. It goes on without one it cannot get, with a
+ * warning and success at the end, and the file then has a hole in it (measured 2026-12-22 with
+ * ffmpeg 4.4.2: 4 s without picture).
+ *
+ * @param {string} said   what ffmpeg printed
+ */
+export const missedPiece = (said) => /Failed to open segment|Stream ends prematurely|Error when loading first segment/.test(said);
+
+/**
  * Fetch a range of a Twitch past broadcast, or the whole of it. Twitch keeps a
  * broadcast as small pieces of a few seconds listed in a playlist, so ffmpeg
  * reads only the pieces the range needs, and no relay is used.
@@ -346,9 +360,11 @@ export function checkTwitchStream(address) {
  * A whole broadcast is also given its length, so a broadcast still being
  * recorded is not read on as it grows.
  *
- * @param {{ call: (args: string[], options?: object) => Promise<{ stdout: string }>, url: string, start: number, end: number, whole?: boolean, file: string }} job
+ * @param {{ call: (args: string[], options?: object) => Promise<{ stdout: string }>, url: string, start: number, end: number, whole?: boolean, file: string, keepHoles?: boolean }} job
+ *   `keepHoles` keeps a file some pieces are missing from, in place of failing
+ * @returns {Promise<{ holes: boolean }>}
  */
-export async function twitchDownload({ call, url, start, end, whole = false, file }) {
+export async function twitchDownload({ call, url, start, end, whole = false, file, keepHoles = false }) {
   const { stdout } = await call(['--skip-download', '--dump-single-json', '-f', TWITCH_FORMAT, '--', url], { timeout: 60_000 });
   const data = JSON.parse(stdout);
   if (data.requested_formats) throw new Error('Unexpected streams.');
@@ -357,8 +373,9 @@ export async function twitchDownload({ call, url, start, end, whole = false, fil
   const agent = typeof headers['User-Agent'] === 'string' ? ['-user_agent', headers['User-Agent']] : [];
   const partial = `${file}.part`;
   try {
-    await run('ffmpeg', [
-      '-y', '-hide_banner', '-loglevel', 'error',
+    const { stderr } = await run('ffmpeg', [
+      // Warnings are read below: a piece that could not be had is only that to ffmpeg.
+      '-y', '-hide_banner', '-loglevel', 'warning',
       // Only https, so a playlist cannot point ffmpeg at a file on this computer.
       '-protocol_whitelist', 'https,tls,tcp,crypto',
       ...agent,
@@ -367,7 +384,10 @@ export async function twitchDownload({ call, url, start, end, whole = false, fil
       '-t', String(whole ? end + 1 : end - start),
       '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-f', 'mp4', partial,
     ], { timeout: downloadTimeout(end - start) });
+    const holes = missedPiece(stderr);
+    if (holes && !keepHoles) throw new Error('Twitch did not give every piece of the video.');
     await rename(partial, file);
+    return { holes };
   } catch (error) {
     await rm(partial, { force: true });
     throw error;
@@ -458,6 +478,39 @@ export function fastFailure(error) {
     .replace(/\s+/g, ' ')
     .trim();
   return (text || 'no reason given').slice(0, 300);
+}
+
+/**
+ * A channel's subscriber count from its own page on YouTube, or null when the page says none.
+ *
+ * In December 2026 YouTube began to write the count without the word "subscribers" beside it
+ * ("20.4K", then a small picture and the number of videos), which the downloader (2026.10.21) looks
+ * for, so counts stopped coming. The words are still there for screen readers: "20.4 thousand
+ * subscribers, 2.9K videos". Only the head of the page is looked at: the videos' titles and the
+ * channel's own text can hold such words too.
+ *
+ * @param {string} text   the page, as it came
+ * @returns {number | null}
+ */
+export function subscribersInPage(text) {
+  let head;
+  try {
+    const found = /var ytInitialData = (\{.*?\});<\/script>/s.exec(text);
+    head = JSON.parse(found ? found[1] : text)?.header?.pageHeaderRenderer?.content?.pageHeaderViewModel?.metadata?.contentMetadataViewModel;
+  } catch {
+    return null;
+  }
+  const parts = (Array.isArray(head?.metadataRows) ? head.metadataRows : []).flatMap((row) => (Array.isArray(row?.metadataParts) ? row.metadataParts : []));
+  for (const part of parts) {
+    for (const words of [part?.accessibilityLabel, part?.text?.content]) {
+      const said = /^([\d.,]+)\s*(thousand|million|billion|[KMB])?\s+subscribers?\b/i.exec(typeof words === 'string' ? words : '');
+      if (!said) continue;
+      const times = { t: 1e3, k: 1e3, m: 1e6, b: 1e9 }[said[2]?.[0].toLowerCase()] ?? 1;
+      const count = Math.round(Number(said[1].replace(/,/g, '')) * times);
+      if (Number.isFinite(count)) return count;
+    }
+  }
+  return null;
 }
 
 /**
@@ -575,17 +628,29 @@ export function ytDlp() {
         const channel = await twitch(login);
         return { site: 'twitch', name: channel.name, channelId: '', handle: '', login: channel.login, pictureUrl: channel.pictureUrl, subscribers: channel.followers };
       }
-      // Only the channel's own details: no videos are listed, and nothing is downloaded.
-      const { stdout } = await call(['--skip-download', '--flat-playlist', '--playlist-items', '0', '--dump-single-json', '--', url], undefined, { signedIn: false }).catch((error) => {
-        throw youtubeRefusal(error) ?? new Error('The channel could not be looked up. Check its address.');
-      });
-      const data = JSON.parse(stdout);
+      // Only the channel's own details: no videos are listed, and nothing is downloaded. The page
+      // YouTube answered with is kept beside the answer for a moment: the subscriber count is read
+      // from it when the downloader does not find it (subscribersInPage).
+      const pages = await mkdtemp(path.join(os.tmpdir(), 'clipper-channel-'));
+      let data;
+      let inPage = null;
+      try {
+        const { stdout } = await call(['--skip-download', '--flat-playlist', '--playlist-items', '0', '--write-pages', '--dump-single-json', '--', url], { cwd: pages }, { signedIn: false }).catch((error) => {
+          throw youtubeRefusal(error) ?? new Error('The channel could not be looked up. Check its address.');
+        });
+        data = JSON.parse(stdout);
+        if (!Number.isFinite(data.channel_follower_count)) {
+          for (const name of await readdir(pages)) inPage ??= subscribersInPage(await readFile(path.join(pages, name), 'utf8'));
+        }
+      } finally {
+        await rm(pages, { recursive: true, force: true });
+      }
       // The profile picture is named; the same list also holds the banner in several sizes.
       const picture = (data.thumbnails ?? []).find((thumbnail) => thumbnail.id === 'avatar_uncropped');
       return {
         name: data.channel ?? data.title ?? '', channelId: data.channel_id ?? '', handle: data.uploader_id ?? '', pictureUrl: picture?.url ?? '',
         // YouTube gives this rounded (18,000, not 18,243), and not at all for a channel that hides it.
-        subscribers: Number.isFinite(data.channel_follower_count) ? data.channel_follower_count : null,
+        subscribers: Number.isFinite(data.channel_follower_count) ? data.channel_follower_count : inPage,
       };
     },
     async live(url) {
@@ -622,8 +687,10 @@ export function ytDlp() {
         // it gave twice the asked length (see twitchDownload).
         for (let attempt = 1; ; attempt++) {
           try {
-            await twitchDownload({ call, url, start, end, whole, file: path.join(dir, `${name}.mp4`) });
-            return {};
+            // A piece missing the first time is asked for again with the whole range. Missing
+            // twice, it is not the line: the rest is kept, and the owner is told.
+            const { holes } = await twitchDownload({ call, url, start, end, whole, file: path.join(dir, `${name}.mp4`), keepHoles: attempt === 2 });
+            return holes ? { holes: true } : {};
           } catch (error) {
             if (isStopped() || attempt === 2) throw isStopped() ? error : failed();
           }

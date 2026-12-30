@@ -91,15 +91,16 @@ export async function clipsFromChat({ url, words = '', count = CLIP_DEFAULTS.cou
     try {
       const fetched = await fetchVideo({ url: link, start: moment.start, end: moment.end, sources, outDir, downloader: once });
       clips.push({ ...moment, name: fetched.name, seconds: fetched.seconds, early: fetched.early, slow: fetched.slow });
+      // Recorded as each one arrives, whether or not such parts are skipped this time, so ticking
+      // the box next time works, also after this job was stopped half way. A part that failed to
+      // download was never seen, so it can be offered again.
+      await addSuggested(dataDir, videoId, [moment]);
     } catch (error) {
       // One part that fails does not cost the others; a stop ends them all.
       if (isStopped()) throw error;
       clips.push({ ...moment, error: error.message });
     }
   }
-  // Recorded whether or not they are skipped this time, so ticking the box next time works.
-  // A part that failed to download was never seen, so it can be offered again.
-  await addSuggested(dataDir, videoId, clips.filter((clip) => !clip.error));
   return {
     videoId, title: info.title, channel: source.name, messages: messages.length, comments: comments.length,
     words: groups.map((group) => group.label), asked: count, skipped: skip.length,

@@ -100,6 +100,9 @@ const wait = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', stop, { once: true });
 });
 
+/** The error of a stopped upload. `mayStand`: the whole file had gone out, so YouTube may have made the video. */
+const stoppedAfter = (allSent) => Object.assign(new Error(STOPPED), { mayStand: allSent });
+
 /** How many bytes the session has, from the `Range` header of its 308 answer (none: nothing yet). */
 function received(response) {
   const range = /^bytes=0-(\d+)$/.exec(response.headers.get('range') ?? '');
@@ -111,7 +114,8 @@ function received(response) {
  *
  * @param {object} options
  * @param {import('./google.js').Google} options.google
- * @param {() => Promise<string>} options.token   a valid access token for the channel, asked before every request
+ * @param {(refused?: string) => Promise<string>} options.token   a valid access token for the channel, asked before
+ *   every request; given the one Google has just refused, it gives a new one
  * @param {string} options.file
  * @param {Details} options.details   already through checkDetails
  * @param {(sent: number, size: number) => void} [options.onProgress]
@@ -124,12 +128,20 @@ export async function uploadVideo({ google, token, file, details, onProgress = (
   const { size } = await stat(file);
   if (size <= 0) throw new Error('The video file is empty.');
   const resource = JSON.stringify(videoResource(details));
+  // The access token in use, and the one Google refused last. A token can end before its hour is
+  // over (the owner changes the account's password, say), so a refused one is replaced once.
+  let access = '';
+  let refused = '';
+  const bearer = async () => {
+    access = await token(refused === access ? refused : undefined);
+    return google.bearer(access);
+  };
 
   async function openSession() {
-    const response = await google.ask(`${UPLOAD}/videos?uploadType=resumable&part=snippet,status`, {
+    const ask = async () => google.ask(`${UPLOAD}/videos?uploadType=resumable&part=snippet,status`, {
       method: 'POST',
       headers: {
-        ...google.bearer(await token()),
+        ...await bearer(),
         'Content-Type': 'application/json; charset=UTF-8',
         'X-Upload-Content-Length': String(size),
         'X-Upload-Content-Type': 'video/mp4',
@@ -137,6 +149,13 @@ export async function uploadVideo({ google, token, file, details, onProgress = (
       body: resource,
       signal,
     });
+    let response = await ask();
+    if (response.status === 401) {
+      // Nothing was opened, so asking again cannot make a second copy.
+      await response.body?.cancel().catch(() => {});
+      refused = access;
+      response = await ask();
+    }
     if (response.status !== 200) throw await google.failure(response);
     await response.body?.cancel().catch(() => {});
     // The token is sent to this address with every piece, so it must be Google's upload address.
@@ -174,11 +193,13 @@ export async function uploadVideo({ google, token, file, details, onProgress = (
     let sure = true;
     let failures = 0;
     let restarted = false;
+    let best = 0;          // the furthest the session has said it got
+    let allSent = false;   // the last piece has gone out, so the video may exist whatever is heard
     const buffer = Buffer.alloc(Math.min(piece, size));
     onProgress(0, size);
 
     for (;;) {
-      if (signal?.aborted) throw new Error(STOPPED);
+      if (signal?.aborted) throw stoppedAfter(allSent);
       let response = null;
       try {
         if (sure) {
@@ -189,20 +210,23 @@ export async function uploadVideo({ google, token, file, details, onProgress = (
             if (bytesRead === 0) throw new Error('The video file changed while it was being uploaded.');
             filled += bytesRead;
           }
+          const headers = await bearer();
+          allSent ||= offset + length === size;
           response = await google.ask(session, {
             method: 'PUT',
-            headers: { ...google.bearer(await token()), 'Content-Type': 'video/mp4', 'Content-Range': `bytes ${offset}-${offset + length - 1}/${size}` },
+            headers: { ...headers, 'Content-Type': 'video/mp4', 'Content-Range': `bytes ${offset}-${offset + length - 1}/${size}` },
             body: buffer.subarray(0, length),
             signal,
           });
         } else {
           response = await google.ask(session, {
             method: 'PUT',
-            headers: { ...google.bearer(await token()), 'Content-Range': `bytes */${size}` },
+            headers: { ...await bearer(), 'Content-Range': `bytes */${size}` },
             signal,
           });
         }
       } catch (error) {
+        if (error.message === STOPPED) throw stoppedAfter(allSent);
         // Only a lost connection is tried again; a stop, a refused sign-in or a changed file is not.
         if (!(error instanceof GoogleError) || error.reason !== 'network') throw error;
       }
@@ -214,10 +238,26 @@ export async function uploadVideo({ google, token, file, details, onProgress = (
       }
       if (response?.status === 308) {
         await response.body?.cancel().catch(() => {});
+        const asked = !sure;
         offset = received(response);
-        sure = true;
-        failures = 0;
         onProgress(offset, size);
+        const further = offset > best;
+        if (further) {
+          best = offset;
+          failures = 0;
+        }
+        // The next piece, when the session is further than before or has just said where it is.
+        // One that took a piece and stands where it was, or has every byte and names no video, is
+        // asked again after a wait: a piece sent at once would go round for ever.
+        if (offset < size && (further || asked)) {
+          sure = true;
+          continue;
+        }
+      } else if (response?.status === 401 && access !== refused) {
+        // The token ended early. The session goes on under a new one, from where it says it is.
+        await response.body?.cancel().catch(() => {});
+        refused = access;
+        sure = false;
         continue;
       }
       if (response?.status === 404 && !restarted) {
@@ -231,7 +271,7 @@ export async function uploadVideo({ google, token, file, details, onProgress = (
         onProgress(0, size);
         continue;
       }
-      if (response && !AGAIN.has(response.status)) throw await google.failure(response);
+      if (response && response.status !== 308 && !AGAIN.has(response.status)) throw await google.failure(response);
       await response?.body?.cancel().catch(() => {});
 
       failures += 1;
@@ -239,7 +279,9 @@ export async function uploadVideo({ google, token, file, details, onProgress = (
         throw new Error('The connection to YouTube kept breaking, so the upload was given up. Look in YouTube Studio before uploading it again.');
       }
       sure = false;
-      await pause(Math.min(60_000, 1000 * 2 ** failures), signal);
+      await pause(Math.min(60_000, 1000 * 2 ** failures), signal).catch((error) => {
+        throw error.message === STOPPED ? stoppedAfter(allSent) : error;
+      });
     }
   } finally {
     await handle.close();

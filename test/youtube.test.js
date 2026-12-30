@@ -28,6 +28,11 @@ function fakeGoogle() {
     refuse: null,      // { status, reason } for the next request that opens a session
     refuseThumbnail: false,
     hold: false,       // keep a piece's answer back until the request is stopped
+    holdAnswer: false, // the same, but the bytes have arrived
+    tokens: 0,         // access tokens handed out; `ended` holds those no longer accepted
+    ended: new Set(),
+    deaf: 0,           // how many pieces to answer with 308 without having taken them
+    late: 0,           // how many times to say 308 with every byte there, before naming the video
     location: null,    // a session address to hand out in place of the real one
     pieces: 0,
   };
@@ -45,8 +50,10 @@ function fakeGoogle() {
       if (form.get('grant_type') === 'authorization_code') {
         return json(200, { access_token: 'access-0', expires_in: 3600, scope: state.scope, ...(state.refreshToken ? { refresh_token: state.refreshToken } : {}) });
       }
-      return json(200, { access_token: 'access-1', expires_in: 3600 });
+      state.tokens += 1;
+      return json(200, { access_token: state.ended.size > 0 ? `access-${state.ended.size + 1}` : 'access-1', expires_in: 3600 });
     }
+    if (state.ended.has(String(headers.Authorization ?? '').replace('Bearer ', ''))) return refused(401, 'authError');
     if (url.pathname === '/youtube/v3/channels') {
       return json(200, { items: [{ id: CHANNEL, snippet: { title: 'My  <b>Channel</b>\n', customUrl: '@mychannel' } }] });
     }
@@ -67,8 +74,8 @@ function fakeGoogle() {
     }
     if (url.pathname === '/upload/youtube/v3/videos' && method === 'POST') {
       if (state.refuse) {
-        const { status, reason } = state.refuse;
-        state.refuse = null;
+        const { status, reason, always } = state.refuse;
+        if (!always) state.refuse = null;
         return refused(status, reason);
       }
       const id = `s${state.sessions.size + 1}`;
@@ -79,7 +86,18 @@ function fakeGoogle() {
       const session = state.sessions.get(url.searchParams.get('upload_id'));
       const range = headers['Content-Range'];
       const progress = () => new Response(null, { status: 308, headers: session.bytes.length > 0 ? { range: `bytes=0-${session.bytes.length - 1}` } : {} });
-      if (/^bytes \*\//.test(range)) return session.videoId ? json(201, videoOf(session)) : progress();
+      const answer = () => {
+        if (session.videoId && state.late > 0) {
+          state.late -= 1;
+          return progress();
+        }
+        return session.videoId ? json(201, videoOf(session)) : progress();
+      };
+      if (/^bytes \*\//.test(range)) return answer();
+      if (state.deaf > 0) {
+        state.deaf -= 1;
+        return progress();
+      }
       if (state.forget) {
         state.forget = false;
         return refused(404, 'notFound');
@@ -97,7 +115,10 @@ function fakeGoogle() {
       }
       state.pieces += 1;
       if (state.lose.includes(state.pieces)) throw new TypeError('fetch failed');
-      return session.videoId ? json(201, videoOf(session)) : progress();
+      if (state.holdAnswer && session.videoId) {
+        await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new DOMException('stopped', 'AbortError')), { once: true }));
+      }
+      return answer();
     }
     return refused(404, 'notFound');
   };
@@ -209,6 +230,60 @@ describe('uploading a file', () => {
     expect(fake.videos[0].bytes.equals(content)).toBe(true);
   });
 
+  it('goes on in the same session when the sign-in for an hour ends early', async () => {
+    const fake = fakeGoogle();
+    const asked = [];
+    let access = 'access-1';
+    const token = async (refused) => {
+      asked.push(refused);
+      if (refused === access) access = 'access-2';
+      return access;
+    };
+    // Ends after the first piece.
+    await upload(fake, { token, onProgress: (sent) => sent === PIECE && fake.ended.add('access-1') });
+    expect(fake.videos).toHaveLength(1);
+    expect(fake.videos[0].bytes.equals(content)).toBe(true);
+    expect(fake.sessions.size).toBe(1);
+    expect(asked.filter(Boolean)).toEqual(['access-1']);
+    // A channel Google no longer accepts at all still fails, after one new token.
+    fake.ended.add('access-2');
+    await expect(upload(fake, { token: async (refused) => (refused ? 'access-2' : 'access-1') })).rejects.toThrow(/Connect the channel again/);
+  });
+
+  it('gives up on a session that takes pieces and never gets further', async () => {
+    const fake = fakeGoogle();
+    fake.deaf = 3;
+    await upload(fake);
+    expect(fake.videos[0].bytes.equals(content)).toBe(true);
+    // For good: it used to send the same piece again without end.
+    const stuck = fakeGoogle();
+    stuck.deaf = 1000;
+    await expect(upload(stuck)).rejects.toThrow(/kept breaking/);
+    expect(stuck.calls.filter((call) => call.method === 'PUT').length).toBeLessThan(20);
+  });
+
+  it('asks again when every byte is there and the video is not named yet, and sends no piece past the end', async () => {
+    const fake = fakeGoogle();
+    fake.late = 2;
+    expect((await upload(fake)).videoId).toBe('video000001');
+    const ranges = fake.calls.filter((call) => call.method === 'PUT').map((call) => call.headers['Content-Range']);
+    expect(ranges.slice(-3)).toEqual([`bytes ${2 * PIECE}-${content.length - 1}/${content.length}`, `bytes */${content.length}`, `bytes */${content.length}`]);
+    expect(fake.videos).toHaveLength(1);
+  });
+
+  it('says a stopped upload may stand when the whole file had been sent', async () => {
+    const fake = fakeGoogle();
+    fake.holdAnswer = true;
+    const stopper = new AbortController();
+    const running = upload(fake, { signal: stopper.signal, onProgress: (sent) => sent === 2 * PIECE && setTimeout(() => stopper.abort(), 50) });
+    await expect(running).rejects.toMatchObject({ message: STOPPED, mayStand: true });
+    fake.holdAnswer = false;
+    fake.hold = true;
+    const early = new AbortController();
+    setTimeout(() => early.abort(), 30);
+    await expect(upload(fake, { signal: early.signal })).rejects.toMatchObject({ message: STOPPED, mayStand: false });
+  });
+
   it('gives up when the connection keeps breaking, without opening another session', async () => {
     const fake = fakeGoogle();
     const real = fake.fetch;
@@ -233,7 +308,7 @@ describe('uploading a file', () => {
     fake.refuse = { status: 400, reason: 'somethingNew' };
     const other = await upload(fake).catch((e) => e);
     expect(other.message).toBe('YouTube refused the request (400, somethingNew).');
-    fake.refuse = { status: 401, reason: '' };
+    fake.refuse = { status: 401, reason: '', always: true }; // once is asked again, with a new token
     expect((await upload(fake).catch((e) => e)).message).toMatch(/Connect the channel again/);
     for (const e of [error, other]) expect(e.message).not.toMatch(/GOOGLE SAYS|secret/);
   });
@@ -562,6 +637,7 @@ describe('the upload routes', () => {
     expect((await api(`/api/jobs/${started.data.id}/stop`, { method: 'POST' })).status).toBe(200);
     await jobs.idle();
     expect((await api(`/api/jobs/${started.data.id}`)).data).toMatchObject({ status: 'stopped', error: STOPPED });
+    expect((await api(`/api/jobs/${started.data.id}`)).data.note).toMatch(/may be on the channel/);
     expect(fake.videos.length).toBe(videos);
     expect((await api('/api/youtube')).data.uploads.length).toBe(before);
   });

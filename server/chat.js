@@ -156,7 +156,9 @@ export function addChatRoutes(app, { dataDir, outDir, inDir, jobs, videoPath, ai
     const job = jobs.add('chat-check', name, async (onStep) => {
       const messages = onVideoClock(chat, (await probe(file)).duration);
       const words = await keptTranscript({ source: file, lang: parsed.data.lang, cacheDir });
-      return checkChatMoments({ ...parsed.data, terms, messages, words, ai, onStep });
+      const checked = await checkChatMoments({ ...parsed.data, terms, messages, words, ai, onStep });
+      // Which window each answer is about, so the page can still place them after it was left or reloaded.
+      return { ...checked, windows: parsed.data.candidates.map(({ start, end }) => ({ start, end })) };
     });
     res.status(202).json(job);
   });

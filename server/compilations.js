@@ -117,7 +117,7 @@ export function addCompilationRoutes(app, { dataDir, inDir, soundsDir, jobs, res
         },
       });
       return { compilation: timeline.id, seconds: built.seconds, items: built.items };
-    });
+    }, timeline.id);
     res.status(202).json(job);
   });
 

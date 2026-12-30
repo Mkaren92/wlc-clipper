@@ -11,6 +11,14 @@ const ADVANCE = {
   '+': 584, '#': 556, '@': 975, '/': 278,
   // The star of a covered swear word (mask.js); read from the font file on 2026-11-23.
   '*': 389,
+  // Inside a number only ("2.5", "1,000", "10:30"); read from the font file on 2026-12-22.
+  '.': 278, ',': 278, ':': 333,
+};
+// A hook is drawn as it was typed, so its small letters are needed too; read from the font file on 2026-12-22.
+const SMALL = {
+  a: 556, b: 611, c: 556, d: 611, e: 556, f: 333, g: 611, h: 611, i: 278, j: 278, k: 556, l: 278, m: 889,
+  n: 611, o: 611, p: 611, q: 611, r: 389, s: 556, t: 333, u: 611, v: 556, w: 778, x: 556, y: 556, z: 500,
+  '!': 333, '?': 611, '"': 474, '(': 333, ')': 333, ';': 333, _: 556, '=': 584,
 };
 const DIGIT = 556;
 const WIDEST = 944;
@@ -39,9 +47,22 @@ export function tagWidth(text) {
   return Math.round((units(text) * EM_PIXELS * TAG_SIZE) / CAPTION_SIZE / 1000) + 2 * TAG_OUTLINE;
 }
 
-// Handles often hold a dot or an underscore. Only the tag counts them at their real
-// width, so a caption is shrunk exactly as it was before the tag existed.
-const TAG_ADVANCE = { ...ADVANCE, '.': 278, _: 556 };
+// The hook, the on-screen disclosure and the end card's text.
+export const HOOK_SIZE = 64;
+
+/**
+ * Estimated width in pixels of the longest word of a hook. The hook wraps, but only at spaces,
+ * so a word wider than the line runs off both edges.
+ *
+ * @param {string} text   as it is drawn
+ */
+export function longestHookWord(text) {
+  const wide = (word) => [...word].reduce((total, char) => total + (SMALL[char] ?? ADVANCE[char] ?? (char >= '0' && char <= '9' ? DIGIT : WIDEST)), 0);
+  return Math.round((Math.max(0, ...text.split(' ').map(wide)) * EM_PIXELS * HOOK_SIZE) / CAPTION_SIZE / 1000);
+}
+
+// Handles often hold an underscore, which a caption never does.
+const TAG_ADVANCE = { ...ADVANCE, _: 556 };
 
 function units(text) {
   let total = 0;

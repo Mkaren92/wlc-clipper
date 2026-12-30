@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { prepareTranscript } from '../src/ai/suggest.js';
 import { fetchVideo, filePrefix, ytDlp } from '../src/fetch.js';
+import { LIST_CHANGED } from '../src/listFile.js';
 import { checkLive } from '../src/live.js';
 import { fetchPictures, listPictures, listSubscribers, pictureFile, removeOtherPictures, syncSource } from '../src/pictures.js';
 import { readSources, removeSource, saveSources, setSourceClubs, setSourceFavourite } from '../src/sources.js';
@@ -39,7 +40,8 @@ export function addSourceRoutes(app, { dataDir, inDir, jobs, downloader = ytDlp(
   // `prefixes` is what a file fetched from each source is named after, by source id.
   // A mark that changes whenever the saved list does. A page sends it back with a whole-list save,
   // so a page that read the list before a sync (or another tab) changed it cannot write the old list back.
-  const versionNow = async () => createHash('sha256').update(await readFile(path.join(dataDir, 'sources.json'), 'utf8').catch(() => '')).digest('hex').slice(0, 16);
+  const versionOf = (text) => createHash('sha256').update(text ?? '').digest('hex').slice(0, 16);
+  const versionNow = async () => versionOf(await readFile(path.join(dataDir, 'sources.json'), 'utf8').catch(() => ''));
   const answer = async (sources) => ({
     sources,
     version: await versionNow(),
@@ -57,10 +59,9 @@ export function addSourceRoutes(app, { dataDir, inDir, jobs, downloader = ytDlp(
 
   app.put('/api/sources', async (req, res) => {
     const based = req.get('X-List-Version');
-    if (based && based !== (await versionNow())) {
-      throw new HttpError(409, 'The channels list changed since this page read it (a sync from your other PC, or another tab). Reload the page, then make your change again.');
-    }
-    const sources = await saveSources(dataDir, req.body).catch((error) => {
+    // Looked at right before the write, with nothing else written in between.
+    const sources = await saveSources(dataDir, req.body, based ? { still: (text) => versionOf(text) === based } : {}).catch((error) => {
+      if (error.message === LIST_CHANGED) throw new HttpError(409, 'The channels list changed since this page read it (a sync from your other PC, or another tab). Reload the page, then make your change again.');
       throw new HttpError(400, error.message);
     });
     // A channel taken out of the list takes its picture with it.
@@ -164,7 +165,7 @@ export function addSourceRoutes(app, { dataDir, inDir, jobs, downloader = ytDlp(
       const transcript = transcribe && cacheDir && transcriber
         ? jobs.add('transcript', fetched.name, (step) => prepareTranscript({ source: fetched.file, cacheDir, transcriber: transcriber(), onStep: step })).id
         : null;
-      return { name: fetched.name, seconds: fetched.seconds, early: fetched.early, source: fetched.source.name, title: fetched.title, slow: fetched.slow, transcript };
+      return { name: fetched.name, seconds: fetched.seconds, early: fetched.early, source: fetched.source.name, title: fetched.title, slow: fetched.slow, holes: fetched.holes, transcript };
     });
     res.status(202).json(job);
   });

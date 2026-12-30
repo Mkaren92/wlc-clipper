@@ -1,7 +1,12 @@
+<script>
+// What was typed for a clip and not saved, by the clip's name. Kept while the page is open.
+const drafts = new Map();
+</script>
+
 <script setup>
 // One finished clip: watch it, see how it did against its brief, copy the
 // post text, and fix caption words.
-import { computed, onUnmounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onUnmounted, ref } from 'vue';
 import { api } from '../api.js';
 import { clock } from '../format.js';
 import { describe, isActive, jobs, track } from '../jobs.js';
@@ -35,12 +40,12 @@ async function suggestFixes() {
   fixNote.value = '';
   try {
     const { fixes } = await api.fixWords(props.name);
-    for (const fix of fixes) {
-      if (words.value[fix.index]) words.value[fix.index].text = fix.to;
-    }
-    fixNote.value = fixes.length === 0
+    // A word already changed by hand is right as it stands: the service was sent the saved one.
+    const open = fixes.filter((fix) => words.value[fix.index] && words.value[fix.index].text === original(fix.index));
+    for (const fix of open) words.value[fix.index].text = fix.to;
+    fixNote.value = open.length === 0
       ? 'No likely mistakes were found.'
-      : `${fixes.length} ${fixes.length === 1 ? 'word was' : 'words were'} changed and marked. Check them, then save.`;
+      : `${open.length} ${open.length === 1 ? 'word was' : 'words were'} changed and marked. Check them, then save.`;
   } catch (e) {
     error.value = e.message;
   }
@@ -48,18 +53,35 @@ async function suggestFixes() {
 }
 const original = (i) => clip.value.transcript.words[i]?.text;
 
-async function load() {
+// Reads the clip again. Saving one of the two texts must not undo what is being typed in the
+// other, so what is not saved yet can be kept.
+async function load({ keepWords = false, keepPost = false } = {}) {
   try {
     clip.value = await api.clip(props.name);
     checks.value = clip.value.meta.checks;
-    words.value = (clip.value.transcript?.words ?? []).map((word) => ({ ...word }));
-    postText.value = clip.value.postText ?? '';
+    if (!keepWords) words.value = (clip.value.transcript?.words ?? []).map((word) => ({ ...word }));
+    if (!keepPost) postText.value = clip.value.postText ?? '';
     error.value = '';
   } catch (e) {
     error.value = e.message;
   }
 }
-load();
+// What was typed here and not saved when this clip was left is put back when it is opened again,
+// unless what it was typed over has changed since.
+load().then(() => {
+  const draft = drafts.get(props.name);
+  drafts.delete(props.name);
+  if (!draft || !clip.value) return;
+  if (draft.words && draft.wordsWere === JSON.stringify(clip.value.transcript?.words ?? [])) words.value = draft.words;
+  if (draft.post !== null && draft.postWas === (clip.value.postText ?? '')) postText.value = draft.post;
+});
+onBeforeUnmount(() => {
+  if (!clip.value || (!wordsChanged.value && !postChanged.value)) return;
+  drafts.set(props.name, {
+    words: wordsChanged.value ? words.value : null, wordsWere: JSON.stringify(clip.value.transcript?.words ?? []),
+    post: postChanged.value ? postText.value : null, postWas: clip.value.postText ?? '',
+  });
+});
 
 const meta = computed(() => clip.value.meta);
 const brief = computed(() => meta.value.brief);
@@ -90,8 +112,9 @@ const postRest = computed(() => postText.value.split('\n').slice(1).join('\n').t
 async function savePost() {
   try {
     // The server checks the clip again as it saves, so the reload shows the new result.
-    await api.savePost(props.name, postText.value);
-    await load();
+    const sent = postText.value;
+    await api.savePost(props.name, sent);
+    await load({ keepWords: true, keepPost: postText.value !== sent });
     emit('changed');
   } catch (e) {
     error.value = e.message;
@@ -103,6 +126,8 @@ async function saveWords() {
   try {
     const kept = words.value.filter((word) => word.text.trim() !== '').map((word) => ({ ...word, text: word.text.trim() }));
     await api.saveTranscript(props.name, { ...clip.value.transcript, words: kept });
+    // They are saved: from here on nothing in the word boxes waits, however the render ends.
+    await load({ keepPost: postChanged.value });
     await render();
   } catch (e) {
     error.value = e.message;
@@ -116,7 +141,7 @@ async function render() {
     if (!onScreen) return;
     // The new render is on this screen already, so the side column need not announce it.
     jobs.dismissed.push(started.id);
-    await load();
+    await load({ keepWords: wordsChanged.value, keepPost: postChanged.value });
     emit('changed');
   } catch (e) {
     error.value = e.message;
@@ -217,8 +242,11 @@ async function render() {
             <span role="status" class="muted">{{ fixNote }}</span>
           </div>
           <p v-if="ai?.configured" class="hint">
-            “Suggest fixes” sends these words to {{ ai.service }} and marks what it would change. Hover a marked word to see
+            “Suggest fixes” sends the saved words to {{ ai.service }} and marks what it would change. Hover a marked word to see
             the original.
+          </p>
+          <p v-if="clip.meta.muffle" class="hint">
+            A swear word you take out of the captions stays muffled in the sound. To hear it, put a word in its place.
           </p>
         </section>
         <p v-else class="empty">This clip has no captions.</p>

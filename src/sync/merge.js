@@ -12,6 +12,7 @@
 //
 // Nothing is merged inside a record, and nothing is decided without being
 // reported.
+import { channelKey } from '../sources.js';
 
 /**
  * @template T
@@ -46,6 +47,22 @@ export function mergeRecords(base, here, there, idOf) {
 export function mergeSources(base, here, there) {
   const { merged, clashes } = mergeRecords(base, here, there, (source) => source.id);
   return { merged, clashes: clashes.map((id) => `channel ${id}`) };
+}
+
+/**
+ * Channels that are in a list twice, in words: the same address added on both machines is two
+ * records, and neither may be dropped without the owner saying which.
+ */
+export function twinsIn(sources) {
+  const first = new Map();
+  const twins = [];
+  for (const source of sources) {
+    const key = JSON.stringify(channelKey(source.url));
+    if (key === 'null') continue;
+    if (first.has(key)) twins.push(`${source.name || first.get(key)} (added on both PCs: it is in your list twice now, so remove one of them)`);
+    else first.set(key, source.name);
+  }
+  return twins;
 }
 
 /** The leagues and clubs, as kept on GitHub (logos named, not written in). */

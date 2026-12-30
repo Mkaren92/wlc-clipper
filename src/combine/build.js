@@ -9,9 +9,10 @@
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AUDIO, besideLoudness, LOUDNESS, SILENCE, STEREO } from '../compilation/build.js';
-import { OUT_FPS } from '../layout.js';
+import { OUT_FPS, squarePixels } from '../layout.js';
 import { probe } from '../probe.js';
 import { run } from '../run.js';
+import { withWhole } from '../whole.js';
 import { combinationDir, combinedFile, madeFrom, madeFromFile } from './combination.js';
 import { COMBINE_SIZES, halves, lineUp, rangeOf, shownPart, timing } from './layout.js';
 
@@ -37,7 +38,9 @@ export async function buildCombination({ combination, dataDir, resolveVideo }) {
   // Written under another name first, so a half-made video is never offered.
   const partial = path.join(dir, 'combined.partial.mp4');
   try {
-    await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...combineArgs(plan), ...VIDEO, ...AUDIO, '-t', plan.seconds.toFixed(3), '-movflags', '+faststart', partial]);
+    // A video stored in pieces is read from the middle through an ordinary copy (see whole.js).
+    const read = (side, work) => withWhole({ source: side.file, start: side.start, end: side.start + side.seconds, dir }, (file) => work({ ...side, file }));
+    await read(plan.main, (main) => read(plan.other, (other) => run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...combineArgs({ ...plan, main, other }), ...VIDEO, ...AUDIO, '-t', plan.seconds.toFixed(3), '-movflags', '+faststart', partial])));
     await rename(partial, combinedFile(dataDir, combination.id));
     await writeFile(madeFromFile(dataDir, combination.id), madeFrom(combination));
   } finally {
@@ -60,7 +63,7 @@ export async function planCombination(combination, resolveVideo) {
     const file = path.resolve(await resolveVideo(video.library, video.name));
     const info = await probe(file);
     if (!info.width || !info.height) throw new Error(`"${video.name}" has no picture.`);
-    sides[side] = { file, ...rangeOf(video, info.duration), hasAudio: info.audioStreams > 0, part: shownPart(info, boxes[side], video), box: boxes[side] };
+    sides[side] = { file, ...rangeOf(video, info.duration), hasAudio: info.audioStreams > 0, part: shownPart(info, boxes[side], video), box: boxes[side], square: squarePixels(info) };
   }
   const main = sides[combination.main];
   const other = sides[combination.main === 'left' ? 'right' : 'left'];
@@ -89,7 +92,7 @@ export function combineArgs(plan) {
   const [left, right] = plan.mainSide === 'left' ? ['main', 'other'] : ['other', 'main'];
   const picture = [
     // Each video is brought to the output frame rate first, as everywhere in this project.
-    `[0:v:0]fps=${OUT_FPS},split=2[whole][part]`,
+    `[0:v:0]fps=${OUT_FPS},${plan.main.square ?? ''}split=2[whole][part]`,
     // The main video alone: fitted inside the frame without stretching, the rest black.
     `[whole]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1[full]`,
     `[part]trim=duration=${until},${half(plan.main)}[main]`,

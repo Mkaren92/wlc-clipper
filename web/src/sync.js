@@ -13,10 +13,12 @@ export const sync = reactive({
   last: null,
   /** What the last round that changed anything did: { sent, arrived, setAside, clashes, at }. */
   result: null,
+  /** What was changed on both computers, until the owner has said "seen". */
+  clashes: [],
 });
 
 export function takeSync(answer) {
-  Object.assign(sync, { connected: false, remote: '', message: '', last: null, result: null }, answer);
+  Object.assign(sync, { connected: false, remote: '', message: '', last: null, result: null, clashes: [] }, answer);
 }
 
 export async function refreshSync() {
@@ -28,7 +30,7 @@ export async function refreshSync() {
 }
 
 /** Whether there is something the owner should look at: syncing is failing, or two PCs changed the same thing. */
-export const syncNeedsALook = () => sync.connected && (sync.state === 'error' || (sync.result?.clashes?.length ?? 0) > 0);
+export const syncNeedsALook = () => sync.connected && (sync.state === 'error' || sync.clashes.length > 0);
 
 let timer = null;
 export function watchSync() {
