@@ -15,7 +15,12 @@ const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 const port = Number(process.env.CLIPPER_PORT ?? 4517);
 const webDir = path.join(root, 'web', 'dist');
 
-const { app, recorder, matchDay } = createApp({
+// The phone's page, for the match days (docs/phone.md): only with both lines in .env.
+const phone = process.env.CLIPPER_PHONE_HOST && process.env.CLIPPER_PHONE_LOGIN ? { host: process.env.CLIPPER_PHONE_HOST, login: process.env.CLIPPER_PHONE_LOGIN } : null;
+const phonePort = Number(process.env.CLIPPER_PHONE_PORT || 4519);
+
+const { app, recorder, matchDay, phoneApp } = createApp({
+  phone,
   inDir: path.join(root, 'in'),
   outDir: path.join(root, 'out'),
   briefsDir: path.join(root, 'briefs'),
@@ -48,6 +53,13 @@ app.listen(port, '127.0.0.1', (error) => {
   }
   console.log(`WLC Clipper dashboard: http://127.0.0.1:${port}`);
   console.log('Press Ctrl+C to stop.');
+});
+
+// On this machine only as well: Tailscale runs here too, and hands the phone's requests on. The
+// dashboard goes on without it.
+phoneApp?.listen(phonePort, '127.0.0.1', (error) => {
+  if (error) console.error(`The phone's page could not be started: ${error.code === 'EADDRINUSE' ? `port ${phonePort} is in use (CLIPPER_PHONE_PORT chooses another)` : error.message}`);
+  else console.log(`The phone's page: https://${phone.host} (from port ${phonePort}; see docs/phone.md)`);
 });
 
 // Work that failed with nobody waiting for it is said here and the dashboard goes on. Node would

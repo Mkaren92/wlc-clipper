@@ -1,5 +1,6 @@
 // Planned matches: which streams are about the match, which are recorded, and when (src/matchDay/).
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -7,7 +8,8 @@ import { createApp } from '../server/app.js';
 import { startingLibrary } from '../src/cards/clubs.js';
 import { choose, importance, listsOf } from '../src/matchDay/choose.js';
 import { createMatchDay } from '../src/matchDay/desk.js';
-import { addPlan, changePlan, readPlans, removePlan } from '../src/matchDay/plans.js';
+import { actionText } from '../src/matchDay/actions.js';
+import { addPlan, changePlan, putAction, readPlans, removeAction, removePlan } from '../src/matchDay/plans.js';
 import { clubsIn, readTitle } from '../src/matchDay/titles.js';
 import { acceptEntry } from '../src/transfer/contents.js';
 
@@ -320,6 +322,77 @@ describe('a match by the clock', () => {
     expect(acceptEntry('data/match-plans.json')).toBe(false);
     await removePlan(dataDir, id);
     expect(await readPlans(dataDir)).toEqual([]);
+  });
+});
+
+describe('what happened in a match', () => {
+  it('keeps each action once, by the moment it was pressed', async () => {
+    const { dataDir, plan } = await desk();
+    const id = await plan();
+    const act = (name, action, now = KICKOFF) => putAction(dataDir, id, name, action, now);
+    await act('xgoal0001', { kind: 'goal', ago: 5000 });
+    await act('xgoal0001', { kind: 'goal', ago: 9000 }, KICKOFF + 4000); // sent again: the answer was lost
+    await act('xredcard1', { kind: 'red', team: 'away', time: ' 45+2:10 ', note: ' second yellow ', ago: 60_000 });
+    await act('xgoal0001', { kind: 'penalty', team: 'home', time: '67:20' }, KICKOFF + 90_000);
+    expect((await readPlans(dataDir))[0].actions).toEqual([
+      { id: 'xredcard1', kind: 'red', team: 'away', time: '45+2:10', note: 'second yellow', at: KICKOFF - 60_000 },
+      { id: 'xgoal0001', kind: 'penalty', team: 'home', time: '67:20', note: '', at: KICKOFF - 5000 },
+    ]);
+    expect(() => act('xgoal0002', { kind: 'goal', time: '67' })).toThrow(/match clock/);
+    expect(() => act('xgoal0002', { kind: 'goal', ago: -1 })).toThrow(/how long ago/);
+    await expect(act('../x', { kind: 'goal' })).rejects.toThrow(/not an action/);
+    await expect(act('xgoal0002', { kind: 'corner' })).rejects.toThrow(/not an action/);
+    await expect(putAction(dataDir, 'pnothing', 'xgoal0002', { kind: 'goal' })).rejects.toThrow(/No such/);
+    await removeAction(dataDir, id, 'xredcard1');
+    await removeAction(dataDir, id, 'xredcard1');
+    expect((await readPlans(dataDir))[0].actions).toHaveLength(1);
+    expect(actionText({ kind: 'red', team: 'away', note: 'late' }, { home: 'A', away: 'B' })).toBe('Red card B late');
+  });
+});
+
+describe('the phone\'s door', () => {
+  const HOST = 'clipper.tail1234.ts.net';
+  let server, port;
+  beforeAll(async () => {
+    const dir = path.join(root, 'phone');
+    for (const name of ['in', 'out', 'briefs', 'data', 'web/assets']) await mkdir(path.join(dir, name), { recursive: true });
+    await writeFile(path.join(dir, 'web', 'phone.html'), 'the phone page');
+    await writeFile(path.join(dir, 'web', 'index.html'), 'the dashboard');
+    const make = (phone) => createApp({ inDir: path.join(dir, 'in'), outDir: path.join(dir, 'out'), briefsDir: path.join(dir, 'briefs'), partsDir: path.join(dir, 'parts'), dataDir: path.join(dir, 'data'), marksDir: path.join(dir, 'marks'), webDir: path.join(dir, 'web'), toolVersion: 'test', phone });
+    expect(make(null).phoneApp).toBe(null);
+    expect(() => make({ host: 'https://x.ts.net', login: 'a@example.com' })).toThrow(/machine's name/);
+    expect(() => make({ host: HOST, login: ' ' })).toThrow(/LOGIN is missing/);
+    server = make({ host: HOST, login: 'Owner@example.com' }).phoneApp.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    port = server.address().port;
+  });
+  afterAll(() => new Promise((resolve) => server.close(resolve)));
+  // fetch does not let a Host be set.
+  const ask = (where, { method = 'GET', host = HOST, login = 'owner@example.com', origin, body } = {}) => new Promise((resolve, reject) => {
+    const sent = http.request({ port, host: '127.0.0.1', path: where, method, headers: { host, ...(login ? { 'tailscale-user-login': login } : {}), ...(origin ? { origin } : {}), ...(body ? { 'content-type': 'application/json' } : {}) } }, async (res) => {
+      let text = '';
+      for await (const part of res) text += part;
+      resolve({ status: res.statusCode, text });
+    });
+    sent.on('error', reject);
+    sent.end(body && JSON.stringify(body));
+  });
+
+  it('answers the owner over Tailscale, and nobody else', async () => {
+    expect(await ask('/')).toEqual({ status: 200, text: 'the phone page' });
+    expect((await ask('/api/match-day', { origin: `https://${HOST}` })).status).toBe(200);
+    const refused = [{ login: '' }, { login: 'someone@example.com' }, { host: `127.0.0.1:${port}` }, { host: 'evil.example.com' }, { origin: 'https://evil.example.com' }, { origin: `http://${HOST}` }, { origin: 'null' }];
+    for (const how of refused) for (const where of ['/', '/api/match-day']) expect((await ask(where, how)).status, JSON.stringify(how)).toBe(403);
+  });
+  it('has the match day and nothing else of the dashboard', async () => {
+    for (const where of ['/api/sources', '/api/clubs', '/api/recordings', '/api/videos', '/api/jobs', '/api/sync', '/api/youtube', '/media/in/x.mp4', '/index.html']) expect((await ask(where)).status, where).toBe(404);
+    for (const where of ['/api/cut', '/api/fetch', '/api/recordings', '/api/youtube/uploads']) expect((await ask(where, { method: 'POST', body: {} })).status, where).toBe(404);
+    expect(JSON.parse((await ask('/api/match-day/names')).text)).toMatchObject({ teams: [], channels: [] });
+    const made = JSON.parse((await ask('/api/match-day', { method: 'POST', body: { home: 'barca', away: 'Getafe', kickoff: KICKOFF } })).text);
+    const at = `/api/match-day/${made.plans[0].id}/actions/xgoal0001`;
+    expect(JSON.parse((await ask(at, { method: 'PUT', body: { kind: 'goal', time: '12:30' } })).text).plans[0]).toMatchObject({ home: 'Barcelona', actions: [{ kind: 'goal', time: '12:30' }] });
+    expect((await ask(at, { method: 'PUT', body: { kind: 'goal', time: '12' } })).status).toBe(400);
+    expect(JSON.parse((await ask(at, { method: 'DELETE' })).text).plans[0].actions).toEqual([]);
   });
 });
 

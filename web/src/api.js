@@ -10,7 +10,7 @@ async function request(path, { method = 'GET', body, headers = {}, signal } = {}
     body: body === undefined ? undefined : isPicture ? body : JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error ?? `The server answered ${response.status}.`);
+  if (!response.ok) throw Object.assign(new Error(data.error ?? `The server answered ${response.status}.`), { status: response.status });
   return data;
 }
 
@@ -90,6 +90,9 @@ export const api = {
   live: () => request('/api/sources/live'),
   // Planned matches (server/matchDay.js). Every request answers with all of them as they stand.
   matchDay: () => request('/api/match-day'),
+  matchDayNames: () => request('/api/match-day/names'),
+  putAction: (id, action, body) => request(`/api/match-day/${enc(id)}/actions/${enc(action)}`, { method: 'PUT', body }),
+  removeAction: (id, action) => request(`/api/match-day/${enc(id)}/actions/${enc(action)}`, { method: 'DELETE' }),
   planMatch: (plan) => request('/api/match-day', { method: 'POST', body: plan }),
   deletePlan: (id) => request(`/api/match-day/${enc(id)}`, { method: 'DELETE' }),
   setPlanCount: (id, count) => request(`/api/match-day/${enc(id)}/count`, { method: 'PUT', body: { count } }),

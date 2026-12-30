@@ -38,6 +38,19 @@ export function addStreams(form, urls) {
   }
 }
 
+/**
+ * Put actions entered for a planned match into a match's rows. Each keeps its id as the row's key, so
+ * putting them in again adds only the new ones, and a row the owner has changed since stays as it is.
+ */
+export function addActions(form, actions) {
+  for (const { id, time, label } of actions) {
+    if (form.actions.some((action) => action.key === id)) continue;
+    const empty = form.actions.findIndex((action) => !action.time.trim() && !action.label.trim() && Object.keys(action.marks).length === 0);
+    if (empty >= 0) form.actions.splice(empty, 1, newAction({ key: id, time, label }));
+    else form.actions.push(newAction({ key: id, time, label }));
+  }
+}
+
 /** A mark as kept, or null when it is not one this page wrote. */
 function readMark(mark) {
   if (!mark || typeof mark !== 'object' || typeof mark.src !== 'string' || !Number.isFinite(mark.at) || mark.at < 0) return null;

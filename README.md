@@ -308,6 +308,10 @@ Plan a match and the dashboard records its streams by itself. Give the two teams
 3. **Five minutes before kick-off** it starts recording. Until two minutes before kick-off a place is kept for a higher streamer who is not live yet; then the next one takes it. Places still empty are filled for half an hour more. A streamer whose stream ends and who comes back with a new one about this match is recorded again.
 4. **At the final whistle press "The match has ended".** The recordings stop two minutes later, so a streamer who is behind is not cut off. Nothing knows the end by itself: without the button a recording goes on until its stream ends or 3 hours have passed.
 
+**What happened in the match** is entered on the same page, best while it happens: tap "Goal", "Red card", "Penalty", "VAR" or "Other", and the moment is kept at once. The team, the time on the match clock (minute 45, + added 2) and a note can be filled in after. They go into "Mark goals by hand" together with the match's streams.
+
+**On your phone:** the Match day page, and only that page, can be opened from your phone over Tailscale. [docs/phone.md](docs/phone.md) has the steps. An action entered without a connection is kept on the phone and sent when the connection is back.
+
 The page can be closed, but the dashboard has to be running and the computer awake. At most 24 streams are recorded for planned matches at once, the most important team's match first. If the dashboard is started again in the middle of a match, its recordings go on in new files. The page warns when the next day's matches may not fit on the disk. Plans stay on the computer they were made on (`data/match-plans.json`), so that two computers never record the same match. The recordings are ordinary ones: they are on the Download page. To mark its goals, press "Match 1", "2" or "3" on the planned match, which puts its streams into that match of "Mark goals by hand".
 
 ### Recording live streams

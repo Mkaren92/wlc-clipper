@@ -11,7 +11,7 @@ import {
   parseMatchTime, parsePlace, parseTypedTime, pieceAround, readGoalTag, stripPlaces, TIMER_AFTER, USUAL_BREAK,
 } from '../src/marks/sums.js';
 import { probe } from '../src/probe.js';
-import { draftText, MATCHES, newForm, readDraft } from '../web/src/marksDraft.js';
+import { addActions, draftText, MATCHES, newForm, readDraft } from '../web/src/marksDraft.js';
 import { run } from '../src/run.js';
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'clipper-marks-test-'));
@@ -111,6 +111,17 @@ describe('times on the match clock and places in a stream', () => {
 });
 
 describe("the page's draft of the matches (web/src/marksDraft.js)", () => {
+  it('takes in the actions entered for a planned match, each once, and leaves the owner\'s rows alone', () => {
+    const form = newForm();
+    addActions(form, [{ id: 'xgoal0001', time: '12:30', label: 'Goal Barcelona' }]);
+    expect(form.actions).toMatchObject([{ key: 'xgoal0001', time: '12:30', half: 'auto', label: 'Goal Barcelona' }]);
+    form.actions[0].time = '12:40';
+    addActions(form, [{ id: 'xgoal0001', time: '12:30', label: 'Goal Barcelona' }, { id: 'xredcard1', time: '', label: 'Red card' }]);
+    expect(form.actions.map((one) => one.time)).toEqual(['12:40', '']);
+    // The ids come back from the browser's store, so nothing is put in twice after a reload.
+    expect(readDraft(draftText([form, newForm(), newForm()], 0), { streams: 20, actions: 20 }).forms[0].actions.map((one) => one.key)).toEqual(['xgoal0001', 'xredcard1']);
+  });
+
   const limits = { streams: 20, actions: 20 };
   const link = (id) => `https://www.youtube.com/watch?v=${id}`;
 

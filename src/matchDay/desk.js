@@ -267,6 +267,7 @@ export function createMatchDay({ dataDir, recordingsDir, recorder, downloader, s
         links: plan.links.map((videoId) => ({ videoId, url: watchUrl(videoId), recording: mine.get(videoId) ?? null })),
         problems: [...(problems.get(plan.id)?.values() ?? [])].map((one) => `${one.name}: ${one.message}`),
         recorded: plan.recorded.length,
+        actions: plan.actions,
         streams: plan.recorded.map((one) => watchUrl(one.videoId)),
       };
     });

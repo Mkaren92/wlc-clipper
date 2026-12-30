@@ -1,8 +1,9 @@
 // The planned matches (src/matchDay/): plan one, choose its streams, say when it has ended. Every
 // request changes one thing and answers with all of them as they stand.
 import { MATCH_DAY_MAX } from '../src/matchDay/choose.js';
-import { addPlan, changePlan, readPlans, removePlan, streamIdOf } from '../src/matchDay/plans.js';
+import { addPlan, changePlan, putAction, readPlans, removeAction, removePlan, streamIdOf } from '../src/matchDay/plans.js';
 import { readSources, siteOf } from '../src/sources.js';
+import { readTeams } from '../src/teams.js';
 import { HttpError } from './http.js';
 
 /**
@@ -12,7 +13,7 @@ import { HttpError } from './http.js';
  * @param {string} options.dataDir
  * @param {() => Promise<string[]>} options.clubs   the names of the teams and the clubs
  */
-export function addMatchDayRoutes(app, { matchDay, dataDir, clubs }) {
+export function addMatchDayRoutes(app, { matchDay, dataDir, clubs, teams = () => readTeams(dataDir) }) {
   /** Do the change, answer, and act on it at once rather than at the next look at the clock. */
   const answer = async (res, change, { act = true } = {}) => {
     await change.catch((error) => {
@@ -67,6 +68,17 @@ export function addMatchDayRoutes(app, { matchDay, dataDir, clubs }) {
     await changePlan(dataDir, req.params.id, (plan) => ({ links: [...plan.links.filter((one) => one !== videoId), videoId] }));
   })()));
   app.delete('/api/match-day/:id/links/:videoId', (req, res) => answer(res, changePlan(dataDir, req.params.id, (plan) => ({ links: plan.links.filter((one) => one !== req.params.videoId) }))));
+
+  // What happened in the match, entered on the phone or here. The device names the action, so one
+  // sent again after a lost answer is not a second one.
+  app.put('/api/match-day/:id/actions/:action', (req, res) => answer(res, (async () => putAction(dataDir, req.params.id, req.params.action, req.body ?? {}))(), { act: false }));
+  app.delete('/api/match-day/:id/actions/:action', (req, res) => answer(res, removeAction(dataDir, req.params.id, req.params.action), { act: false }));
+
+  // The names the page offers: a few kilobytes, where the lists themselves hold every logo.
+  app.get('/api/match-day/names', async (req, res) => {
+    const channels = (await readSources(dataDir)).filter((source) => source.status === 'agreed' && siteOf(source.url) === 'youtube');
+    res.json({ clubs: [...new Set(await clubs())].sort((a, b) => a.localeCompare(b)), teams: (await teams()).map((team) => team.club), channels: channels.map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)) });
+  });
 
   // Asks YouTube about this match's streamers now. A few seconds; not a job.
   app.post('/api/match-day/:id/look', (req, res) => answer(res, matchDay.lookNow(req.params.id)));

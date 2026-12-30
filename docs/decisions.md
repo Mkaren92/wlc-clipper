@@ -1068,6 +1068,16 @@ Asked for on 2026-12-30: plan a match, find the live streams that are about it, 
 - **Two minutes more after the button**, since a streamer sees the end later than the owner.
 - **The disk is reckoned at 2.4 GB for a stream of two hours** (20 MB a minute, measured for `MAX_RECORDINGS`), and the page warns, no more.
 
+## The phone's page
+
+Asked for on 2026-12-30: enter a match's actions from the phone. Tailscale was the owner's choice.
+
+- **A second small server, not a wider door on the first.** Letting the tailnet's name through `onlyThisMachine` would have been three lines and would have put cutting, uploading and deleting behind every device signed in to the network. The second server has the match day's routes only.
+- **The account is checked, not just the network.** Someone a machine is shared with reaches it too. `serve` passes the phone's `Host` on unchanged (read in its source) and names the account in a header.
+- **The same page as the dashboard's**, without the part about "Mark goals by hand", which is a form in the PC's browser. The names it offers come from `/api/match-day/names`, because the clubs list holds every logo.
+- **One tap first, details after.** The moment is what cannot be typed later. The time on the match clock is three number boxes, because a phone's number keys have no colon.
+- **Not run with Tailscale itself**: a stand-in wrote its headers. Whether `serve` on Windows reaches a program inside WSL is not documented.
+
 ## Clip folder
 
 - **A clip folder is named after its hook**, at the owner's request: numbers said nothing about what a clip was. The hook is lower-cased and everything that is not a letter or a digit becomes a dash, cut at a word to 50 characters; a taken name gets `-2`, `-3`. With no hook, or a hook with nothing usable in it, the folder is the next free `clip-NNN` as before. Older numbered folders keep working. The dashboard lists clips newest first by the folder's creation time, since the names no longer sort by age, and it accepts a clip name made only of letters, digits and dashes.

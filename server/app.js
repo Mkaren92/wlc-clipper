@@ -34,6 +34,7 @@ import { addSourceRoutes } from './sources.js';
 import { addSyncRoutes } from './sync.js';
 import { addTeamRoutes } from './teams.js';
 import { addMatchDayRoutes } from './matchDay.js';
+import { createPhoneApp } from './phone.js';
 import { createMatchDay } from '../src/matchDay/desk.js';
 import { ytDlp } from '../src/fetch.js';
 import { readTeams } from '../src/teams.js';
@@ -155,12 +156,14 @@ const suggestRequest = z.strictObject({
  *   Tests give a stand-in `fetch`, so they never reach Google.
  * @param {number} [options.matchDayEvery]   how often the clock is looked at for the planned matches, in
  *   milliseconds; 0 for never, so a test starts nothing by itself
+ * @param {{ host: string, login: string } | null} [options.phone]   who the phone's page answers, and under
+ *   which name (server/phone.js); without it there is none
  * @param {object} [options.matchDayOptions]   its clock and free space, replaced in tests
  * @param {number} [options.syncEvery]   how often to look whether the owner's data needs syncing, in
  *   milliseconds. 0, the default, never looks by itself: the real dashboard passes a minute.
  * @param {boolean} [options.syncAnyAddress]   for tests, which sync with a folder and not with GitHub
  */
-export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), recordingsDir = path.join(dataDir, '..', 'recordings'), liveRecord, webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, marksDir, youtube = {}, syncEvery = 0, syncAnyAddress = false, matchDayEvery = 0, matchDayOptions = {} }) {
+export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), recordingsDir = path.join(dataDir, '..', 'recordings'), liveRecord, webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, marksDir, youtube = {}, syncEvery = 0, syncAnyAddress = false, matchDayEvery = 0, matchDayOptions = {}, phone = null }) {
   const app = express();
   const jobs = createJobs();
 
@@ -529,7 +532,10 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
     dataDir, recordingsDir, recorder, downloader: downloader ?? ytDlp(), sources: () => readSources(dataDir), teams: () => readTeams(dataDir),
     clubs: clubNames, ...matchDayOptions,
   });
-  addMatchDayRoutes(app, { matchDay, dataDir, clubs: async () => [...(await readTeams(dataDir)).map((team) => team.club), ...await clubNames()] });
+  const matchDayRoutes = (to) => addMatchDayRoutes(to, { matchDay, dataDir, clubs: async () => [...(await readTeams(dataDir)).map((team) => team.club), ...await clubNames()] });
+  matchDayRoutes(app);
+  // The same routes behind the phone's own door, and nothing else (server/phone.js).
+  const phoneApp = phone ? createPhoneApp({ ...phone, addRoutes: matchDayRoutes, webDir }) : null;
   if (matchDayEvery > 0) matchDay.begin(matchDayEvery);
   addChatRoutes(app, { dataDir, outDir, inDir, jobs, videoPath, ai, ...(downloader ? { downloader } : {}) });
 
@@ -599,7 +605,7 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
     if (jobs.busy()) throw new HttpError(409, 'A clip is being made right now. Try again when it has finished.');
   }
 
-  return { app, jobs, recorder, matchDay };
+  return { app, jobs, recorder, matchDay, phoneApp };
 }
 
 /**
