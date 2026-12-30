@@ -11,6 +11,7 @@ import CompilationBuilder from './pages/CompilationBuilder.vue';
 import Download from './pages/Download.vue';
 import MyData from './pages/MyData.vue';
 import Sources from './pages/Sources.vue';
+import Teams from './pages/Teams.vue';
 import Upload from './pages/Upload.vue';
 import { clock, fileSize } from './format.js';
 import { drafts } from './drafts.js';
@@ -34,7 +35,8 @@ const PAGES = [
   { id: 'download', name: 'Download', icon: 'download', title: 'Download', about: 'Bring part of a YouTube video, a whole one, every streamer\'s clip of a goal, marked by hand in a recording or a finished stream, or the moments a finished stream\'s chat exploded into your videos, from a channel that has agreed.' },
   { id: 'upload', name: 'Upload', icon: 'up', title: 'Upload to YouTube', about: 'Send a finished clip or a generated compilation to one of your own YouTube channels: private, unlisted or public, or private until a time you set.' },
   { id: 'sources', name: 'Sources', icon: 'link', title: 'Sources', about: 'The channels that have agreed to let you use their videos.' },
-  { id: 'data', name: 'My data', icon: 'box', title: 'My data', about: 'Your channels, clubs, logos, sounds and briefs, kept the same on every computer through your private GitHub repository.' },
+  { id: 'teams', name: 'Teams', icon: 'star', title: 'Teams', about: 'The teams whose matches you record and each one\'s streamers, both in order of importance.' },
+  { id: 'data', name: 'My data', icon: 'box', title: 'My data', about: 'Your channels, teams, clubs, logos, sounds and briefs, kept the same on every computer through your private GitHub repository.' },
 ];
 const isPage = (id) => PAGES.some((known) => known.id === id);
 const page = ref(isPage(location.hash.slice(1)) ? location.hash.slice(1) : 'clips');
@@ -422,6 +424,7 @@ onMounted(async () => {
       <Download v-else-if="page === 'download'" @open="openVideo" />
       <Upload v-else-if="page === 'upload'" />
       <Sources v-else-if="page === 'sources'" />
+      <Teams v-else-if="page === 'teams'" />
       <MyData v-else-if="page === 'data'" />
       <template v-else>
         <p v-if="error" class="error" role="alert">{{ error }}</p>

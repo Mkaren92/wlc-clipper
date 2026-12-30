@@ -25,6 +25,7 @@ const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-GB', { hour: 
 /** A file's name from the repository, in the owner's words. */
 function thing(name) {
   if (name === 'data/sources.json') return 'your channels list';
+  if (name === 'data/teams.json') return 'your teams and their streamers';
   if (name === 'data/clubs.json') return 'your leagues and clubs';
   if (name === 'data/source-subscribers.json') return 'the subscriber counts';
   if (name.startsWith('data/source-pictures/')) return 'a channel picture';
@@ -85,7 +86,7 @@ onUnmounted(() => clearInterval(asking));
       <h2><Icon name="sync" /> Sync with GitHub</h2>
       <p class="hint first">
         Keeps what you chose to carry the same on every computer, by itself, through a private repository of yours on
-        GitHub: your channels with their clubs, leagues and clubs with logos, sounds, briefs and overlays. Videos and
+        GitHub: your channels with their clubs, teams with their streamers, leagues and clubs with logos, sounds, briefs and overlays. Videos and
         clips stay on each computer.
       </p>
       <p v-if="syncError" class="error" role="alert">{{ syncError }}</p>

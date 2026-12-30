@@ -65,6 +65,29 @@ export function twinsIn(sources) {
   return twins;
 }
 
+/**
+ * The teams to record. Which streamers a team has, and their order, is one record. The order of the
+ * teams themselves is a value of its own: `mergeRecords` alone would keep GitHub's and say nothing.
+ */
+export function mergeTeams(base, here, there) {
+  const { merged, clashes } = mergeRecords(base, here, there, (team) => team.club);
+  const names = (list) => (list ?? []).map((team) => team.club);
+  /** The order of the teams both lists have, as each list has it, is the same. */
+  const sameOrder = (a, b) => {
+    const [first, second] = [names(a), names(b)];
+    return JSON.stringify(first.filter((name) => second.includes(name))) === JSON.stringify(second.filter((name) => first.includes(name)));
+  };
+  const words = clashes.map((club) => `team ${club}`);
+  let order = names(there);
+  if (!sameOrder(here, there)) {
+    if (base && sameOrder(base, there)) order = names(here); // only this machine moved a team
+    else if (!base || !sameOrder(base, here)) words.push('the order of your teams (the other PC\'s was kept)');
+  }
+  // A team the chosen order does not have was added on the other side: it goes to the end.
+  const place = (team) => (order.includes(team.club) ? order.indexOf(team.club) : order.length);
+  return { merged: merged.sort((a, b) => place(a) - place(b)), clashes: words };
+}
+
 /** The leagues and clubs, as kept on GitHub (logos named, not written in). */
 export function mergeLibrary(base, here, there) {
   const leagues = mergeRecords(base?.leagues ?? null, here.leagues ?? [], there.leagues ?? [], (league) => league.id);

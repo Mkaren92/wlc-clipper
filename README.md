@@ -9,7 +9,7 @@ You can use it two ways, and mix them freely:
 
 Optionally, an AI service can suggest which moments to clip and fix caption mistakes (see [AI help](#ai-help)).
 
-The dashboard also has pages for building a longer video out of several pieces: [match cards and compilations](#match-cards-and-compilations), and [Combine](#combine-two-videos), which puts two videos side by side. A [My data](#my-data-moving-to-another-computer) page carries your channels, clubs, logos, sounds and briefs to another computer.
+The dashboard also has pages for building a longer video out of several pieces: [match cards and compilations](#match-cards-and-compilations), and [Combine](#combine-two-videos), which puts two videos side by side. A [My data](#my-data-moving-to-another-computer) page carries your channels, teams, clubs, logos, sounds and briefs to another computer.
 
 It works on files on your disk and it posts nothing by itself. The one thing it sends out is a video you choose, to one of your own YouTube channels, when you press Upload for it (see [Uploading to YouTube](#uploading-to-youtube)). Video comes in from outside in two ways, both only from a channel in your sources list, where you add only channels that have agreed: [`fetch`](#sources-and-fetching), which takes part of a YouTube video or a Twitch past broadcast, or a whole one up to 3 hours, and [recording a live stream](#recording-live-streams) on YouTube as it plays. The Sources page also looks up those channels' profile pictures and subscriber (on Twitch, follower) counts, and shows which of them are live.
 
@@ -291,6 +291,14 @@ The file is named after the channel, the video and the range, such as `channel-n
 
 **Your own name for the file.** On the Download page, "Your own name for the file (optional)" puts a name of yours in front of that name, so you can tell your downloads apart wherever videos are listed: typing `barca first goal` gives `barca-first-goal channel-name_<video id>_1h02m00s-1h05m00s.mp4`. Letters and digits are kept (of any alphabet), anything else becomes a dash, and it is cut at 40 characters. The tool's own part of the name stays as it is, after one space, so the credit, the chat and the skipping of parts already downloaded still work. The link, the times and this name stay in their boxes after a download, until you leave the page.
 
+### Teams
+
+The "Teams" page holds the clubs whose matches you record, the most important first. Choose a club under "Add a team", and move it with the arrows. Beside each one, say whether every match counts or only those in the Champions League.
+
+Click a team to choose its streamers and put them in order. They come from your sources, that club's fans listed first; a streamer can be in several teams and need not be a fan. Twitch channels are left out, since only YouTube streams can be recorded. Every change is saved at once in `data/teams.json`, and removing a channel on the Sources page takes it out of the teams.
+
+For now the page only keeps these lists. Planning a match and starting its recordings from them is not built yet.
+
 ### Recording live streams
 
 For a match that is on now, when you want each streamer's clip of a goal minutes after it and not hours after the stream has ended. It is the "Record live streams" section of the Download page.
@@ -431,6 +439,7 @@ The public repository holds the code. What you have made or added stays on the c
 
 - your channels, with the club each streamer supports, their pictures and subscriber counts
 - your leagues and clubs, with all their logos
+- your teams to record, with each one's streamers in order
 - your sound files
 - your overlay images (the logos in `overlays/`)
 - your briefs

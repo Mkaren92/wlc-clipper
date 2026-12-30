@@ -9,6 +9,7 @@ import { LIST_CHANGED } from '../src/listFile.js';
 import { checkLive } from '../src/live.js';
 import { fetchPictures, listPictures, listSubscribers, pictureFile, removeOtherPictures, syncSource } from '../src/pictures.js';
 import { readSources, removeSource, saveSources, setSourceClubs, setSourceFavourite } from '../src/sources.js';
+import { forgetStreamer } from '../src/teams.js';
 import { formatClock, parseTime } from '../src/time.js';
 import { HttpError } from './http.js';
 
@@ -86,12 +87,13 @@ export function addSourceRoutes(app, { dataDir, inDir, jobs, downloader = ytDlp(
     res.json(await answer(sources));
   });
 
-  // Takes one channel out of the saved list, with its picture and subscriber count.
+  // Takes one channel out of the saved list, with its picture and subscriber count, and out of the teams.
   app.delete('/api/sources/:id', async (req, res) => {
     const sources = await removeSource(dataDir, req.params.id).catch((error) => {
       throw new HttpError(/^No such/.test(error.message) ? 404 : 400, error.message);
     });
     await removeOtherPictures(dataDir, sources);
+    await forgetStreamer(dataDir, req.params.id);
     res.json(await answer(sources));
   });
 

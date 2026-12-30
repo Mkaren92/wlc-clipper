@@ -88,6 +88,16 @@ export const api = {
   deleteSource: (id) => request(`/api/sources/${enc(id)}`, { method: 'DELETE' }),
   // Which channels are live: the last answer, and asking YouTube again.
   live: () => request('/api/sources/live'),
+  // The teams to record and their streamers, in order. Every change answers with the whole list.
+  // `before` is what to stand before, or null for the end.
+  teams: () => request('/api/teams'),
+  addTeam: (club) => request('/api/teams', { method: 'POST', body: { club } }),
+  deleteTeam: (club) => request(`/api/teams/${enc(club)}`, { method: 'DELETE' }),
+  moveTeam: (club, before) => request(`/api/teams/${enc(club)}/place`, { method: 'PUT', body: { before } }),
+  setTeamMatches: (club, matches) => request(`/api/teams/${enc(club)}/matches`, { method: 'PUT', body: { matches } }),
+  addStreamer: (club, id) => request(`/api/teams/${enc(club)}/streamers`, { method: 'POST', body: { id } }),
+  removeStreamer: (club, id) => request(`/api/teams/${enc(club)}/streamers/${enc(id)}`, { method: 'DELETE' }),
+  moveStreamer: (club, id, before) => request(`/api/teams/${enc(club)}/streamers/${enc(id)}/place`, { method: 'PUT', body: { before } }),
   checkLive: () => request('/api/sources/live', { method: 'POST' }),
   syncSource: (source) => request('/api/sources/sync', { method: 'POST', body: source }),
   fetchPictures: () => request('/api/sources/pictures', { method: 'POST' }),

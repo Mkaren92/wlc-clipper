@@ -2,7 +2,8 @@
 // GitHub repository.
 //
 // What is synced is exactly what src/transfer/contents.js says travels:
-// the channels with their clubs, pictures and subscriber counts, the leagues
+// the channels with their clubs, pictures and subscriber counts, the teams to
+// record with their streamers, the leagues
 // and clubs with their logos, sounds, briefs and overlays. Videos and what is
 // made from them stay on the machine.
 //
@@ -37,10 +38,11 @@ import { parseLibrary, replaceLibrary } from '../cards/clubs.js';
 import { LIST_CHANGED, writeList } from '../listFile.js';
 import { replaceSubscribers } from '../pictures.js';
 import { parseSources, saveSources } from '../sources.js';
+import { parseTeams, replaceTeams } from '../teams.js';
 import { acceptEntry, LISTS, listTransfer, placeOf } from '../transfer/contents.js';
 import { askRemote, gitIn, githubRepo, isOwnCopy, startCopy } from './git.js';
 import { joinLogos, LOGO_DIR, splitLogos } from './logos.js';
-import { mergeLibrary, mergeSources, mergeSubscribers, twinsIn } from './merge.js';
+import { mergeLibrary, mergeSources, mergeSubscribers, mergeTeams, twinsIn } from './merge.js';
 
 const pretty = (value) => `${JSON.stringify(value, null, 2)}\n`;
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
@@ -83,6 +85,16 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
           parseSources(JSON.parse(bytes.toString('utf8')));
         } catch {
           throw new Error('The channels list on this PC (data/sources.json) cannot be read, so nothing was sent. The copies kept of it are in data/backups/sources.');
+        }
+        files.set(entry.name, { bytes });
+        continue;
+      }
+      if (entry.name === LISTS.teams) {
+        const bytes = await readFile(entry.file);
+        try {
+          parseTeams(JSON.parse(bytes.toString('utf8')));
+        } catch {
+          throw new Error('The teams list on this PC (data/teams.json) cannot be read, so nothing was sent. The copies kept of it are in data/backups/teams.');
         }
         files.set(entry.name, { bytes });
         continue;
@@ -141,9 +153,10 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
     if (how !== 'exact') return;
     // A file this machine no longer has is removed from the mirror, but only if it is of a kind
     // this version knows. A kind added by a newer version on the other machine is left alone:
-    // not having it here does not mean it was removed here.
+    // not having it here does not mean it was removed here. Nor does a missing list: the tool never
+    // removes one, and a machine whose older version passed over the teams list has none yet.
     for (const name of await inside()) {
-      if (!files.has(name) && (acceptEntry(name) || isLogo(name))) await rm(inMirror(name), { force: true });
+      if (!files.has(name) && !lists.includes(name) && (acceptEntry(name) || isLogo(name))) await rm(inMirror(name), { force: true });
     }
   }
 
@@ -177,15 +190,22 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
     if (since) {
       const [was, now] = [await filesAt(since), await filesAt('HEAD')];
       changed = new Set([...was.keys(), ...now.keys()].filter((name) => was.get(name) !== now.get(name)));
+      // A list the mirror has and this machine does not is written whenever it came: an older version
+      // passed over it when it arrived, and nothing about it differs since (2026-12-30).
+      for (const name of Object.values(LISTS)) {
+        if (now.has(name) && !(await exists(placeOf(folders, name)))) changed.add(name);
+      }
       if (changed.size === 0) return { arrived: [], setAside: [] };
     }
     const touch = (name) => changed === null || changed.has(name);
     const sourcesText = touch(LISTS.sources) ? await mirrorText(LISTS.sources) : null;
     const clubsText = touch(LISTS.clubs) ? await mirrorText(LISTS.clubs) : null;
     const countsText = touch(LISTS.subscribers) ? await mirrorText(LISTS.subscribers) : null;
+    const teamsText = touch(LISTS.teams) ? await mirrorText(LISTS.teams) : null;
     const sources = sourcesText === null ? null : parseSources(JSON.parse(sourcesText));
     const library = clubsText === null ? null : parseLibrary(JSON.parse(await joinLogos(clubsText, logoFile)));
     const counts = countsText === null ? null : JSON.parse(countsText);
+    const teams = teamsText === null ? null : parseTeams(JSON.parse(teamsText));
 
     const arrived = [];
     const setAside = [];
@@ -232,6 +252,8 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
       await list(LISTS.clubs, library, library && pretty(library), (fresh, options) => replaceLibrary(folders.data, fresh, options));
       await list(LISTS.subscribers, counts, counts && pretty(counts), (fresh, options) => replaceSubscribers(folders.data, fresh, options));
       await list(LISTS.sources, sources, sources && pretty(sources), (fresh, options) => saveSources(folders.data, fresh, options));
+      // After the channels it names.
+      await list(LISTS.teams, teams, teams && pretty(teams), (fresh, options) => replaceTeams(folders.data, fresh, options));
     } catch (error) {
       throw Object.assign(error, { arrived, setAside }); // what was written before it stays written
     }
@@ -310,6 +332,15 @@ export function createSync({ folders, codeDir, anyAddress = false, pause = async
           // Checked as a list, with the logos' names taken out: they are files here, not pictures.
           parseLibrary({ ...result.merged, clubs: result.merged.clubs.map((club) => ({ ...club, icon: '' })) });
           await merged(name, pretty(result.merged));
+          clashes.push(...result.clashes);
+        } else if (name === LISTS.teams) {
+          // With the list's defaults filled in on each side, as for the channels.
+          const side = async (revision) => {
+            const list = await jsonAt(revision, name);
+            return list === null ? null : parseTeams(list);
+          };
+          const result = mergeTeams(await side(base), (await side(here)) ?? [], (await side(there)) ?? []);
+          await merged(name, pretty(parseTeams(result.merged)));
           clashes.push(...result.clashes);
         } else if (name === LISTS.subscribers) {
           await merged(name, pretty(mergeSubscribers(await jsonAt(here, name), await jsonAt(there, name))));

@@ -32,6 +32,7 @@ import { addMarkRoutes } from './marks.js';
 import { addRecordingRoutes } from './recordings.js';
 import { addSourceRoutes } from './sources.js';
 import { addSyncRoutes } from './sync.js';
+import { addTeamRoutes } from './teams.js';
 import { createGoogle } from '../src/youtube/google.js';
 import { addYoutubeRoutes } from './youtube.js';
 
@@ -506,6 +507,7 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
   const desk = createMarkDesk({ recorder, outDir: inDir, tempDir: marksDir ?? path.join(os.tmpdir(), `clipper-marks-${createHash('sha256').update(path.resolve(dataDir)).digest('hex').slice(0, 12)}`) });
   addMarkRoutes(app, { desk, jobs, dataDir, ...(downloader ? { downloader } : {}) });
   addSourceRoutes(app, { dataDir, inDir, jobs, downloader, pictureDownload, cacheDir: path.join(outDir, '.cache'), transcriber: () => transcriber ?? getTranscriber() });
+  addTeamRoutes(app, { dataDir });
   addChatRoutes(app, { dataDir, outDir, inDir, jobs, videoPath, ai, ...(downloader ? { downloader } : {}) });
 
   // --- Uploading to the owner's YouTube channels (server/youtube.js) -------------

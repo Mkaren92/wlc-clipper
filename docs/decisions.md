@@ -1049,6 +1049,14 @@ On 2026-12-22 the owner asked for the whole project to be gone through for fault
 
 **Not changed:** two runs of the downloader writing the YouTube sign-in's file at once (on the roadmap, it needs the owner's choice), and what is under "Not verified" there.
 
+## Teams to record
+
+Asked for on 2026-12-30, as the first step of automating a match day: about ten clubs in order of importance, two of them only in the Champions League, each with 10 to 12 streamers in order, of whom about eight are recorded.
+
+- **A list of its own, not the club marked on a channel.** The owner: a streamer recorded for Barcelona is not always a Barcelona fan.
+- **The order is the order in the file.** A priority number on each team would change many records for one move, and every one of them would be a clash when the other PC changed a streamer. So sync merges the order of the teams as one value, and names it when both PCs changed it.
+- **A missing list is not a removed list.** The other PC may run the older version when the teams first arrive. It passes over them, and after its update it would have told GitHub they were removed. The tool never deletes a list, so a list missing here is left on GitHub and written here.
+
 ## Clip folder
 
 - **A clip folder is named after its hook**, at the owner's request: numbers said nothing about what a clip was. The hook is lower-cased and everything that is not a letter or a digit becomes a dash, cut at a word to 50 characters; a taken name gets `-2`, `-3`. With no hook, or a hook with nothing usable in it, the folder is the next free `clip-NNN` as before. Older numbered folders keep working. The dashboard lists clips newest first by the folder's creation time, since the names no longer sort by age, and it accepts a clip name made only of letters, digits and dashes.

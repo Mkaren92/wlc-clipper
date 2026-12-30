@@ -11,8 +11,9 @@ import { run } from '../src/run.js';
 import { readSources, saveSources, setSourceClubs, setSourceFavourite } from '../src/sources.js';
 import { githubRepo } from '../src/sync/git.js';
 import { joinLogos, splitLogos } from '../src/sync/logos.js';
-import { mergeLibrary, mergeRecords, mergeSources, mergeSubscribers, twinsIn } from '../src/sync/merge.js';
+import { mergeLibrary, mergeRecords, mergeSources, mergeSubscribers, mergeTeams, twinsIn } from '../src/sync/merge.js';
 import { createSync } from '../src/sync/sync.js';
+import { addStreamer, addTeam, moveTeam, readTeams, removeTeam } from '../src/teams.js';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'clipper-sync-'));
 afterAll(() => rm(root, { recursive: true, force: true }));
@@ -57,6 +58,26 @@ describe('putting two changed lists together', () => {
     expect(mergeRecords(base, [rec('a', 9), rec('b', 1), rec('c', 1)], [rec('a', 9), rec('b', 1), rec('c', 1)], (one) => one.id).clashes).toEqual([]);
     // With nothing to compare against, a record that differs is a clash, and one that is the same is not.
     expect(mergeRecords(null, [rec('a', 1), rec('b', 2)], [rec('a', 1), rec('b', 3)], (one) => one.id)).toEqual({ merged: [rec('a', 1), rec('b', 3)], clashes: ['b'] });
+  });
+
+  it('keeps an order of teams changed on one machine beside a streamer added on the other, and names an order changed on both', () => {
+    const team = (club, ...streamers) => ({ club, matches: 'all', streamers });
+    const was = [team('A'), team('B'), team('C')];
+    const mine = [team('C'), team('A'), team('B')];
+    const theirs = [team('A', 'x'), team('B'), team('C'), team('D')];
+    // Moved here, a streamer and a team added there: and the same the other way round.
+    const both = [team('C'), team('A', 'x'), team('B'), team('D')];
+    expect(mergeTeams(was, mine, theirs)).toEqual({ merged: both, clashes: [] });
+    expect(mergeTeams(was, theirs, mine)).toEqual({ merged: both, clashes: [] });
+    // Moved on both, differently: GitHub's order, and it is said.
+    const clash = mergeTeams(was, mine, [team('B'), team('A'), team('C')]);
+    expect(clash.merged.map((one) => one.club)).toEqual(['B', 'A', 'C']);
+    expect(clash.clashes).toEqual([expect.stringMatching(/order of your teams/)]);
+    // The same team's streamers changed on both, and a team removed on one.
+    expect(mergeTeams(was, [team('A', 'x'), team('B')], [team('A', 'y'), team('B'), team('C')])).toEqual({ merged: [team('A', 'y'), team('B')], clashes: ['team A'] });
+    // Nothing agreed before.
+    expect(mergeTeams(null, [team('A'), team('B')], [team('B'), team('A')]).clashes).toHaveLength(1);
+    expect(mergeTeams(null, [team('A')], [team('B')])).toEqual({ merged: [team('B'), team('A')], clashes: [] });
   });
 
   it('merges channels, leagues with their clubs, and subscriber counts', () => {
@@ -456,6 +477,37 @@ describe('syncing two machines', () => {
       expect((await clubsOf(one)).two).toBe('Roma');
     }
     expect(await has(home, 'data/sources.json')).toBe(await has(office, 'data/sources.json'));
+  });
+
+  it('carries the teams with their streamers, and puts changes from both machines together', async () => {
+    const teamsOf = async (one) => (await readTeams(one.folders.data)).map((team) => `${team.club}: ${team.streamers.join('+')}`);
+    for (const club of ['Barcelona', 'Real Madrid']) await addTeam(office.folders.data, club);
+    await addStreamer(office.folders.data, 'Barcelona', 'one');
+    expect(await office.sync.sync()).toMatchObject({ sent: true, clashes: [] });
+    expect(await home.sync.sync()).toMatchObject({ arrived: ['data/teams.json'], clashes: [] });
+    expect(await has(home, 'data/teams.json')).toBe(await has(office, 'data/teams.json'));
+
+    await moveTeam(office.folders.data, 'Real Madrid', 'Barcelona');
+    await addStreamer(home.folders.data, 'Barcelona', 'two');
+    await office.sync.sync();
+    expect(await home.sync.sync()).toMatchObject({ sent: true, clashes: [] });
+    await office.sync.sync();
+    for (const one of [office, home]) expect(await teamsOf(one)).toEqual(['Real Madrid: ', 'Barcelona: one+two']);
+
+    await removeTeam(home.folders.data, 'Real Madrid');
+    await home.sync.sync();
+    await office.sync.sync();
+    expect(await teamsOf(office)).toEqual(['Barcelona: one+two']);
+    expect(await office.sync.sync()).toMatchObject({ sent: false, arrived: [] });
+  });
+
+  // An older version passes over the teams list when it arrives. Once updated, that machine has no
+  // such file, which must not read as "removed here", and the list must still reach it.
+  it('writes a list this machine never took, and does not remove it from GitHub', async () => {
+    await rm(path.join(home.folders.data, 'teams.json'));
+    expect(await home.sync.sync()).toMatchObject({ sent: false, arrived: ['data/teams.json'] });
+    expect(await onGithub()).toContain('data/teams.json');
+    expect(await has(home, 'data/teams.json')).toBe(await has(office, 'data/teams.json'));
   });
 
   it('refuses to run when its copy of the data is not a repository of its own, so it can never act on the code\'s', async () => {

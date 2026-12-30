@@ -7,7 +7,8 @@
 //                the channels' pictures and subscriber counts, the leagues
 //                and clubs with their logos, the owner's sound files, and briefs;
 //                and, since 2026-11-21, the overlay images (campaign logos),
-//                which briefs name
+//                which briefs name; and, since 2026-12-30, the teams whose
+//                matches are recorded, with each one's streamers in order
 //   stay local   source videos, parts, clips, combinations, compilations,
 //                matches and their cards
 //
@@ -41,12 +42,12 @@ const ID = '[a-z0-9][a-z0-9-]{0,79}';
 /** A file's own name: no folder in it, not hidden. */
 const isPlain = (name) => name.length > 0 && name.length <= 200 && !/[\\/\0]/.test(name) && !name.startsWith('.');
 
-/** The three lists. They are replaced whole on a load, through the functions that also keep a copy. */
-export const LISTS = { sources: 'data/sources.json', clubs: 'data/clubs.json', subscribers: 'data/source-subscribers.json' };
+/** The four lists. They are replaced whole on a load, through the functions that also keep a copy. */
+export const LISTS = { sources: 'data/sources.json', clubs: 'data/clubs.json', subscribers: 'data/source-subscribers.json', teams: 'data/teams.json' };
 
 // The shapes a name in a data file may have. Anything else in the file is passed over.
 const SHAPES = [
-  new RegExp('^data/(sources|clubs|source-subscribers)\\.json$'),
+  new RegExp('^data/(sources|clubs|source-subscribers|teams)\\.json$'),
   new RegExp(`^data/source-pictures/${ID}\\.png$`),
 ];
 

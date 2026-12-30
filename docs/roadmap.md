@@ -6,6 +6,7 @@ Last updated 2026-12-30. Update this file when something here changes.
 
 Version 1 of the spec is complete: all three "evenings".
 
+- Teams (2026-12-30), the first step of automating a match day: the clubs whose matches are recorded and each one's streamers, both in order, on a page of their own, and synced. Driven in Chrome on a scratch dashboard with a copy of the owner's channels; sync tested between two scratch machines, not yet between the owner's PCs. Next: planning a match (finding the right streams, starting and stopping), then a phone page.
 - A review of everything (2026-12-22, `docs/decisions.md`). What it mended, in short: a compilation's sound no longer slides behind its picture; recordings whose picture and sound came apart, and holes where a recording went on in a new file; downloads that came out short; clubs and stars written over by a sync; subscriber counts, which had stopped coming; unsaved work lost by changing pages; numbers and scores in captions; videos stored in pieces, cut from the middle
 - The first goal of each stream opens at its place in "Mark goals by hand" (2026-12-20): a finished stream at the place typed, a recording at the place worked out from a goal marked in another recording of the match. Driven in Chrome on a scratch dashboard with generated recordings; not tried on a real match
 - The streamer's part of the screen beside a goal's video (2026-12-19): half, 2/3 or 3/4, set on the card with the goal's video; the goal's video has the rest
@@ -73,7 +74,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-772 tests pass (on the home PC on 2026-12-30, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
+779 tests pass (on the work PC on 2026-12-30, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
 
 ## Waiting on the owner
 
@@ -174,7 +175,18 @@ The owner was told about the rest on 2026-11-19 and accepted them as they are, a
 
 ## Next
 
-Nothing is decided. Ideas the owner has been offered:
+**Automating a match day** (agreed with the owner on 2026-12-30, planned in this order; only the first is built):
+
+1. The Teams page: built.
+2. Planning a match: the owner names the two teams and the kick-off, for any match, also one of clubs not on the Teams page. The tool looks at which of the team's streamers are live and whether the stream's title is about this match (a fan channel can be live with a Q&A), and proposes the first 8; an unclear one waits for the owner. When two listed teams meet: the first 4 of each, a streamer on both lists counted once. At most 24 recordings, three matches at a time. Recording starts 5 minutes before kick-off, by itself with the clear ones if the owner has not answered, and ends when the match does.
+3. A phone page over Tailscale, and only that page: matches, recordings (how many, which streams), and the actions of the match (goal, red card, penalty, VAR and others) with the moment each was pressed. No paid football data service (the owner's choice). It touches the rule that only this machine reaches the dashboard, so the way in is settled first.
+4. Finding each streamer's reaction near an action. Not settled: comparing how loud all the streams are at once is an idea, not measured; reading the timer and guessing from one shout both failed before. Every recorded streamer is shown for every action.
+5. The video made by itself, reactions only, with no goal video beside them.
+6. The owner's review on the phone before anything is uploaded; the match's recordings deleted after the upload.
+
+It is meant to run on a notebook at home that is always on (Windows with WSL). None of the steps for that are written or tried. Uploading, deleting and starting recordings by themselves each change a rule in `CLAUDE.md`, so each rule is changed with the owner when its step is built.
+
+Other ideas the owner has been offered:
 
 - For uploading: a playlist to put the video in, and uploading straight from the Compilations page or a clip's own page
 
