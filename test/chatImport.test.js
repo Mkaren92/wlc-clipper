@@ -4,7 +4,7 @@
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { checkChatMoments, tidyChecks } from '../src/ai/chatCheck.js';
 import { fetchChatReplay, fetchedOrigin, importChatFile, onVideoClock, readChat, removeChat, setChatOffset } from '../src/chat/chatStore.js';
 import { authorId, csvRows, parseChatFile, parseYouTubeLiveChat } from '../src/chat/importChat.js';
@@ -174,6 +174,27 @@ describe('keeping and fetching a chat', () => {
       else process.env.CLIPPER_PYTHON = before.python;
       if (before.cookies === undefined) delete process.env.CLIPPER_YOUTUBE_COOKIES;
       else process.env.CLIPPER_YOUTUBE_COOKIES = before.cookies;
+    }
+  });
+
+  it('runs the downloader with a Python of its own when one is set, and else with the one the captions use', async () => {
+    const stand = async (name) => {
+      const program = path.join(dir, `${name}.sh`);
+      await writeFile(program, `#!/bin/sh\necho '{"id":"x","title":"${name}","channel":"c","live_status":"was_live"}'\n`, { mode: 0o755 });
+      return program;
+    };
+    vi.stubEnv('CLIPPER_YOUTUBE_COOKIES', path.join(dir, 'no-cookies.txt'));
+    vi.stubEnv('CLIPPER_PYTHON', await stand('shared'));
+    const own = await stand('own');
+    try {
+      const title = async () => (await ytDlp().info('https://www.youtube.com/watch?v=pkStu8LFpq8')).title;
+      expect(await title()).toBe('shared');
+      vi.stubEnv('CLIPPER_DOWNLOADER_PYTHON', '');
+      expect(await title()).toBe('shared'); // an empty line in .env changes nothing
+      vi.stubEnv('CLIPPER_DOWNLOADER_PYTHON', own);
+      expect(await title()).toBe('own');
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 

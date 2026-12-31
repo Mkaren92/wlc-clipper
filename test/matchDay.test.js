@@ -9,6 +9,8 @@ import { openTunnel, phoneKey, phoneRules } from '../server/ngrok.js';
 import { createPhoneApp, phoneSettings } from '../server/phone.js';
 import { isStopped, run, stopSignalHere } from '../src/run.js';
 import { startingLibrary } from '../src/cards/clubs.js';
+import { cardPngPath, deleteMatch, listMatches, readMatch, saveMatch } from '../src/cards/match.js';
+import { cardsDrawn, cardsOf, makeCards, undrawnMatches } from '../src/matchDay/cards.js';
 import { choose, importance, listsOf } from '../src/matchDay/choose.js';
 import { createMatchDay } from '../src/matchDay/desk.js';
 import { actionText } from '../src/matchDay/actions.js';
@@ -350,6 +352,78 @@ describe('what happened in a match', () => {
     await removeAction(dataDir, id, 'xredcard1');
     expect((await readPlans(dataDir))[0].actions).toHaveLength(1);
     expect(actionText({ kind: 'red', team: 'away', note: 'late' }, { home: 'A', away: 'B' })).toBe('Red card B late');
+
+    // The kind of goal or of red card, for the card: kept when a page from before it sends none, gone with another kind.
+    const type = async (action) => { await act('xgoal0003', action); return (await readPlans(dataDir))[0].actions.find((one) => one.id === 'xgoal0003').type; };
+    expect(await type({ kind: 'goal', type: 'header' })).toBe('header');
+    expect(await type({ kind: 'goal', note: 'Salah' })).toBe('header');
+    expect(await type({ kind: 'red' })).toBeUndefined();
+    expect(await type({ kind: 'red', type: 'second-yellow' })).toBe('second-yellow');
+    expect(await type({ kind: 'var', type: 'second-yellow' })).toBeUndefined();
+    expect(await type({ kind: 'goal', type: '<b>' })).toBeUndefined();
+    expect(await type({ kind: 'goal', type: 'disallowed' })).toBe('disallowed');
+    expect(actionText({ kind: 'goal', type: 'disallowed', team: 'home', note: '' }, { home: 'A', away: 'B' })).toBe('Goal disallowed A');
+  });
+
+  it('keeps the rest of what a card can say, each for the kinds that have it', async () => {
+    const { dataDir, plan } = await desk();
+    const id = await plan();
+    const act = async (action) => {
+      await putAction(dataDir, id, 'xgoal0001', action, KICKOFF);
+      const { id: _, kind, team, time, note, at, ...card } = (await readPlans(dataDir))[0].actions[0];
+      return card;
+    };
+    const all = { assist: ' Rice ', showScore: true, score: { home: 1, away: 2 }, scorers: { home: ["Salah 12'"], away: [] } };
+    expect(await act({ kind: 'goal', ...all })).toEqual({ assist: 'Rice', score: { home: 1, away: 2 } });
+    expect(await act({ kind: 'goal' })).toEqual({ assist: 'Rice', score: { home: 1, away: 2 } }); // a page from before sends none of it
+    expect(await act({ kind: 'goal', assist: '', score: null })).toEqual({});
+    expect(await act({ kind: 'red', ...all })).toEqual({ showScore: true, score: { home: 1, away: 2 } });
+    expect(await act({ kind: 'red', showScore: false, score: null })).toEqual({});
+    expect(await act({ kind: 'var', ...all })).toEqual({ score: { home: 1, away: 2 } });
+    expect(await act({ kind: 'other', ...all })).toEqual({});
+    expect(await act({ kind: 'fulltime', ...all })).toEqual({ score: { home: 1, away: 2 }, scorers: { home: ["Salah 12'"], away: [] } });
+    for (const wrong of [{ score: { home: -1, away: 0 } }, { score: { home: 1 } }, { score: '1-0' }, { scorers: { home: ['x'.repeat(81)], away: [] } }]) {
+      await expect(act({ kind: 'fulltime', ...wrong }), JSON.stringify(wrong)).rejects.toThrow(/not an action/);
+    }
+  });
+});
+
+describe('the cards made from what happened', () => {
+  const dataDir = path.join(root, 'made-cards');
+  const cards = async () => cardsOf(dataDir, (await readPlans(dataDir))[0]);
+  it('replaces its own match and no other, and says what is still to be done', async () => {
+    await mkdir(dataDir, { recursive: true });
+    const own = await saveMatch(dataDir, { id: 'barcelona-vs-getafe', home: 'Barcelona', away: 'Getafe', colours: { home: '#111111', away: '#222222' } }); // made by hand
+    const id = await addPlan(dataDir, { home: 'Barcelona', away: 'Getafe', kickoff: KICKOFF });
+    await expect(makeCards(dataDir, id)).rejects.toThrow(/has a card/);
+    await expect(makeCards(dataDir, 'pnothing1')).rejects.toThrow(/No such/);
+    await putAction(dataDir, id, 'xgoal0001', { kind: 'goal', team: 'home', time: '12:00', note: 'Smith' });
+    expect(await cards()).toBe(null);
+    await Promise.all([makeCards(dataDir, id), makeCards(dataDir, id)]); // pressed twice
+    expect((await listMatches(dataDir)).map((one) => one.id).sort()).toEqual([own.id, 'barcelona-vs-getafe-2']);
+    expect(await cards()).toMatchObject({ match: 'barcelona-vs-getafe-2', count: 2, drawn: false, changed: false });
+
+    const [{ at }] = await undrawnMatches(dataDir);
+    await cardsDrawn(dataDir, 'barcelona-vs-getafe-2', at - 1); // drawn from an older one
+    expect((await cards()).drawn).toBe(false);
+    await cardsDrawn(dataDir, 'barcelona-vs-getafe-2', at);
+    expect(await undrawnMatches(dataDir)).toEqual([]);
+    const picture = cardPngPath(dataDir, 'barcelona-vs-getafe-2', 'xgoal0001', 'landscape');
+    await mkdir(path.dirname(picture), { recursive: true });
+    await writeFile(picture, 'old');
+
+    await putAction(dataDir, id, 'xred00001', { kind: 'red', team: 'away', time: '90+6', note: 'Late' }); // after the final whistle
+    expect(await cards()).toMatchObject({ drawn: true, changed: true });
+    await makeCards(dataDir, id);
+    expect(await cards()).toMatchObject({ match: 'barcelona-vs-getafe-2', count: 3, drawn: false, changed: false });
+    await expect(stat(picture)).rejects.toThrow();
+    expect((await readMatch(dataDir, 'barcelona-vs-getafe-2')).cards.map((card) => card.id)).toEqual(['xgoal0001', 'xred00001', 'fulltime']);
+    expect(await readMatch(dataDir, own.id)).toEqual(own);
+
+    await deleteMatch(dataDir, 'barcelona-vs-getafe-2');
+    expect(await cards()).toBe(null);
+    await makeCards(dataDir, id);
+    expect((await cards()).count).toBe(3);
   });
 });
 
@@ -391,13 +465,16 @@ describe('the phone\'s door', () => {
     for (const how of refused) for (const where of ['/', '/api/match-day']) expect((await ask(where, how)).status, JSON.stringify(how)).toBe(403);
   });
   it('has the match day and nothing else of the dashboard', async () => {
-    for (const where of ['/api/sources', '/api/clubs', '/api/recordings', '/api/videos', '/api/jobs', '/api/sync', '/api/youtube', '/api/phone', '/media/in/x.mp4', '/index.html']) expect((await ask(where)).status, where).toBe(404);
+    for (const where of ['/api/sources', '/api/clubs', '/api/recordings', '/api/videos', '/api/jobs', '/api/sync', '/api/youtube', '/api/phone', '/api/matches', '/api/matches/undrawn', '/media/in/x.mp4', '/index.html']) expect((await ask(where)).status, where).toBe(404);
     for (const where of ['/api/cut', '/api/fetch', '/api/recordings', '/api/youtube/uploads']) expect((await ask(where, { method: 'POST', body: {} })).status, where).toBe(404);
     expect(JSON.parse((await ask('/api/match-day/names')).text)).toMatchObject({ teams: [], channels: [] });
     const made = JSON.parse((await ask('/api/match-day', { method: 'POST', body: { home: 'barca', away: 'Getafe', kickoff: KICKOFF } })).text);
     const at = `/api/match-day/${made.plans[0].id}/actions/xgoal0001`;
     expect(JSON.parse((await ask(at, { method: 'PUT', body: { kind: 'goal', time: '12:30' } })).text).plans[0]).toMatchObject({ home: 'Barcelona', actions: [{ kind: 'goal', time: '12:30' }] });
     expect((await ask(at, { method: 'PUT', body: { kind: 'goal', time: '12' } })).status).toBe(400);
+    expect((await ask(at.replace('/actions/xgoal0001', '/cards'), { method: 'POST' })).status).toBe(400); // the goal has no team
+    await ask(at, { method: 'PUT', body: { kind: 'goal', team: 'home', time: '12:30' } });
+    expect(JSON.parse((await ask(at.replace('/actions/xgoal0001', '/cards'), { method: 'POST' })).text).plans[0].cards).toMatchObject({ count: 2, changed: false });
     expect(JSON.parse((await ask(at, { method: 'DELETE' })).text).plans[0].actions).toEqual([]);
   });
 });

@@ -1,11 +1,16 @@
 # Roadmap
 
-Last updated 2026-12-30. Update this file when something here changes.
+Last updated 2026-12-31. Update this file when something here changes.
 
 ## Built
 
 Version 1 of the spec is complete: all three "evenings".
 
+- A match's cards from the phone (2026-12-31): the Match day page's form has everything a card has, with the score and the scorers counted from the goals where they are left empty, "Full time" among the actions, and "Make the cards", which makes one match on the Cards page from them and replaces that one when it is made again
+- "Goal disallowed" (2026-12-31): a goal type that counts in neither the score nor the scorers and is silent on "Automatic"
+- Tick boxes on the recordings list (2026-12-31), to delete several with one question
+- Two planned matches at once sorted into their own forms of "Mark goals by hand" (2026-12-30). Doing it without a press is built and switched off: the owner has not chosen
+- A Python of its own for the downloader (2026-12-30, `CLIPPER_DOWNLOADER_PYTHON`), since new versions of yt-dlp need 3.11
 - The phone's page (2026-12-30), the third step: the Match day page through ngrok, behind a door of its own, with what happened in the match entered by a tap. Driven in Chrome at a phone's width, also with the connection cut; ngrok's rules and the way through it tried with the real service.
 - Match day (2026-12-30), the second step of automating a match day: a planned match's streams found by their titles, 8 chosen by the Teams page's order, recorded from 5 minutes before kick-off, and stopped after "The match has ended". Driven in Chrome on a scratch dashboard with made-up streams.
 - Teams (2026-12-30), the first step of automating a match day: the clubs whose matches are recorded and each one's streamers, both in order, on a page of their own, and synced. Driven in Chrome on a scratch dashboard with a copy of the owner's channels; sync tested between two scratch machines, not yet between the owner's PCs. Next: finding the reactions.
@@ -76,14 +81,15 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-822 tests pass (on the work PC on 2026-12-30, Linux, ffmpeg 4.4.2). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
+837 tests pass (on 2026-12-31 in WSL on a Windows 11 notebook, ffmpeg 4.4.2; the 822 of the day before passed on the work PC too, Linux). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
 
 ## Waiting on the owner
 
 
 - **The penalty won card's look** (2026-12-03). Made quickly at the owner's word, with three choices of Claude's: the title says "PENALTY WON", the score (the one before the kick) is always shown, and the team's logo leans in a compilation as on a goal. Look at it on the Cards page and in a compilation, and say if any should change.
-- **The VAR reaction card's look, and cancelled goals** (2026-12-01). Three things were chosen without the owner: the card says "VAR REACTION" (not just "VAR"), it has no team, and the score is always shown. And a goal that VAR cancelled still counts in the score, the title ideas and the scorers while it has a goal card: should a goal card get a "cancelled by VAR" mark?
+- **The VAR reaction card's look, and cancelled goals** (2026-12-01). Three things were chosen without the owner: the card says "VAR REACTION" (not just "VAR"), it has no team, and the score is always shown. A goal that VAR cancelled counts unless its goal card's type is set to "Goal disallowed" (2026-12-31).
 - **Chapters on the owner's YouTube channel** (2026-12-01). The first uploaded compilation showed no chapters. Two causes were found: its last chapter (the full-time card) lasts 3 seconds, and the channel has no "Advanced features" yet, with channel history the only way offered to get them. The owner took the last line out by hand. Asked and not answered: should the tool leave out a chapter shorter than 10 seconds by itself, so the rest still qualify? Whether chapters then show can only be seen once YouTube turns the feature on.
+- **Four answers about a match day** (2026-12-31). Is stopping two minutes after "The match has ended" right? Should planned matches sync between computers (they do not)? Should planned matches go into matches 1 to 3 by themselves, or be chosen on the phone (the first is built and off)? Should "Make the draft video" use the match made with "Make the cards" (it makes a second one now)?
 - **A brief for the real campaign.** The only brief, `briefs/forgegui-basic.json`, is the example from the spec. The owner's test footage is football commentary, which it does not fit. Write a brief only from campaign text the owner supplies.
 - **The Stitch brief.** Stitch is a second campaign: the spec lists "two real brief files (ForgeGUI and Stitch)" and gives no rules for it.
 - **The ForgeGUI logo.** The spec's example refers to `assets/forgegui-logo.png`, which was never supplied, so the example brief has no `image` line and its end card is plain.
@@ -109,13 +115,15 @@ Found at the first match recorded live, on the home PC on 2026-12-02, and after:
 
 ## Not verified
 
-- **The draft video on a real match (2026-12-30).** Tried with made-up clips only.
+- **The cards made from the phone (2026-12-31).** Tried by hand on a copy of the dashboard, with the owner's clubs and logos. Not tried: a real phone, a whole real match, and such cards in a finished video. The first match is the test: enter the actions on the phone, press "Make the cards", and look at the match on the Cards page.
+- **"Goal disallowed" in a finished compilation.** Its card, its silence and its chapter title are tested; no video was generated with one.
+- **One stream of 2026-12-30 came out in 8 files.** Its recording ended and went on again seven times; why is not known.
 
 - **The notebook that stays on (2026-12-30).** `scripts/always-on.sh` is tested on Linux. Windows not sleeping, the start at sign-in and Ubuntu staying up while the window is open are the owner's to try (part 5 of `docs/always-on.md`).
 
-- **The phone's page with a Google sign-in, in WSL, and during a real match (2026-12-30).** The owner opened a demo of it on their phone through ngrok, over mobile data.
+- **The phone's page with a Google sign-in, in WSL, and during a real match (2026-12-30).** The owner opened a demo of it on their phone through ngrok, over mobile data, and has used the page since, with the dashboard in WSL. The Google sign-in was not tried.
 
-- **Match day with real streams (2026-12-30).** No real stream was started by it, the title rules met no real match titles, and 24 recordings at once were never run or started one after another in five minutes (14 is the most for a whole match). The first planned match is the owner's to watch: look at the page 20 minutes before kick-off and see that the right ones are ticked.
+- **Match day beyond its first evening.** On 2026-12-30 the owner used it for two real matches at once, 16 streams. How well the title rules chose was not looked into, and 24 recordings at once were never run or started one after another in five minutes.
 
 - What the review of 2026-12-22 changed, against the outside world and in the owner's hands. It was tested on generated files and stand-ins, and the changed pages were driven in a hidden Chrome on a scratch dashboard with made-up videos. The one thing asked of a real service was the subscriber count of one listed channel. Not tried: a real match recorded with the new times rule (`KEEP_JUMPS`; the fault was made again with a generated stream only), a real break of a recording and Stop while it waits, a real download that breaks half way, a Twitch broadcast with missing pieces, an upload whose sign-in ends early, a sync between the two PCs, and the captions' new spellings on real speech.
 - Whether a compilation made before 2026-12-22 sounds right after pressing Generate again. The pieces are reused and only joined anew; the join was measured on generated videos, and nobody listened to it.
@@ -136,7 +144,7 @@ Found at the first match recorded live, on the home PC on 2026-12-02, and after:
 - The VAR reaction card in a finished compilation, and the tick list's look (2026-12-01). The card was saved and looked at in both sizes on a scratch dashboard, but no compilation was generated with one. The tick list was driven there too (ticked, added in order, saved), but the browser would not take a picture of the page, so nobody has seen it yet.
 - Uploading to YouTube beyond the first try. On 2026-12-01, on the work PC, the owner connected two channels and uploaded one compilation as private, and its thumbnail was taken; Google also gave the real lists of languages (83) and categories (15). So the sign-in, the kept token, the upload and the thumbnail work against Google itself. Nobody here saw the video on YouTube: whether its title, description, tags and language arrived as sent is the owner's to say. A clip (a Short), a publish time, unlisted and public, and "Check" were tried only against a stand-in for Google, and the page was driven in Chrome on a scratch copy of the dashboard with that stand-in (a clip, and a compilation with a publish time and a thumbnail). The Google Cloud steps in `docs/youtube-upload.md` were written from Google's documentation and not run. On 2026-12-02 the owner set it up on the home PC too and uploaded a 685 MB compilation there as public, with its thumbnail, in 61 s (the page's bar stayed at 0%: see "Known faults"). Not tried at all: a broken connection in the middle, an upload stopped half way (whether YouTube keeps anything of it), and whether a video uploaded as a Short takes a thumbnail.
 - Recording live streams at a match, beyond the first match. On 2026-12-02 the owner recorded eight streams of Real Sociedad–Real Madrid on the home PC from about ten minutes before kickoff, all 1080p (30 or 60 fps), 0.9 to 5 Mbit/s each, about 11.4 GB an hour together; seven kept picture and sound together and in step with the clock for as long as they were looked at, one broke off after two minutes and was started again by itself, and one let its picture fall behind its sound (see "Known faults"). The timer was read off real recordings: a goal at 50:30 gave seven of eight streams a clip checked "right". Before the match, Claude recorded one stream for 75 s through the engine into a scratch folder and cut 20 s out of it (picture and sound both from 0). Not tried: a stream that drops for longer, the recordings being ended when the dashboard is stopped, a recording ended by the 3-hour limit or a full disk on real files, and the page's Stop and Delete pressed by hand (the routes were called). The page was looked at in a browser: links checked, the live channels offered, a stream that had ended refused.
-- The Windows guide (`docs/install-windows.md`) on a real Windows computer. Its Ubuntu steps were run from a fresh copy cloned from GitHub; installing WSL, and the browser and Explorer on the Windows side, were written from Microsoft's documentation and not run.
+- What is left of the Windows guide (`docs/install-windows.md`). It was followed on a Windows 11 notebook on 2026-12-30: WSL was broken there and was repaired with Microsoft's installer, then the packages, Node, all the tests, `npm run setup`, a sample clip (made on the NVIDIA card) and the dashboard's answer from the Windows side all went as written. Not tried there: `wsl --install -d Ubuntu-22.04` in one line (Ubuntu was installed from its downloaded image), the pages in a browser, Explorer, captions on real speech (the card has 4 GB), fetching from YouTube, sync and uploading.
 - The Combine page in the owner's hands, beyond the sync marks (which the owner used on 2026-11-24 and confirmed work). It was driven by script: a whole run on generated test videos with a frame counter, and a preview of two of the owner's own videos (a fetched part and a phone recording), which played in step within about 0.03 s. Lining up a real reaction by eye and ear is the owner's to judge.
 - How a combined video sounds. Levels were measured, not listened to.
 - The LIVE mark on one of the owner's own channels: none was live when it was built.
@@ -181,7 +189,7 @@ The owner was told about the rest on 2026-11-19 and accepted them as they are, a
 - The end card was tried with generated test pictures, not with a real logo.
 - Captions in a language other than English. Caption widths are only known for A to Z, digits and a few signs.
 - The dashboard was tried in Chrome only, and its facecam box was placed but never used for a real cut.
-- Nothing has been run on Windows or macOS. Windows would need work first: the transcriber's path is `.venv/bin/python`, and each render makes a symbolic link to the fonts folder.
+- Nothing has been run on Windows itself, outside WSL, or on macOS. Windows would need work first: the transcriber's path is `.venv/bin/python`, and each render makes a symbolic link to the fonts folder.
 
 ## Next
 

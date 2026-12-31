@@ -52,6 +52,8 @@ export const api = {
   createMatch: (match) => request('/api/matches', { method: 'POST', body: match }),
   saveMatch: (match) => request(`/api/matches/${enc(match.id)}`, { method: 'PUT', body: match }),
   deleteMatch: (id) => request(`/api/matches/${enc(id)}`, { method: 'DELETE' }),
+  undrawnMatches: () => request('/api/matches/undrawn'),
+  cardsDrawn: (id, at) => request(`/api/matches/${enc(id)}/drawn`, { method: 'PUT', body: { at } }),
   saveCardPng: (matchId, cardId, size, png, part = 'card') =>
     request(`/api/matches/${enc(matchId)}/cards/${enc(cardId)}/png/${size}${part === 'card' ? '' : `?part=${part}`}`, { method: 'PUT', body: png }),
   cardPngUrl: (matchId, cardId, size) => `/media/cards/${enc(matchId)}/${enc(cardId)}/${size}`,
@@ -105,6 +107,7 @@ export const api = {
   matchDayNames: () => request('/api/match-day/names'),
   putAction: (id, action, body) => request(`/api/match-day/${enc(id)}/actions/${enc(action)}`, { method: 'PUT', body }),
   removeAction: (id, action) => request(`/api/match-day/${enc(id)}/actions/${enc(action)}`, { method: 'DELETE' }),
+  makeCards: (id) => request(`/api/match-day/${enc(id)}/cards`, { method: 'POST' }),
   planMatch: (plan) => request('/api/match-day', { method: 'POST', body: plan }),
   deletePlan: (id) => request(`/api/match-day/${enc(id)}`, { method: 'DELETE' }),
   setPlanCount: (id, count) => request(`/api/match-day/${enc(id)}/count`, { method: 'PUT', body: { count } }),

@@ -5,15 +5,18 @@
  * `assist` says whether an assist can be credited for that kind of goal. `missed` marks a
  * penalty that was not scored (asked for on 2026-11-27): it is drawn on the goal card with its
  * own title, is left out of the full-time scorers, and plays no sound on "Automatic".
+ * `counts: false` is what makes it so: it is a goal card, and no goal. A disallowed goal is the
+ * other one (asked for on 2026-12-31): the fans cheer, and the referee does not give it, with VAR or without.
  */
 export const GOAL_TYPES = [
   { id: 'open-play', label: 'Open play', assist: true },
   { id: 'penalty', label: 'Penalty', assist: false },
-  { id: 'penalty-miss', label: 'Penalty missed', assist: false, missed: true },
+  { id: 'penalty-miss', label: 'Penalty missed', assist: false, missed: true, counts: false },
   { id: 'free-kick', label: 'Free kick', assist: true },
   { id: 'header', label: 'Header', assist: true },
   { id: 'corner', label: 'Corner', assist: true },
   { id: 'own-goal', label: 'Own goal', assist: false },
+  { id: 'disallowed', label: 'Goal disallowed', assist: false, counts: false },
 ];
 
 export const RED_TYPES = [
@@ -47,14 +50,16 @@ export const CARD_SIZES = {
 };
 
 export const goalType = (id) => GOAL_TYPES.find((type) => type.id === id) ?? GOAL_TYPES[0];
+/** Whether a kind of goal is one on the scoreboard. */
+export const goalCounts = (id) => goalType(id).counts !== false;
 export const redType = (id) => RED_TYPES.find((type) => type.id === id) ?? RED_TYPES[0];
 
 /**
- * The kind of sound "Automatic" plays under a card: its own type, except a missed penalty,
- * which is a goal card but must not get the goal's sound. "missed" names no sound file, so it
+ * The kind of sound "Automatic" plays under a card: its own type, except a missed penalty and a
+ * disallowed goal, which are goal cards but must not get the goal's sound. "missed" names no sound file, so it
  * is silent. The Compilations page and the compilation builder both ask here.
  */
-export const soundKindOf = (card) => (card?.type === 'goal' && goalType(card.goalType).missed ? 'missed' : card?.type);
+export const soundKindOf = (card) => (card?.type === 'goal' && !goalCounts(card.goalType) ? 'missed' : card?.type);
 
 /** A minute as it is written on a card: 12' or 45+2'. */
 export function minuteLabel(minute, added) {
@@ -64,10 +69,10 @@ export function minuteLabel(minute, added) {
 
 /**
  * The score after the goals a match has cards for, or null when it has none. The goal with the most
- * goals on it is the last one, whatever order the cards were made in; a missed penalty is no goal.
+ * goals on it is the last one, whatever order the cards were made in; a missed penalty is no goal, nor is a disallowed one.
  */
 export function goalsScore(match) {
-  const goals = (match.cards ?? []).filter((card) => card.type === 'goal' && !goalType(card.goalType).missed);
+  const goals = (match.cards ?? []).filter((card) => card.type === 'goal' && goalCounts(card.goalType));
   const total = (card) => (card.homeScore ?? 0) + (card.awayScore ?? 0);
   const last = goals.reduce((most, card) => (most && total(most) > total(card) ? most : card), null);
   return last ? { home: last.homeScore ?? 0, away: last.awayScore ?? 0 } : null;
@@ -89,7 +94,7 @@ export function matchScore(match) {
  */
 export function scorersFromGoals(match) {
   const goals = match.cards
-    .filter((card) => card.type === 'goal' && !goalType(card.goalType).missed)
+    .filter((card) => card.type === 'goal' && goalCounts(card.goalType))
     .sort((a, b) => (a.minute ?? 0) - (b.minute ?? 0) || (a.added ?? 0) - (b.added ?? 0));
   const lines = { home: new Map(), away: new Map() };
   for (const goal of goals) {

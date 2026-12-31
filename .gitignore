@@ -1,6 +1,7 @@
 node_modules/
 out/
 .venv/
+.venv-downloader/
 in/
 web/dist/
 .env

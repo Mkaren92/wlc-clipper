@@ -11,8 +11,8 @@ import Icon from '../components/Icon.vue';
 import MarkGoals from '../components/MarkGoals.vue';
 import { describe, isActive, jobs, refresh as refreshJobs, track } from '../jobs.js';
 import { live } from '../live.js';
-import { addStreams } from '../marksDraft.js';
-import { clearMatch, loadMatches, matches, matchOf, startRecordings, urlsIn } from '../matches.js';
+import { sortRecorded, urlsIn } from '../marksDraft.js';
+import { clearMatch, loadMatches, matches, matchesWith, startRecordings } from '../matches.js';
 
 const emit = defineEmits(['open']);
 
@@ -216,6 +216,11 @@ const recordNow = ref(Date.now());
 // The recording the page is asking about before deleting it, by its id.
 const confirmingRecording = ref('');
 const recordingBusy = ref('');
+// Recordings ticked to be deleted together (2026-12-31), by id. One that is being recorded, or is
+// about to go on, cannot be ticked.
+const pickedRecordings = ref(/** @type {string[]} */ ([]));
+const confirmingPicked = ref(false);
+const deletingPicked = ref(false);
 const WHY = {
   'stream-ended': 'the stream ended', stopped: 'stopped by you', cap: 'the longest length was reached', disk: 'the disk was nearly full',
   failed: 'it broke off and could not be started again', retrying: 'the connection was lost: trying to go on', restarted: 'the connection was lost: it goes on in a new recording', reconnected: 'it fell behind the stream: it goes on in a new recording, from where this one ends', closed: 'the dashboard was closed',
@@ -238,6 +243,9 @@ const liveNow = computed(() => Object.entries(live.channels)
   .filter(([, stream]) => stream?.live && stream.videoId && /youtube\.com/.test(stream.url ?? ''))
   .map(([id, stream]) => ({ name: channels.value.find((source) => source.id === id)?.name ?? 'A channel', url: stream.url }))
   .filter((one) => !recordingNow.value.some((recording) => recording.url === one.url)));
+const deletable = computed(() => recordings.value.filter((one) => one.status !== 'recording' && !goingOn(one)));
+const pickedOnes = computed(() => deletable.value.filter((one) => pickedRecordings.value.includes(one.id)));
+const pickedText = computed(() => `${pickedOnes.value.length} ${pickedOnes.value.length === 1 ? 'recording' : 'recordings'} (${sizeOf(pickedOnes.value.reduce((sum, one) => sum + one.bytes, 0))})`);
 function addLiveNow() {
   const have = new Set(recordUrls.value);
   const more = liveNow.value.map((one) => one.url).filter((url) => !have.has(url));
@@ -247,6 +255,8 @@ async function loadRecordings() {
   try {
     const answer = await api.recordings();
     recordings.value = answer.recordings;
+    // A ticked one that is gone is unticked.
+    pickedRecordings.value = pickedOnes.value.map((one) => one.id);
     recordLimits.value = { max: answer.max, maxSeconds: answer.maxSeconds };
   } catch {
     // The server may be restarting; the next look will say.
@@ -291,6 +301,25 @@ async function deleteRecording(id) {
   await loadRecordings();
   recordingBusy.value = '';
 }
+/** One call for each, one after another, so the server's checks hold for each. What could not be deleted stays ticked. */
+async function deletePickedRecordings() {
+  const ids = pickedOnes.value.map((one) => one.id);
+  let done = 0;
+  deletingPicked.value = true;
+  recordErrors.value = [];
+  try {
+    for (const id of ids) {
+      await api.deleteRecording(id);
+      done += 1;
+      pickedRecordings.value = pickedRecordings.value.filter((other) => other !== id);
+    }
+  } catch (e) {
+    recordErrors.value = [done > 0 ? `${done} of ${ids.length} recordings were deleted, then it stopped: ${e.message}` : e.message];
+  }
+  await loadRecordings();
+  confirmingPicked.value = false;
+  deletingPicked.value = false;
+}
 const recordedFor = (one) => formatClock(Math.max(0, Math.round(((one.endedAt ?? recordNow.value) - one.startedAt) / 1000))).replace(/\.\d+$/, '');
 const sizeOf = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
 // A recording that has fallen behind its stream (the engine measures it, src/record.js): yellow from
@@ -299,12 +328,20 @@ const BEHIND_WARN = 60;
 const BEHIND_BAD = 300;
 const BEHIND_HINT = 'This recording downloads slower than the stream plays. Stopping a less important recording gives it room.';
 const behindText = (seconds) => (seconds >= 120 ? `${Math.round(seconds / 60)} min` : `${seconds} s`);
-/** Put the streams that are recorded into the form below: those recording now, or else every one in the list. */
-function useRecorded() {
-  const from = recordingNow.value.length > 0 ? recordingNow.value : recordings.value;
-  // Not the streams another match already has: with several matches recorded, each form takes its own.
-  const have = new Set([...urlsIn(matches.forms[matches.match]), ...otherUrls.value]);
-  addStreams(matches.forms[matches.match], [...new Set(from.map((one) => one.url))].filter((url) => !have.has(url)));
+/**
+ * Put the streams that are recorded into the forms below: those recording now, or else every one in
+ * the list. Those of a planned match go into that match's own form (sortRecorded).
+ */
+async function useRecorded() {
+  recordErrors.value = [];
+  try {
+    const { plans } = await api.matchDay();
+    const from = recordingNow.value.length > 0 ? recordingNow.value : recordings.value;
+    const noRoom = sortRecorded(matches.forms, matches.match, plans, from.map((one) => one.url));
+    recordErrors.value = noRoom.map((name) => `There is no empty match for ${name}: clear one first.`);
+  } catch (e) {
+    recordErrors.value = [e.message];
+  }
 }
 
 // --- The matches -------------------------------------------------------------------
@@ -314,8 +351,6 @@ function useRecorded() {
 loadMatches();
 /** How many streams each match has, for its button. */
 const matchStreams = computed(() => matches.forms.map((form) => urlsIn(form).length));
-/** The streams of the matches that are not on the screen. */
-const otherUrls = computed(() => matches.forms.flatMap((form, index) => (index === matches.match ? [] : urlsIn(form))));
 </script>
 
 <template>
@@ -462,15 +497,34 @@ const otherUrls = computed(() => matches.forms.flatMap((form, index) => (index =
         </button>
       </div>
       <p v-if="liveNow.length" class="muted length">Live now: {{ liveNow.map((one) => one.name).join(', ') }}</p>
+      <p v-for="name in matches.noRoom" :key="name" class="error" role="alert">{{ name }} is planned and recorded, and all {{ matches.forms.length }} matches here are in use. Clear one, and it goes in by itself.</p>
       <p v-for="problem in [...matches.errors, ...recordErrors]" :key="problem" class="error" role="alert">{{ problem }}</p>
 
+      <div v-if="deletable.length" class="row middle bulk">
+        <label class="check fixed">
+          <input
+            type="checkbox" :checked="pickedOnes.length === deletable.length" :disabled="deletingPicked"
+            @change="pickedRecordings = $event.target.checked ? deletable.map((one) => one.id) : []"
+          /> All
+        </label>
+        <button v-if="pickedOnes.length" class="fixed small danger" :disabled="deletingPicked" @click="confirmingPicked = true">Delete {{ pickedText }}</button>
+      </div>
+      <div v-if="confirmingPicked && pickedOnes.length" class="confirm" role="alertdialog" :aria-label="`Delete ${pickedText}?`">
+        <span>Delete the {{ pickedText }} you ticked? This cannot be undone. No more goals can be marked in them. Clips already cut from them stay in your videos.</span>
+        <button class="small danger" :disabled="deletingPicked" @click="deletePickedRecordings">{{ deletingPicked ? 'Deleting…' : 'Delete' }}</button>
+        <button class="small" :disabled="deletingPicked" @click="confirmingPicked = false">Keep</button>
+      </div>
       <ol v-if="recordings.length" class="clips recordings" aria-live="polite">
         <li v-for="one in recordings" :key="one.id">
           <div class="row middle">
+            <input
+              v-model="pickedRecordings" type="checkbox" class="fixed" :value="one.id" :disabled="deletingPicked || !deletable.includes(one)"
+              :aria-label="`Tick the recording of ${one.channel}`"
+            />
             <span v-if="one.status === 'recording'" class="chip good fixed"><span class="spinner" aria-hidden="true" /> recording</span>
             <span v-else-if="goingOn(one)" class="chip warn fixed"><span class="spinner" aria-hidden="true" /> {{ WHY.retrying }}</span>
             <span v-else class="chip fixed" :class="one.why === 'failed' || one.why === 'disk' || one.why === 'closed' ? 'warn' : ''">ended: {{ WHY[one.why] ?? 'it ended' }}</span>
-            <span v-if="matchOf(one.url) !== -1" class="chip fixed">Match {{ matchOf(one.url) + 1 }}</span>
+            <span v-if="matchesWith(one.url)" class="chip fixed">Match {{ matchesWith(one.url) }}</span>
             <strong class="fixed">{{ one.channel }}</strong>
             <span class="muted title">{{ one.title }}</span>
             <span class="muted fixed numbers">{{ recordedFor(one) }} · {{ sizeOf(one.bytes) }}</span>
@@ -639,6 +693,7 @@ summary { cursor: pointer; font-weight: 600; }
 .matches { gap: 8px; margin-bottom: 12px; }
 .actions-end { margin-top: 12px; }
 /* Live recordings: one row each. */
+.bulk { gap: 10px; min-height: 32px; margin-top: 12px; }
 .recordings .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .recordings .chip { display: inline-flex; align-items: center; gap: 6px; }
 </style>

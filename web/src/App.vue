@@ -18,6 +18,7 @@ import { clock, fileSize } from './format.js';
 import { drafts } from './drafts.js';
 import { describe, isActive, jobs, refresh as refreshJobs, visibleJobs } from './jobs.js';
 import { liveCount, stopWatchingLive, watchLive } from './live.js';
+import { stopWatchingPlannedCards, watchPlannedCards } from './plannedCards.js';
 import { stopWatchingSync, sync, syncNeedsALook, watchSync } from './sync.js';
 
 const videos = ref([]);
@@ -84,6 +85,7 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onKey);
   window.removeEventListener('hashchange', onHash);
   stopWatchingLive();
+  stopWatchingPlannedCards();
   stopWatchingSync();
 });
 
@@ -243,6 +245,7 @@ function openJob(job) {
 onMounted(async () => {
   refreshJobs();
   watchLive();
+  watchPlannedCards();
   watchSync();
   await refresh();
   // Something may have been opened while the lists were read.

@@ -2,10 +2,9 @@
 // "Make the draft video", under the marks of a match: what happened at each action, and one button
 // that puts the cards and every streamer's clip in order as a compilation (src/compilation/draft.js).
 import { computed, onMounted, ref } from 'vue';
-import { GOAL_TYPES, RED_TYPES } from '../../../src/cards/config.js';
 import { draftProblem, fillFromNames, needsTeam } from '../../../src/compilation/draft.js';
 import { formatMatchTime } from '../../../src/marks/sums.js';
-import { ACTION_KINDS } from '../../../src/matchDay/actions.js';
+import { CARD_FIELDS, MARKED_KINDS, typesOf, whoLabel } from '../../../src/matchDay/actions.js';
 import { api } from '../api.js';
 import { drafting, makeDraft, openDraft } from '../draftVideo.js';
 import Icon from './Icon.vue';
@@ -25,9 +24,9 @@ const props = defineProps({
 
 const plans = ref([]); // the Match day page's, for what was entered there
 const clubs = ref([]);
+const readPlans = async () => { plans.value = (await api.matchDay().catch(() => null))?.plans ?? plans.value; };
 onMounted(async () => {
-  const [day, library] = await Promise.all([api.matchDay().catch(() => null), api.clubs().catch(() => null)]);
-  plans.value = day?.plans ?? [];
+  const [library] = await Promise.all([api.clubs().catch(() => null), readPlans()]);
   clubs.value = [...new Set((library?.clubs ?? []).map((club) => club.name))].sort();
 });
 const entered = computed(() => new Map(plans.value.flatMap((plan) => plan.actions.map((action) => [action.id, action]))));
@@ -40,25 +39,33 @@ const away = team('away');
 /** What happened: as said here, else as entered on the Match day page, else as a goal's name tells it. */
 const rows = computed(() => fillFromNames(props.actions.map(({ raw, seconds, settled }) => {
   const known = entered.value.get(raw.key);
+  const kind = raw.kind || known?.kind || '';
   return {
     raw, seconds, half: settled, time: raw.time.trim(), label: raw.label, name: formatMatchTime(seconds),
-    kind: raw.kind || known?.kind || '', team: raw.team ?? known?.team ?? null, who: raw.who ?? known?.note ?? '', type: raw.type,
+    // The rest of the card is entered on the Match day page and only shown here.
+    ...(known?.kind === kind ? Object.fromEntries(Object.keys(CARD_FIELDS).filter((field) => field in known).map((field) => [field, known[field]])) : {}),
+    kind, team: raw.team ?? known?.team ?? null, who: raw.who ?? known?.note ?? '', type: raw.type || (known?.kind === kind ? known.type : '') || '',
   };
 })));
 const problem = computed(() => (props.unread ? 'Correct the time of the action above first.'
   : draftProblem({ home: home.value, away: away.value, actions: rows.value }) || (props.cutting ? 'Clips of this match are still being cut.' : '')));
 const mine = computed(() => drafting.match === props.match);
-const TYPES = { goal: GOAL_TYPES, red: RED_TYPES };
 /** Another kind has other types. */
 function setKind(action, kind) {
   Object.assign(action, { kind, type: '' });
 }
-const WHO = { goal: 'Scorer', red: 'Player sent off', penalty: 'Player who won it', var: 'What was decided', other: 'Note' };
 
-const make = () => makeDraft(props.match, {
-  home: home.value, away: away.value,
-  actions: rows.value.map(({ raw, ...row }) => ({ ...row, marked: props.streams.map(({ url, name }) => ({ url, name, clip: raw.marks?.[url]?.clip ?? '' })) })),
-});
+const more = ({ assist, score }) => [assist && `assist ${assist}`, score && `score ${score.home}–${score.away}`].filter(Boolean).join(' · ');
+
+/** With the plan read again first: the phone may have sent something since this page was opened. */
+async function make() {
+  await readPlans();
+  if (problem.value) return;
+  await makeDraft(props.match, {
+    home: home.value, away: away.value, fullTime: plan.value?.actions.findLast((one) => one.kind === 'fulltime') ?? null,
+    actions: rows.value.map(({ raw, ...row }) => ({ ...row, marked: props.streams.map(({ url, name }) => ({ url, name, clip: raw.marks?.[url]?.clip ?? '' })) })),
+  });
+}
 </script>
 
 <template>
@@ -77,17 +84,18 @@ const make = () => makeDraft(props.match, {
       <strong class="numbers">{{ row.name }} <span class="muted">{{ row.half === 'first' ? '1st' : '2nd' }}</span></strong>
       <select :value="row.kind" :aria-label="`What happened at ${row.name}`" @change="setKind(row.raw, $event.target.value)">
         <option value="" disabled>What happened?</option>
-        <option v-for="kind in ACTION_KINDS" :key="kind.id" :value="kind.id">{{ kind.label }}</option>
+        <option v-for="kind in MARKED_KINDS" :key="kind.id" :value="kind.id">{{ kind.label }}</option>
       </select>
-      <select v-if="TYPES[row.kind]" :value="row.type || TYPES[row.kind][0].id" :aria-label="`Kind of ${row.kind === 'goal' ? 'goal' : 'red card'} at ${row.name}`" @change="row.raw.type = $event.target.value">
-        <option v-for="type in TYPES[row.kind]" :key="type.id" :value="type.id">{{ type.label }}</option>
+      <select v-if="typesOf(row.kind).length" :value="row.type || typesOf(row.kind)[0].id" :aria-label="`Kind of ${row.kind === 'goal' ? 'goal' : 'red card'} at ${row.name}`" @change="row.raw.type = $event.target.value">
+        <option v-for="type in typesOf(row.kind)" :key="type.id" :value="type.id">{{ type.label }}</option>
       </select>
       <select v-if="needsTeam(row.kind)" :value="row.team ?? ''" :aria-label="`Team at ${row.name}`" @change="row.raw.team = $event.target.value">
         <option value="" disabled>{{ row.kind === 'goal' ? 'Goal for…' : 'Team…' }}</option>
         <option value="home">{{ home || 'Home team' }}</option>
         <option value="away">{{ away || 'Away team' }}</option>
       </select>
-      <input v-if="row.kind && row.kind !== 'other'" :value="row.who" type="text" maxlength="80" autocomplete="off" :placeholder="WHO[row.kind]" :aria-label="`${WHO[row.kind]} at ${row.name}`" @input="row.raw.who = $event.target.value" />
+      <input v-if="row.kind && row.kind !== 'other'" :value="row.who" type="text" maxlength="80" autocomplete="off" :placeholder="whoLabel(row.kind, row.type)" :aria-label="`${whoLabel(row.kind, row.type)} at ${row.name}`" @input="row.raw.who = $event.target.value" />
+      <span v-if="more(row)" class="muted">{{ more(row) }}</span>
     </div>
     <div class="row middle end">
       <button class="primary fixed" :disabled="Boolean(problem) || drafting.busy" @click="make">

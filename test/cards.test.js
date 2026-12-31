@@ -58,6 +58,19 @@ describe('card templates', () => {
     }
   });
 
+  it('draws a disallowed goal on the goal card with its own title, and never counts it', () => {
+    const off = { ...goal, id: 'off', goalType: 'disallowed', scorer: 'Raphinha', homeScore: 5, awayScore: 0 };
+    for (const size of ['landscape', 'portrait']) {
+      const shown = texts(renderCard({ match, card: off, size }));
+      expect(shown).toEqual(expect.arrayContaining(['GOAL DISALLOWED', 'Raphinha', '5 – 0']));
+      expect(shown).not.toContain('GOAL');
+      expect(shown.join(' ')).not.toMatch(/Goal disallowed|Assist/);
+    }
+    expect(matchScore({ ...match, cards: [goal, off] })).toEqual({ home: 1, away: 0 });
+    expect(scorersFromGoals({ cards: [goal, off] }).homeScorers.join()).not.toContain('Raphinha');
+    expect(parseMatch({ ...match, cards: [off] }).cards[0].goalType).toBe('disallowed');
+  });
+
   it('shows a red card with the team and type, and the score only when asked', () => {
     const shown = texts(renderCard({ match, card: red, size: 'landscape' }));
     expect(shown).toEqual(expect.arrayContaining(['RED CARD', '67&#39;', 'Lisandro Martínez', 'Manchester United  ·  Second yellow', '2 – 1']));
@@ -497,8 +510,8 @@ describe('card templates', () => {
   });
 
   it('has an entry for every goal type in the one list', () => {
-    expect(GOAL_TYPES.map((type) => type.label)).toEqual(['Open play', 'Penalty', 'Penalty missed', 'Free kick', 'Header', 'Corner', 'Own goal']);
-    for (const type of GOAL_TYPES) expect(texts(renderCard({ match, card: { ...goal, goalType: type.id, assist: '' }, size: 'landscape' }))).toContain(type.missed ? type.label.toUpperCase() : type.label);
+    expect(GOAL_TYPES.map((type) => type.label)).toEqual(['Open play', 'Penalty', 'Penalty missed', 'Free kick', 'Header', 'Corner', 'Own goal', 'Goal disallowed']);
+    for (const type of GOAL_TYPES) expect(texts(renderCard({ match, card: { ...goal, goalType: type.id, assist: '' }, size: 'landscape' }))).toContain(type.counts === false ? type.label.toUpperCase() : type.label);
   });
 });
 

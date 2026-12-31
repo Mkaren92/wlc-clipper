@@ -5,7 +5,7 @@ import { reactive } from 'vue';
 import { api } from './api.js';
 
 const KEPT = 'clipper.actions';
-/** id -> { plan, id, kind, team, time, note, pressed, error, removed }; `pressed` is by this device's clock. */
+/** id -> { plan, id, kind, team, time, note, type, assist, showScore, score, scorers, pressed, error, removed }; `pressed` is by this device's clock. */
 export const waiting = reactive(read());
 
 function read() {
@@ -57,8 +57,8 @@ export async function send(onAnswer = () => {}) {
     for (let one; (one = Object.values(waiting).find((entry) => !entry.error && !tried.has(entry))); ) {
       tried.add(one);
       try {
-        const { plan, id, kind, team, time, note } = one;
-        answer = one.removed ? await api.removeAction(plan, id) : await api.putAction(plan, id, { kind, team, time, note, ago: Math.max(0, Date.now() - one.pressed) });
+        const { plan, id, kind, team, time, note, type, assist, showScore, score, scorers } = one;
+        answer = one.removed ? await api.removeAction(plan, id) : await api.putAction(plan, id, { kind, team, time, note, type, assist, showScore, score, scorers, ago: Math.max(0, Date.now() - one.pressed) });
         // Changed again while it was on its way: that change goes next.
         if (waiting[id] === one) delete waiting[id];
       } catch (error) {

@@ -1099,7 +1099,39 @@ Asked for on 2026-12-30: enter a match's actions from the phone. Tailscale was c
 - **"Other" is left out**: with no card, its clips would stand under the card before and look like reactions to that.
 - **A failure takes the new match away again**, so a half-made draft is never left.
 - **One copy of the full-time scorers.** `scorersFromGoals` moved to `src/cards/config.js`, so the Cards page no longer mirrors it.
-- Checked on 2026-12-30 in the browser with made-up clips, up to the generated video. Not yet on a real match.
+- Checked on 2026-12-30 in the browser with made-up clips, up to the generated video. A video of one real match was then made with it and uploaded.
+
+## A match's cards from the phone
+
+Asked for on 2026-12-31, after two real matches: the phone's form was too small ("everything the card has"), and what was entered there had to be typed again on the Cards page.
+
+- **Everything a card has is on the action, and only once it is said.** The score is counted from the goals each time it is needed and shown in grey, so a goal remembered late corrects the scores after it. A score kept with each action would have been wrong from that moment on.
+- **The match is made on the server and drawn in the dashboard's page.** The phone cannot draw it: it does not get the clubs' logos, and through a public address it should not. An open dashboard page looks every ten seconds for a match that is not drawn yet.
+- **Making it again replaces the cards.** Merging what the owner changed on the Cards page with what changed on the phone would need a rule for every field, and the owner would have to know it. The page says what is replaced. What belongs to the teams is not on the phone, so it stays.
+- **A card has its action's id.** With new ids a compilation's timeline would lose its cards each time.
+- **It is behind the phone's door**, so whoever has the address can make a plan's cards again and so undo a change made to them by hand on the Cards page. That is little beside what the address already allows (changing the actions, ending the match), and the owner chose an open page.
+- **The full-time card is there without "Full time"**, since every video ends with one.
+- Checked with the tests that cover each part and by hand on a copy of the dashboard, the last time with the owner's clubs and logos. Not checked: a real phone, a whole real match, and these cards in a finished video. The owner chose to go on without trying it first.
+
+## A goal that was not given
+
+Asked for on 2026-12-31. It is a goal type ("Goal disallowed"), like the missed penalty, and not a kind of card: it has the scorer, the team, the minute and the score.
+
+- **`counts: false` in one place.** The missed penalty was recognised by `missed` wherever goals are counted, listed, titled or given a sound; a second such kind would have needed each of those places again. They now ask `goalCounts`.
+- **It answers the question of 2026-12-01** about goals VAR cancelled, as far as the owner says it on the card. A VAR card still changes no goal by itself.
+- **No button of its own.** It had one beside "Goal" on the phone for a few minutes; one way to do a thing, the owner said, and it went.
+
+## Two matches at once, each in its own form
+
+On 2026-12-30 two matches were recorded at once, eight streams each, with one streamer ticked for both. "Use the streams that are recorded" put all sixteen into match 1, because a match was recognised by any stream it shared.
+
+- **A form belongs to a plan by its teams**, and without them by the streams that are that plan's alone. A stream recorded for two says nothing about which it is, and goes into both.
+- **What strayed is taken out again, unless it has a mark.** Marks are minutes of work.
+- **By itself, at the start of the recording: built and left off.** The owner asked for it and then wondered about choosing on the phone. The browser would remember what it put in, so a match that was cleared does not come back.
+
+## A Python of its own for the downloader
+
+On 2026-12-30, on the notebook: with Ubuntu 22.04's Python 3.10 `npm run setup` had left yt-dlp at 2026.10.21, and with 3.11 it is 2026.12.12 (the downloader's warning about 3.10 had been on the roadmap since November). Moving everything to 3.11 would have meant installing and measuring the transcriber again. So only the downloader moves, by one setting (`CLIPPER_DOWNLOADER_PYTHON`) and a `.venv-downloader` of its own; without the setting nothing changes. `npm run setup` does not make or update it yet.
 
 ## Clip folder
 

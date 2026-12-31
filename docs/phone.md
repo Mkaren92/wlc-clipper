@@ -1,10 +1,10 @@
 # The match day page on your phone
 
-What it gives you: planning a match, choosing its streams, entering goals, cards, penalties and VAR as they happen, and saying that the match has ended. Nothing else of the dashboard can be reached from the phone.
+What it gives you: planning a match, choosing its streams, entering goals, cards, penalties, VAR and full time as they happen, making the match's cards from them, and saying that the match has ended. Nothing else of the dashboard can be reached from the phone.
 
 How it gets there: ngrok gives the page a public web address. The dashboard starts ngrok itself and ends it when it is closed. The phone needs no app, no VPN and no sign-in.
 
-**Whoever has the address can use the page**: plan matches, start recordings of your channels, end a match. That is your choice of 2026-12-30, to keep it simple. Do not share the address; a Google sign-in can be added at any time (below).
+**Whoever has the address can use the page**: plan matches, start recordings of your channels, change what was entered, make a match's cards again, end a match. That is your choice of 2026-12-30, to keep it simple. Do not share the address; a Google sign-in can be added at any time (below).
 
 Tried on 2026-12-30 with a demo copy, on your phone over mobile data. Not tried: the Google sign-in, and Windows with WSL.
 
@@ -62,4 +62,4 @@ The Match day page on the computer says what ngrok's trouble is, with its code.
 
 ## During a match
 
-Tap "Goal" when it happens: the moment is kept at once. The team and the time on the match clock can be filled in after. Without a connection it says "not sent yet", and goes by itself when the connection is back and the page is open.
+Tap "Goal" when it happens: the moment is kept at once. Everything else on its card can be filled in after. "Make the cards", under the actions, puts them on the Cards page; their pictures are drawn once the dashboard is open in the PC's browser. Without a connection it says "not sent yet", and goes by itself when the connection is back and the page is open.

@@ -25,10 +25,10 @@ function sourceOf(file, { sources, prefixes }) {
 
 /**
  * @param {number} match
- * @param {{ home: string, away: string, actions: object[] }} given
+ * @param {{ home: string, away: string, fullTime?: object | null, actions: object[] }} given
  *   as `draftOf` takes them, with `marked`: for each stream, its link, what it is called and its clip's file (or none)
  */
-export async function makeDraft(match, { home, away, actions }) {
+export async function makeDraft(match, { home, away, fullTime = null, actions }) {
   if (drafting.busy) return;
   Object.assign(drafting, { busy: true, match, error: '', made: null });
   let saved = null;
@@ -39,7 +39,7 @@ export async function makeDraft(match, { home, away, actions }) {
     const known = {};
     for (const { url, clip } of actions.flatMap((action) => action.marked)) known[url] ??= sourceOf(clip, channels)?.name;
     const draft = draftOf({
-      home, away, library, sources: channels.sources, teams: teams.teams ?? teams,
+      home, away, fullTime, library, sources: channels.sources, teams: teams.teams ?? teams,
       actions: actions.map(({ marked, ...action }) => ({
         ...action,
         // A clip deleted since is as good as none.

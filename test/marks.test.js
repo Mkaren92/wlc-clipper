@@ -11,7 +11,7 @@ import {
   parseMatchTime, parsePlace, parseTypedTime, pieceAround, readGoalTag, stripPlaces, TIMER_AFTER, USUAL_BREAK,
 } from '../src/marks/sums.js';
 import { probe } from '../src/probe.js';
-import { addActions, draftText, MATCHES, newForm, readDraft } from '../web/src/marksDraft.js';
+import { addActions, addStreams, attachPlans, draftText, MATCHES, newForm, placePlan, plannedForms, plansWait, readDraft, sortRecorded, urlsIn } from '../web/src/marksDraft.js';
 import { run } from '../src/run.js';
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'clipper-marks-test-'));
@@ -151,6 +151,102 @@ describe("the page's draft of the matches (web/src/marksDraft.js)", () => {
     expect(again.forms[2].actions[0].time).toBe('67:30');
     // A choice of a match that is not there opens match 1.
     expect(readDraft(JSON.stringify({ matches: [], match: 3 }), limits).match).toBe(0);
+  });
+});
+
+describe('planned matches in the three matches of the page', () => {
+  const at = (name) => `https://www.youtube.com/watch?v=${name.padEnd(11, '0')}`;
+  // Two matches at once, and one streamer ("both") recorded for the two of them (the evening of 2026-12-30).
+  const plans = [
+    { id: 'p1', home: 'Red Town', away: 'Blue City', streams: ['a', 'b', 'both'].map(at), actions: [{ id: 'xgoal0001' }] },
+    { id: 'p2', home: 'Green Park', away: 'White Hill', streams: ['c', 'd', 'both'].map(at), actions: [{ id: 'xgoal0002' }] },
+  ];
+  const all = ['a', 'b', 'c', 'd', 'both'].map(at);
+  const three = () => [newForm(), newForm(), newForm()];
+
+  it('gives each planned match its own, with a streamer of both in both', () => {
+    const forms = three();
+    expect(sortRecorded(forms, 0, plans, [...all, at('other')])).toEqual([]);
+    expect(forms.map(urlsIn)).toEqual([[...plans[0].streams, at('other')], plans[1].streams, []]);
+    expect(forms.map((form) => form.home)).toEqual(['Red Town', 'Green Park', null]);
+    const before = forms.map(urlsIn);
+    sortRecorded(forms, 2, plans, [...all, at('other')]); // pressed again, with another match on the screen
+    expect(forms.map(urlsIn)).toEqual(before);
+  });
+  it('sorts out two matches that went into one, and leaves what is marked where it is', () => {
+    const forms = three();
+    addStreams(forms[0], all);
+    addActions(forms[0], [{ id: 'xgoal0001', time: '3:00', label: 'one' }, { id: 'xgoal0002', time: '4:00', label: 'two' }]);
+    forms[0].actions[0].marks[at('c')] = { src: 'rec:c', at: 5 };
+    sortRecorded(forms, 0, plans, all);
+    expect(forms.map(urlsIn)).toEqual([[at('a'), at('b'), at('c'), at('both')], plans[1].streams, []]);
+    expect(forms.map((form) => form.actions.map((one) => one.key.startsWith('x') && one.key))).toEqual([['xgoal0001'], ['xgoal0002'], [false]]);
+  });
+  it('knows a planned match by its teams, then by the streams that are its alone', () => {
+    const forms = three();
+    placePlan(forms, 1, plans[0], plans);
+    expect([...plannedForms(forms, plans)]).toEqual([['p1', 1]]); // the shared stream does not make it the second match too
+    addStreams(forms[2], [at('d')]);
+    expect(plannedForms(forms, plans).get('p2')).toBe(2);
+    const full = three();
+    full.forEach((form, index) => addStreams(form, [at(`own${index}`)]));
+    expect(sortRecorded(full, 0, plans, all)).toEqual(['Red Town – Blue City', 'Green Park – White Hill']);
+    expect(full.map((form) => urlsIn(form).length)).toEqual([1, 1, 1]);
+  });
+});
+
+describe('a planned match put into the first empty match when its recording starts', () => {
+  const at = (name) => `https://www.youtube.com/watch?v=${name.padEnd(11, '0')}`;
+  const plan = (id, home, streams, phase = 'recording') => ({ id, home, away: `${home} B`, phase, streams: streams.map(at), actions: [] });
+  /** The page's side: what it keeps, looked at again with the plans as they stand. */
+  const page = (attached = {}) => {
+    const kept = { forms: [newForm(), newForm(), newForm()], boxes: ['', '', ''], attached };
+    return { kept, look: (...plans) => { const { attached: now, noRoom } = attachPlans(kept, plans); kept.attached = now; return noRoom; }, streams: () => kept.forms.map(urlsIn), homes: () => kept.forms.map((form) => form.home) };
+  };
+
+  it('waits for the recording, then takes the first empty one, and streams found later join it', () => {
+    const { kept, look, streams, homes } = page();
+    addStreams(kept.forms[0], [at('own')]);
+    expect(look(plan('p1', 'Red', [], 'looking'), plan('p2', 'Green', [], 'planned'))).toEqual([]);
+    expect(homes()).toEqual([null, null, null]);
+    look(plan('p1', 'Red', ['a']), plan('p2', 'Green', [], 'planned'));
+    expect(homes()).toEqual([null, 'Red', null]);
+    look(plan('p1', 'Red', ['a', 'b']), plan('p2', 'Green', ['c', 'b']));
+    expect(streams()).toEqual([[at('own')], [at('a'), at('b')], [at('c'), at('b')]]);
+    expect(plansWait(kept.attached, [plan('p1', 'Red', ['a', 'b']), plan('p2', 'Green', ['c', 'b'])])).toBe(false);
+  });
+
+  it('does not bring back what was cleared or taken out', () => {
+    const { kept, look, streams } = page();
+    look(plan('p1', 'Red', ['a', 'b']));
+    kept.forms[0].streams = kept.forms[0].streams.filter((one) => one.url !== at('a'));
+    look(plan('p1', 'Red', ['a', 'b', 'c']));
+    expect(streams()[0]).toEqual([at('b'), at('c')]);
+    kept.forms[0] = newForm();
+    look(plan('p1', 'Red', ['a', 'b', 'c'], 'ended'));
+    expect(streams()).toEqual([[], [], []]);
+  });
+
+  it('says when all three are in use, and goes in once one is cleared', () => {
+    const { kept, look, homes } = page();
+    kept.boxes[2] = at('typed'); // links typed to be recorded: not an empty match
+    const plans = [plan('p1', 'Red', ['a']), plan('p2', 'Green', ['b']), plan('p3', 'Blue', ['c'], 'ended')];
+    expect(look(...plans)).toEqual(['Blue – Blue B']);
+    expect(plansWait(kept.attached, plans)).toBe(true);
+    kept.forms[0] = newForm();
+    expect(look(...plans)).toEqual([]);
+    expect(homes()).toEqual(['Blue', 'Green', null]);
+  });
+
+  it('leaves the matches that had ended before it could do this, and is kept with the forms', () => {
+    const { kept, look, homes } = page(null);
+    look(plan('old', 'Old', ['x'], 'ended'), plan('p1', 'Red', ['a']));
+    expect(homes()).toEqual(['Red', null, null]);
+    const again = readDraft(draftText(kept.forms, 0, kept.boxes, kept.attached), { streams: 20, actions: 20 });
+    expect(again.attached).toEqual({ old: [at('x')], p1: [at('a')] });
+    expect(readDraft(draftText(kept.forms, 0), { streams: 20, actions: 20 }).attached).toBe(null);
+    look(plan('p1', 'Red', ['a'])); // the old plan was removed
+    expect(Object.keys(kept.attached)).toEqual(['p1']);
   });
 });
 

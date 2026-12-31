@@ -15,8 +15,9 @@ import Icon from '../components/Icon.vue';
 import MatchActions from '../components/MatchActions.vue';
 import TrashButton from '../components/TrashButton.vue';
 import { fileSize } from '../format.js';
-import { addActions, addStreams } from '../marksDraft.js';
-import { loadMatches, matches, matchOf, urlsIn } from '../matches.js';
+import { addActions, placePlan, plannedForms, urlsIn } from '../marksDraft.js';
+import { drafts } from '../drafts.js';
+import { loadMatches, matches } from '../matches.js';
 
 // On the phone (web/src/Phone.vue) the parts that belong to the dashboard's other pages are left out.
 const props = defineProps({ phone: { type: Boolean, default: false } });
@@ -158,27 +159,33 @@ async function lookNow(match) {
   looking.value = '';
 }
 // Its streams go into one of the three matches of "Mark goals by hand". That form is this browser's,
-// so the server cannot fill it; streams a match has already stay where they are.
+// so the server cannot fill it. A streamer recorded for two matches is put into both.
 loadMatches();
-const toMark = (match) => match.streams.filter((url) => matchOf(url) === -1);
-/** The actions no form has yet; the form of a match is the one its streams are in. */
-const newActions = (match) => match.actions.filter((one) => !matches.forms.some((form) => form.actions.some((action) => action.key === one.id)));
-const formOf = (match) => match.streams.map(matchOf).find((index) => index !== -1) ?? -1;
+const formsNow = computed(() => plannedForms(matches.forms, day.value.plans));
+const formOf = (match) => formsNow.value.get(match.id) ?? -1;
+/** The matches there that no planned match has taken. */
+const openForms = computed(() => matches.forms.map((form, index) => ({ index, streams: urlsIn(form).length })).filter(({ index }) => ![...formsNow.value.values()].includes(index)));
+const toMark = (match) => match.streams.filter((url) => formOf(match) === -1 || !urlsIn(matches.forms[formOf(match)]).includes(url));
+/** The actions no form has yet. Full time has no moment to mark: the draft video takes it from here. */
+const newActions = (match) => match.actions.filter((one) => one.kind !== 'fulltime' && !matches.forms.some((form) => form.actions.some((action) => action.key === one.id)));
 const what = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const toSend = (match) => [[toMark(match).length, 'stream'], [newActions(match).length, 'action']].filter(([n]) => n > 0).map(([n, word]) => what(n, word)).join(' and ');
 function sendToMarks(match, index) {
   loadMatches();
   const form = matches.forms[index];
-  const actions = newActions(match).map((one) => ({ id: one.id, time: one.time, label: actionText(one, match), kind: one.kind, team: one.team, who: one.note || null }));
+  const actions = newActions(match).map((one) => ({ id: one.id, time: one.time, label: actionText(one, match), kind: one.kind, team: one.team, who: one.note || null, type: one.type }));
   const room = MAX_MARK_ACTIONS - form.actions.filter((action) => action.time.trim() || action.label.trim()).length;
   if (actions.length > room) {
     error.value = `Match ${index + 1} of “Mark goals by hand” has room for ${Math.max(0, room)} more actions.`;
     return;
   }
-  addStreams(form, toMark(match));
+  placePlan(matches.forms, index, match, day.value.plans);
   addActions(form, actions);
-  if (form.home === null && form.away === null) Object.assign(form, { home: match.home, away: match.away });
   matches.match = index;
+}
+function openCards(match) {
+  drafts.cards.wanted.value = match.cards.match;
+  location.hash = 'cards';
 }
 const end = (match) => act(match.id, () => api.endMatch(match.id)).then(() => { ending.value = ''; });
 const remove = (match) => act(match.id, () => api.deletePlan(match.id)).then(() => { confirming.value = ''; });
@@ -231,11 +238,13 @@ const remove = (match) => act(match.id, () => api.deletePlan(match.id)).then(() 
       <p v-for="problem in match.problems" :key="problem" class="error">{{ problem }}</p>
 
       <MatchActions v-if="match.phase !== 'planned' || match.actions.length > 0" :match="match" @answer="take" />
+      <button v-if="!props.phone && match.cards" class="small open-cards" @click="openCards(match)"><Icon name="card" /> Open them on the Cards page</button>
       <template v-if="props.phone" />
       <div v-else-if="toSend(match) && match.streams.length > 0" class="tools">
         <span>Put its {{ toSend(match) }} into “Mark goals by hand”:</span>
         <button v-if="formOf(match) !== -1" class="small" @click="sendToMarks(match, formOf(match))">Match {{ formOf(match) + 1 }}, with its streams</button>
-        <template v-else><button v-for="(form, index) in matches.forms" :key="index" class="small" @click="sendToMarks(match, index)">Match {{ index + 1 }} ({{ urlsIn(form).length || 'empty' }})</button></template>
+        <button v-for="{ index, streams } in formOf(match) === -1 ? openForms : []" :key="index" class="small" @click="sendToMarks(match, index)">Match {{ index + 1 }} ({{ streams || 'empty' }})</button>
+        <span v-if="formOf(match) === -1 && openForms.length === 0" class="muted">all of its matches are in use: clear one there first.</span>
       </div>
       <p v-else-if="match.streams.length > 0" class="muted">Its streams and actions are in “Mark goals by hand” on the Download page.</p>
 
@@ -315,6 +324,7 @@ const remove = (match) => act(match.id, () => api.deletePlan(match.id)).then(() 
 .state { margin: 6px 0 10px; }
 .tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .tools .confirm { margin: 0; }
+.open-cards { margin-bottom: 10px; }
 .count { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
 .count select { width: 76px; }
 .streams { list-style: none; margin: 0; padding: 0; }

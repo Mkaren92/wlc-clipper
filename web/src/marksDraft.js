@@ -6,7 +6,8 @@
 // of work done while the match is on, and a reload must not lose them (the lesson of 2026-11-20).
 // Nothing of it is saved on the server or travels.
 import { GOAL_TYPES, RED_TYPES } from '../../src/cards/config.js';
-import { ACTION_KINDS } from '../../src/matchDay/actions.js';
+import { videoLink } from '../../src/fetchLink.js';
+import { MARKED_KINDS } from '../../src/matchDay/actions.js';
 
 /**
  * Matches at once: two from 2026-12-10 (games played at the same time), three from 2026-12-13, at
@@ -34,6 +35,17 @@ export const newAction = ({ key, time = '', half = 'auto', label = '', marks = {
 
 export const newForm = () => ({ streams: [newStream()], actions: [newAction()], home: null, away: null });
 
+/** The streams a match's rows name, each once; a link that cannot be read is left out. */
+export const urlsIn = (form) => [...new Set(form.streams.flatMap((stream) => {
+  try {
+    return stream.url.trim() ? [videoLink(stream.url.trim()).url] : [];
+  } catch {
+    return [];
+  }
+}))];
+const isEmptyAction = (action) => !action.time.trim() && !action.label.trim() && Object.keys(action.marks).length === 0;
+const isEmptyForm = (form) => !form.home && !form.away && form.streams.every((stream) => !stream.url.trim()) && form.actions.every(isEmptyAction);
+
 /** Put links into a match's rows: into its empty rows first, then as new rows. */
 export function addStreams(form, urls) {
   for (const url of urls) {
@@ -48,12 +60,126 @@ export function addStreams(form, urls) {
  * putting them in again adds only the new ones, and a row the owner has changed since stays as it is.
  */
 export function addActions(form, actions) {
-  for (const { id, time, label, kind, team, who } of actions) {
+  for (const { id, time, label, kind, team, who, type } of actions) {
     if (form.actions.some((action) => action.key === id)) continue;
-    const empty = form.actions.findIndex((action) => !action.time.trim() && !action.label.trim() && Object.keys(action.marks).length === 0);
-    if (empty >= 0) form.actions.splice(empty, 1, newAction({ key: id, time, label, kind, team, who }));
-    else form.actions.push(newAction({ key: id, time, label, kind, team, who }));
+    const empty = form.actions.findIndex(isEmptyAction);
+    if (empty >= 0) form.actions.splice(empty, 1, newAction({ key: id, time, label, kind, team, who, type }));
+    else form.actions.push(newAction({ key: id, time, label, kind, team, who, type }));
   }
+}
+
+/**
+ * Which of the matches here each planned match is, by the plan's id: the one with its two teams, else
+ * the one with most of the streams that are its alone. A stream recorded for two planned matches says
+ * nothing (2026-12-30: one streamer ticked for both sent all sixteen streams into match 1).
+ *
+ * @param {ReturnType<typeof newForm>[]} forms
+ * @param {{ id: string, home: string, away: string, streams: string[], actions: { id: string }[] }[]} plans
+ * @returns {Map<string, number>}   a plan that is in none is left out
+ */
+export function plannedForms(forms, plans) {
+  const found = new Map();
+  const free = (index) => ![...found.values()].includes(index);
+  for (const plan of plans) {
+    const index = forms.findIndex((form, at) => free(at) && form.home === plan.home && form.away === plan.away);
+    if (index !== -1) found.set(plan.id, index);
+  }
+  for (const plan of plans.filter((one) => !found.has(one.id))) {
+    const own = plan.streams.filter((url) => !plans.some((other) => other !== plan && other.streams.includes(url)));
+    const counts = forms.map((form, at) => (free(at) ? urlsIn(form).filter((url) => own.includes(url)).length : 0));
+    const most = Math.max(...counts);
+    if (most > 0) found.set(plan.id, counts.indexOf(most));
+  }
+  return found;
+}
+
+/**
+ * Put a planned match's streams into one of the matches, and take them, and its actions, out of a
+ * match they do not belong to. What has a mark on it is never moved.
+ */
+export function placePlan(forms, index, plan, plans, urls = plan.streams) {
+  const form = forms[index];
+  if (form.home === null && form.away === null) Object.assign(form, { home: plan.home, away: plan.away });
+  const there = urlsIn(form);
+  addStreams(form, urls.filter((url) => !there.includes(url)));
+  const now = urlsIn(form);
+  const places = plannedForms(forms, plans);
+  forms.forEach((other, at) => {
+    if (at === index) return;
+    const itsOwn = plans.filter((one) => places.get(one.id) === at).flatMap((one) => one.streams);
+    const strays = (stream) => urlsIn({ streams: [stream] }).some((url) => plan.streams.includes(url) && now.includes(url) && !itsOwn.includes(url) && !other.actions.some((action) => action.marks[url]));
+    if (other.streams.some(strays)) other.streams = other.streams.filter((stream) => !strays(stream));
+    if (other.streams.length === 0) other.streams.push(newStream());
+    const moved = other.actions.filter((action) => plan.actions.some((one) => one.id === action.key) && Object.keys(action.marks).length === 0);
+    if (moved.length === 0) return;
+    other.actions = other.actions.filter((action) => !moved.includes(action));
+    if (other.actions.length === 0) other.actions.push(newAction());
+    form.actions = [...form.actions.filter((action) => !isEmptyAction(action)), ...moved];
+  });
+}
+
+/** Put some of a planned match's streams into its own match here, or the first empty one. False when there is none. */
+function placeRecorded(forms, plan, plans, urls, boxes = []) {
+  const places = plannedForms(forms, plans);
+  const taken = [...places.values()];
+  const index = places.get(plan.id) ?? forms.findIndex((form, at) => isEmptyForm(form) && !boxes[at]?.trim() && !taken.includes(at));
+  if (index === -1) return false;
+  placePlan(forms, index, plan, plans, urls);
+  return true;
+}
+
+const isRecorded = (plan) => ['recording', 'ending', 'ended'].includes(plan.phase);
+/** The streams of a planned match that were not put into a match here yet. */
+const notAttached = (plan, attached) => (isRecorded(plan) ? plan.streams.filter((url) => !attached[plan.id]?.includes(url)) : []);
+/**
+ * What counts as attached in a browser that never attached anything: the matches that have ended.
+ * Their streams were put in by hand, or are not wanted.
+ */
+const attachedBefore = (plans) => Object.fromEntries(plans.filter((plan) => plan.phase === 'ended').map((plan) => [plan.id, plan.streams]));
+
+/** Whether `attachPlans` would have anything to do. */
+export const plansWait = (attached, plans) => attached === null || plans.some((plan) => notAttached(plan, attached).length > 0);
+
+/**
+ * Put each planned match into the first empty match once its recording has started (asked for on
+ * 2026-12-31), and the streams that are found later beside the others. Each stream is put in once:
+ * a match that was cleared, or a stream that was taken out, does not come back by itself.
+ *
+ * @param {{ forms: ReturnType<typeof newForm>[], boxes?: string[], attached: Record<string, string[]> | null }} kept
+ *   `boxes`: a match with links typed to be recorded is not an empty one; `attached`: what was put in before, by the plan's id
+ * @param {object[]} plans   as the Match day page has them
+ * @returns {{ attached: Record<string, string[]>, noRoom: string[] }}   `noRoom`: the matches that wait for an empty one
+ */
+export function attachPlans({ forms, boxes, attached }, plans) {
+  const before = attached ?? attachedBefore(plans);
+  // Only plans that are still there are remembered.
+  const now = Object.fromEntries(plans.filter((plan) => before[plan.id]).map((plan) => [plan.id, before[plan.id]]));
+  const noRoom = [];
+  for (const plan of plans) {
+    const fresh = notAttached(plan, now);
+    if (fresh.length === 0) continue;
+    if (placeRecorded(forms, plan, plans, fresh, boxes)) now[plan.id] = [...(now[plan.id] ?? []), ...fresh];
+    else noRoom.push(`${plan.home} – ${plan.away}`);
+  }
+  return { attached: now, noRoom };
+}
+
+/**
+ * Put recorded streams into the matches: those of a planned match into its own, or the first empty
+ * one, and those of no plan into the match on the screen, unless a match has them already.
+ *
+ * @returns {string[]}   the planned matches there was no empty match for
+ */
+export function sortRecorded(forms, match, plans, urls) {
+  const noRoom = [];
+  for (const plan of plans) {
+    const recorded = plan.streams.filter((url) => urls.includes(url));
+    if (recorded.length === 0) continue;
+    if (!placeRecorded(forms, plan, plans, recorded)) noRoom.push(`${plan.home} – ${plan.away}`);
+  }
+  const have = new Set([...forms.flatMap(urlsIn), ...plans.flatMap((plan) => plan.streams)]);
+  addStreams(forms[match], [...new Set(urls)].filter((url) => !have.has(url)));
+  return noRoom;
 }
 
 /** A mark as kept, or null when it is not one this page wrote. */
@@ -70,16 +196,18 @@ function readMark(mark) {
  *
  * @param {string | null} text   what the browser kept
  * @param {{ streams: number, actions: number }} limits
- * @returns {{ forms: ReturnType<typeof newForm>[], match: number, boxes: string[] }}
- *   `boxes`: the links typed to be recorded and not started yet, a box for each match
+ * @returns {{ forms: ReturnType<typeof newForm>[], match: number, boxes: string[], attached: Record<string, string[]> | null }}
+ *   `boxes`: the links typed to be recorded and not started yet, a box for each match; `attached`: the
+ *   planned matches put in by themselves (attachPlans), null in a draft from before that
  */
 export function readDraft(text, limits) {
   const forms = Array.from({ length: MATCHES }, newForm);
   const boxes = Array.from({ length: MATCHES }, () => '');
   let match = 0;
+  let attached = null;
   try {
     const kept = JSON.parse(text ?? 'null');
-    if (!kept || typeof kept !== 'object') return { forms, match, boxes };
+    if (!kept || typeof kept !== 'object') return { forms, match, boxes, attached };
     const several = Array.isArray(kept.matches) ? kept.matches : [kept];
     several.slice(0, MATCHES).forEach((one, index) => {
       const urls = Array.isArray(one?.streams) ? one.streams.map((stream) => String(stream?.url ?? ''))
@@ -92,7 +220,7 @@ export function readDraft(text, limits) {
           time: String(action?.time ?? ''),
           half: ['first', 'second'].includes(action?.half) ? action.half : 'auto',
           label: String(action?.label ?? ''),
-          kind: ACTION_KINDS.some((kind) => kind.id === action?.kind) ? action.kind : '',
+          kind: MARKED_KINDS.some((kind) => kind.id === action?.kind) ? action.kind : '',
           team: ['home', 'away'].includes(action?.team) ? action.team : null,
           who: typeof action?.who === 'string' ? action.who.slice(0, 80) : null,
           type: [...GOAL_TYPES, ...RED_TYPES].some((type) => type.id === action?.type) ? action.type : '',
@@ -103,14 +231,17 @@ export function readDraft(text, limits) {
     });
     if (Array.isArray(kept.boxes)) kept.boxes.slice(0, MATCHES).forEach((text, index) => (boxes[index] = String(text ?? '')));
     if (Number.isInteger(kept.match) && kept.match >= 0 && kept.match < MATCHES) match = kept.match;
+    if (kept.attached && typeof kept.attached === 'object') {
+      attached = Object.fromEntries(Object.entries(kept.attached).filter(([, urls]) => Array.isArray(urls)).map(([id, urls]) => [id, urls.map(String)]));
+    }
   } catch {
     // Not what this page wrote: the form starts empty.
   }
-  return { forms, match, boxes };
+  return { forms, match, boxes, attached };
 }
 
 /** The matches as the browser keeps them. */
-export function draftText(forms, match, boxes = []) {
+export function draftText(forms, match, boxes = [], attached = null) {
   return JSON.stringify({
     matches: forms.map((form) => ({
       streams: form.streams.map(({ url }) => ({ url })),
@@ -120,5 +251,6 @@ export function draftText(forms, match, boxes = []) {
     })),
     match,
     boxes,
+    ...(attached ? { attached } : {}),
   });
 }

@@ -19,7 +19,7 @@ It works on files on your disk and it posts nothing by itself. The one thing it 
 - `ffmpeg` and `ffprobe` on the PATH, built with libass (check: `ffmpeg -filters | grep subtitles`)
 - Python 3 with the venv module, only for captions and for fetching from YouTube or Twitch (on Ubuntu: `sudo apt install python3-venv`)
 
-It has only been run on Linux. **On Windows**, it runs inside WSL: follow [docs/install-windows.md](docs/install-windows.md), a step-by-step guide from an empty computer to a first clip.
+It has only been run on Linux, and since 2026-12-30 on a Windows 11 notebook inside WSL. **On Windows**, follow [docs/install-windows.md](docs/install-windows.md), a step-by-step guide from an empty computer to a first clip.
 
 ## Setup
 
@@ -33,6 +33,18 @@ npm run setup
 On a PC with an NVIDIA graphics card (one that `nvidia-smi` finds), it also installs NVIDIA's libraries for it (about 2 GB). Transcripts then run on the card: on a GTX 1660 Ti, a whole 38-minute video for "Suggest moments" took 52 seconds instead of about 4 minutes, and a 60-second clip's captions with the larger model about 9 seconds instead of 80 (the whole clip 28 seconds instead of 99). Without a card, or if the card fails, they run on the processor as before. To keep the card out of it, set `CLIPPER_TRANSCRIBE_DEVICE=cpu`.
 
 Running it again leaves faster-whisper and the NVIDIA libraries as they are and brings yt-dlp up to date.
+
+**A newer Python for the downloader.** Since December 2026 new versions of yt-dlp need Python 3.11, and Ubuntu 22.04 has 3.10, so there `npm run setup` stops at an older one. When downloads begin to fail because of it, give the downloader a Python of its own; the captions keep theirs:
+
+```bash
+cd ~/wlc-clipper
+sudo apt install python3.11 python3.11-venv
+python3.11 -m venv .venv-downloader
+.venv-downloader/bin/python -m pip install --upgrade yt-dlp yt-dlp-ejs
+echo "CLIPPER_DOWNLOADER_PYTHON=$PWD/.venv-downloader/bin/python" >> .env
+```
+
+Then start the dashboard again. `npm run setup` does not update that one: run the fourth line again for a newer yt-dlp.
 
 Without the setup step the tool still works: clips are made without captions and a warning says why, and fetching is switched off.
 
@@ -110,9 +122,9 @@ These dashboard pages are for "goal reaction" compilations: streamers' reaction 
 1. Press "New match". Choose a league and then the home and away club from your list (see [Leagues and clubs](#leagues-and-clubs)): that fills in each team's name, colour and logo, and the competition. Or type the two teams and pick their colours yourself. You can change anything for this match afterwards, and optionally add a date. These are shared by every card of the match.
 2. Optionally add a club icon for each team: a picture from your own computer, which is shrunk and kept with the match. The tool does not fetch crests. Icons are shown on every card; a team without one gets its first letter on its colour.
 3. Add cards:
-   - **Goal:** scoring team, scorer, assist, minute (with added time, such as 45+2), goal type, and the score after the goal. The assist is left out for a penalty and an own goal. The card shows both clubs' icons with the score between them (under them on the tall card). Goal type **Penalty missed** makes the same card titled "PENALTY MISSED" for the penalty taker, on the colour of the team that missed: leave the score as it stands. A missed penalty is not listed among the full-time scorers, and its sound on "Automatic" in a compilation is silence.
+   - **Goal:** scoring team, scorer, assist, minute (with added time, such as 45+2), goal type, and the score after the goal. The assist is left out for a penalty and an own goal. The card shows both clubs' icons with the score between them (under them on the tall card). Goal type **Penalty missed** makes the same card titled "PENALTY MISSED" for the penalty taker, on the colour of the team that missed: leave the score as it stands. A missed penalty is not listed among the full-time scorers, and its sound on "Automatic" in a compilation is silence. Goal type **Goal disallowed** is for a goal the fans cheered and the referee did not give, with VAR or without: the card is titled "GOAL DISALLOWED", and like a missed penalty it counts in neither the score nor the scorers and is silent on "Automatic".
    - **Red card:** player, team, minute, straight red or second yellow, and optionally the score. With the score it shows both clubs' icons, without it only the player's club.
-   - **VAR reaction:** what VAR decided, in your own words (optional, for example "Goal disallowed"; keep it to a few words, a long line is drawn small), the minute, and the score the match stands at. The card is titled "VAR REACTION" on the cards' lime, with both clubs' icons and the score. It belongs to neither team, and it counts for nothing in the final score or the scorers: a goal that VAR cancelled still counts if it has a goal card of its own.
+   - **VAR reaction:** what VAR decided, in your own words (optional, for example "Goal disallowed"; keep it to a few words, a long line is drawn small), the minute, and the score the match stands at. The card is titled "VAR REACTION" on the cards' lime, with both clubs' icons and the score. It belongs to neither team, and it counts for nothing in the final score or the scorers: a goal that VAR cancelled still counts if it has a goal card of its own, unless that card's goal type is "Goal disallowed".
    - **Penalty won:** the player who won the penalty, the team it was given to, the minute, and the score before the kick. The card is titled "PENALTY WON" on that team's colour, with the team's name under the player and both clubs' icons with the score, that team's name lit. It counts for nothing in the final score or the scorers; the penalty itself, scored or missed, is a goal card of its own.
    - **Full time:** the final score between the two clubs' icons, and each club's scorers under it. The lists are filled in from the goal cards; you can edit them, and "Fill from the goal cards" refreshes them.
 4. The preview on the right updates as you type, in either size.
@@ -230,7 +242,7 @@ In a compilation, a goal card's logo of the scoring club (for an own goal, the c
 
 A card in a compilation can have a sound under it, and is then shown exactly as long as that sound plays. The sounds are your own files; the tool has none of its own (it once made three, a computer voice and two tones, which were removed on 2026-11-24). A card with no sound is silent and shown for 3 seconds. On each card in the timeline you can choose a sound or "No sound", and "Listen" plays it before you generate.
 
-- **Your own sounds, the easy way:** put a file named `goal`, `red`, `var`, `penalty` or `fulltime` in the project's `sounds/` folder (for example `goal.mp3`, a recording of yourself shouting it). Every card of that kind left on "Automatic" then uses it, with nothing to choose. A missed penalty is a goal card but stays silent on "Automatic"; choose a sound on the card if you want one.
+- **Your own sounds, the easy way:** put a file named `goal`, `red`, `var`, `penalty` or `fulltime` in the project's `sounds/` folder (for example `goal.mp3`, a recording of yourself shouting it). Every card of that kind left on "Automatic" then uses it, with nothing to choose. A missed penalty and a disallowed goal are goal cards but stay silent on "Automatic"; choose a sound on the card if you want one.
 - **Your own sounds, card by card:** any other audio file in `sounds/` (`.mp3`, `.wav`, `.m4a`, `.aac`, `.ogg`, `.opus`, `.flac`) can be chosen on a card after a reload. Use only sounds you are allowed to use. The folder is not part of the repository.
 - **No video behind a card.** Until 2026-11-25 a video file in `sounds/` could play behind a card (it was built for the intro card, which is gone too: a compilation now starts straight with a goal or a red card). A compilation saved with a video as a card's sound still opens; generating it stops at that card and says to choose another sound.
 - **The card's length follows the sound.** Leave "Shown for" empty and the card lasts as long as its sound, or 3 seconds with no sound. Type a number to fix the length yourself: a longer sound is then faded out as the card ends, and after a shorter one the rest of the card is silent. The sound never carries on into the next clip.
@@ -308,11 +320,13 @@ Plan a match and the dashboard records its streams by itself. Give the two teams
 3. **Five minutes before kick-off** it starts recording. Until two minutes before kick-off a place is kept for a higher streamer who is not live yet; then the next one takes it. Places still empty are filled for half an hour more. A streamer whose stream ends and who comes back with a new one about this match is recorded again.
 4. **At the final whistle press "The match has ended".** The recordings stop two minutes later, so a streamer who is behind is not cut off. Nothing knows the end by itself: without the button a recording goes on until its stream ends or 3 hours have passed.
 
-**What happened in the match** is entered on the same page, best while it happens: tap "Goal", "Red card", "Penalty", "VAR" or "Other", and the moment is kept at once. The team, the time on the match clock (minute 45, + added 2) and a note can be filled in after. They go into "Mark goals by hand" together with the match's streams.
+**What happened in the match** is entered on the same page, best while it happens: tap "Goal", "Red card", "Penalty won", "VAR", "Other" or "Full time", and the moment is kept at once. The rest can be filled in after, and is everything the card has on the Cards page: the team, the time on the match clock (minute 45, + added 2), the player, the assist, the kind of goal or red card, the score, and the scorers at full time. A score or a list of scorers left empty is counted from the goals; the numbers in grey are what the card will say. The actions go into "Mark goals by hand" together with the match's streams.
+
+**Make the cards**, under the actions, turns them into one match on the [Cards page](#cards), with a full-time card at the end whether you entered full time or not. The teams' colours and logos come from your clubs list. What is still missing is listed (a card with no minute or no player can be made all the same; a goal, red card or penalty with no team cannot), and "Other" has no card. Entered or changed something since? The page says so, and "Make the cards again" replaces that match's cards, with anything you changed in them on the Cards page; what you set there for the teams (colours, logos, short names, competition, date) stays. No other match is touched. The button works from the phone too, but the pictures are drawn by the dashboard in the PC's browser: made while it is closed, they are drawn when it is opened next.
 
 **On your phone:** the Match day page, and only that page, can be opened from your phone through ngrok. It takes one line in `.env`. Whoever has the address can use that page. [docs/phone.md](docs/phone.md) has the steps. An action entered without a connection is kept on the phone and sent when the connection is back.
 
-The page can be closed, but the dashboard has to be running and the computer awake. [docs/always-on.md](docs/always-on.md) sets a computer up for that. At most 24 streams are recorded for planned matches at once, the most important team's match first. If the dashboard is started again in the middle of a match, its recordings go on in new files. The page warns when the next day's matches may not fit on the disk. Plans stay on the computer they were made on (`data/match-plans.json`), so that two computers never record the same match. The recordings are ordinary ones: they are on the Download page. To mark its goals, press "Match 1", "2" or "3" on the planned match, which puts its streams into that match of "Mark goals by hand".
+The page can be closed, but the dashboard has to be running and the computer awake. [docs/always-on.md](docs/always-on.md) sets a computer up for that. At most 24 streams are recorded for planned matches at once, the most important team's match first. If the dashboard is started again in the middle of a match, its recordings go on in new files. The page warns when the next day's matches may not fit on the disk. Plans stay on the computer they were made on (`data/match-plans.json`), so that two computers never record the same match. The recordings are ordinary ones: they are on the Download page. To mark its goals, press "Match 1", "2" or "3" on the planned match, which puts its streams into that match of "Mark goals by hand". With two matches at once each keeps to its own, and a streamer recorded for both is in both.
 
 ### Recording live streams
 
@@ -320,9 +334,9 @@ For a match that is on now, when you want each streamer's clip of a goal minutes
 
 1. Before kickoff, paste the links of the streams that are live, one on each line, and press "Record". "Add the channels live now" fills in the channels of your list that are broadcasting on YouTube.
 2. Each stream is recorded as it plays, onto this computer, into the folder `recordings/`. The list under the button shows each recording's state, how long it has run and how large it is.
-3. While they record, use "Mark goals by hand" below with the same links ("Use the streams that are recorded" fills them in): add each goal as it happens, find it in each recording and mark it. The clips are cut out of the recordings.
+3. While they record, use "Mark goals by hand" below with the same links ("Use the streams that are recorded" fills them in; those of a [planned match](#match-day) go into that match's own form): add each goal as it happens, find it in each recording and mark it. The clips are cut out of the recordings.
 
-- **A recording ends by itself**: when the stream ends, when you press Stop, after 3 hours, or when less than 1.5 GB of disk is left. What was recorded is kept until you delete it.
+- **A recording ends by itself**: when the stream ends, when you press Stop, after 3 hours, or when less than 1.5 GB of disk is left. What was recorded is kept until you delete it. To delete several, tick them (or "All") and press "Delete 3 recordings"; it asks once, and one that is still recording cannot be ticked.
 - **It holds only what was shown after it began.** Start before kickoff. A stream cannot be joined late and caught up (not built).
 - **About 2.5 GB for two hours** at 1080p (16 to 21 MB a minute on the two streams measured). At most 30 streams at once (30 for two hours is about 72 GB; thirty at once have not been tried, so watch the "behind" mark on each), and none is started with less than 4 GB free; a recording is ended when less than 1.5 GB is left. "Mark goals by hand" takes up to 20 streams for a match too.
 - **How far behind.** Each row says how far the recording has fallen behind its stream, when it has: yellow from a minute, red from five. A recording far behind cannot give the clip of a goal until it has caught up to it; when several are, stop one you need less, so the others get more of the internet line. Streams set to YouTube's low latency (1-second pieces) used to fall behind by themselves, because ffmpeg read their hour-long list of pieces (about 5 MB) every second; since 2026-12-13 that list is asked for compressed (about 70 KB), and since 2026-12-16 the next pieces of a stream are fetched several at once, before they are needed, which read such a stream 14 times as fast as it plays instead of 3. A recording that is still more than a minute behind and has not been catching up for two minutes is started again by itself, in a new file that begins where the old one ends (at most six times for one stream, and not while most recordings are behind, which means the internet line is full).
@@ -352,11 +366,11 @@ The next section of the Download page is for a match that several of your channe
 - **What you type, and where you marked, is kept** in your browser as you type it, for every match, until you press its "Clear match" button, so a reload during a match loses nothing.
 - **Pictures and pieces are made on this computer** and kept only for a while in a temporary folder; nothing is sent anywhere.
 
-**Make the draft video**, under the table, puts a match's clips in order by itself. Give the two teams and say what happened at each action: a goal, a red card, a penalty or a VAR check, for which team, and the scorer or player. What you entered on the Match day page is filled in, and a goal whose files are named by the score after it (`10`, then `11`) is recognised. Then press "Make the draft":
+**Make the draft video**, under the table, puts a match's clips in order by itself. Give the two teams and say what happened at each action: a goal, a red card, a penalty or a VAR check, for which team, and the scorer or player. What you entered on the Match day page is filled in, with its assist, its score and the full time where you gave them, and a goal whose files are named by the score after it (`10`, then `11`) is recognised. Then press "Make the draft":
 
-- Each action gets its card, in the order of the match, with the score counted from the goals; the full-time card comes last. A goal at 21:08 on the clock is written as 22', as football does; a time typed without seconds is taken as the minute itself.
+- Each action gets its card, in the order of the match, with the score counted from the goals unless you gave one; the full-time card comes last. A goal at 21:08 on the clock is written as 22', as football does; a time typed without seconds is taken as the minute itself.
 - Every streamer's clip goes under its card with their credit. The streamers of the action's team come first (for a goal, the side it counts for), in the order of the Teams page, then the other team's, then the rest.
-- It is a **new** match on the Cards page and a **new** compilation, saved at once; nothing you made before is changed. "Open it" shows it. Nothing is rendered until you press "Generate the video" there.
+- It is a **new** match on the Cards page and a **new** compilation, saved at once; nothing you made before is changed. That holds for the match made with "Make the cards" too: the draft makes its own. "Open it" shows it. Nothing is rendered until you press "Generate the video" there.
 - What needs a look is listed: a streamer with no clip of an action, a card with no name, a club with no logo, a score that does not agree with the clips' names. "Other" has no card, so its clips are left out.
 
 If you mark more goals later, make the draft again and delete the older one.
@@ -793,6 +807,12 @@ npm test
 Some tests run the real `ffmpeg` on a small generated video, so `ffmpeg` and `ffprobe` must be installed, built with the `libx264`, `aac` and `libopus` encoders (check: `ffmpeg -encoders | grep -E "libx264|libopus"`). They do not need the transcriber or the downloader, and they never reach YouTube, Twitch, Google or an AI service (uploading is tested against a stand-in for Google).
 
 The tests cover the engine and the dashboard's server. They do not cover the dashboard's pages; check those by opening them in a browser.
+
+On a computer with many processor threads, three parts side by side are quicker (about a minute and a half with 20 threads):
+
+```bash
+for i in 1 2 3; do npx vitest run --shard=$i/3 --maxWorkers=4 & done; wait
+```
 
 To work on the pages with live reload, run the dashboard in one terminal and `npm run dev:web` in another, then open http://127.0.0.1:4518.
 

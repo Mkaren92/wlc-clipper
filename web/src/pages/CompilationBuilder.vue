@@ -1,7 +1,7 @@
 <script setup>
 // Put videos and cards in order and render them into one video.
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { goalType, isIcon, minuteLabel, soundKindOf, THUMBNAIL_SIZE } from '../../../src/cards/config.js';
+import { goalCounts, goalType, isIcon, minuteLabel, soundKindOf, THUMBNAIL_SIZE } from '../../../src/cards/config.js';
 import { matchScore, thumbnail } from '../../../src/cards/templates.js';
 import { COMBINE_SIZES } from '../../../src/combine/layout.js';
 import { goalInClip, GOAL_SHARES, GOAL_SHOWN_AFTER, goalSourceOf, goalSplit, lineUpGoal } from '../../../src/compilation/goal.js';
@@ -385,7 +385,7 @@ function onDrop(event) {
 const pickedMatch = computed(() => matches.value.find((m) => m.id === pick.match));
 
 function cardLabel(card) {
-  if (card.type === 'goal') return `${goalType(card.goalType).missed ? 'Penalty missed' : 'Goal'}: ${minuteLabel(card.minute, card.added)} ${card.scorer}`.trim();
+  if (card.type === 'goal') return `${goalCounts(card.goalType) ? 'Goal' : goalType(card.goalType).label}: ${minuteLabel(card.minute, card.added)} ${card.scorer}`.trim();
   if (card.type === 'red') return `Red card: ${minuteLabel(card.minute, card.added)} ${card.player}`.trim();
   if (card.type === 'var') return `VAR reaction: ${minuteLabel(card.minute, card.added)} ${card.decision}`.replace(/\s+/g, ' ').trim();
   if (card.type === 'penalty') return `Penalty won: ${minuteLabel(card.minute, card.added)} ${card.player}`.replace(/\s+/g, ' ').trim();

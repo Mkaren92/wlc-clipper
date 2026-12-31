@@ -14,9 +14,11 @@ It is written so that a developer, or an AI assistant with a terminal, can follo
 
 | Part of this guide | Status |
 |---|---|
-| Steps 4 to 9 (system packages, Node, the project, tests, first clip, dashboard) | Run on 2026-11-20 on Ubuntu 22.04.5, from a fresh copy cloned from GitHub. This is the same Ubuntu that step 2 installs. |
-| Step 7 (`npm run setup`) | Run on the development machine when the project was built, not repeated on the fresh copy. |
-| Steps 1 to 3 (installing WSL) and everything that touches Windows itself (the browser reaching the dashboard, Explorer paths) | Written from Microsoft's documentation. Not run by the author, who has no Windows machine. |
+| Step 2 (WSL and Ubuntu) | Run on 2026-12-30 on one PC with Windows 11 Pro. WSL was broken there and had to be repaired first (see "Class not registered" in step 2), and Ubuntu was then installed from its downloaded image. The one-line `wsl --install -d Ubuntu-22.04` itself has not been run. |
+| Steps 4 to 8 (system packages, Node, the project, tests, setup, first clip) | Run on 2026-12-30 inside WSL on that PC, with an NVIDIA card. Steps 4 to 6, 8 and 9 were also run on 2026-11-20 on an ordinary Ubuntu 22.04.5. |
+| Step 9 (the dashboard) | On 2026-12-30 it answered from the Windows side at both addresses, with all its files. The pages were not opened in a browser on Windows. |
+| Captions on real speech, fetching from YouTube, sync and uploading, on Windows | Not tried. |
+| The other Windows parts (`winver`, `explorer.exe .`, dragging files in Explorer) | Written from Microsoft's documentation, not run. The folder address under [Where your files are](#where-your-files-are) was reached from Windows, by a program and not in Explorer. |
 
 If a Windows step behaves differently from what is written here, the [Troubleshooting](#troubleshooting) section and Microsoft's page are the place to look: https://learn.microsoft.com/windows/wsl/install
 
@@ -68,8 +70,8 @@ If it is older, run Windows Update first. The rest of this guide will not work o
    wsl --install -d Ubuntu-22.04
    ```
 
-4. Wait until it finishes, then **restart the computer**.
-5. After the restart, a window titled Ubuntu opens by itself and finishes the install. If it does not, press the Windows key, type `Ubuntu`, and open "Ubuntu 22.04".
+4. Wait until it finishes, then **restart the computer**. (On the PC of 2026-12-30 no restart was needed: the Windows feature "Virtual Machine Platform" was already on.)
+5. After the restart, a window titled Ubuntu opens by itself and finishes the install. If it does not, press the Windows key, type `Ubuntu`, and open "Ubuntu 22.04", or type `wsl -d Ubuntu-22.04` in PowerShell.
 6. It asks for a **new UNIX username** and a **new password**. Choose any; they have nothing to do with your Windows account. Use a lower-case username with no spaces. When you type the password nothing appears on screen; that is normal. Remember it: `sudo` asks for it later.
 
 **Check.** In PowerShell (it need not be administrator this time):
@@ -87,8 +89,20 @@ wsl --list --verbose
 
 If things differ:
 
+- **It says `Class not registered`, with the code `Wsl/CallMsi/Install/REGDB_E_CLASSNOTREG`.** Every `wsl` command then says the same, and can take over a minute to do so. Windows has only the small Store part of WSL, and the program itself is missing: there is no folder `C:\Program Files\WSL`. Install it with Microsoft's full installer:
+  1. Open https://github.com/microsoft/WSL/releases/latest and, under "Assets", download the file named `wsl.` and a version, ending in `.x64.msi` (about 350 MB).
+  2. Open it and answer Yes.
+  3. Open a new PowerShell window and type `wsl --version`. It should print a list of versions, not the error.
+  4. Go on with `wsl --install -d Ubuntu-22.04`.
+
+  This repaired the PC of 2026-12-30, with WSL 3.0.5 and no restart.
 - **The command prints WSL's help text instead of installing.** WSL is already on this computer. Run `wsl --list --online` to see the names on offer, then `wsl --install -d Ubuntu-22.04` again.
 - **The install stops at 0.0%.** Run `wsl --install --web-download -d Ubuntu-22.04`.
+- **Ubuntu does not download that way either.** Download `ubuntu-22.04.5-wsl-amd64.wsl` (about 345 MB) from https://releases.ubuntu.com/jammy/ and install it from the file. This is how it was done on 2026-12-30:
+
+  ```powershell
+  wsl --install --from-file "$HOME\Downloads\ubuntu-22.04.5-wsl-amd64.wsl" --name Ubuntu-22.04
+  ```
 - **VERSION shows 1.** Run `wsl --set-version Ubuntu-22.04 2`.
 - **A message says virtualization is not enabled.** Restart into the BIOS/UEFI settings, switch on the setting called Intel VT-x, Intel Virtualization Technology, AMD-V or SVM Mode, save, and repeat this step.
 - **`Ubuntu-22.04` is not in the list from `wsl --list --online`.** Install the oldest Ubuntu LTS that is listed. The project has not been run on it, so run step 6's tests carefully and expect to look at failures.
@@ -158,6 +172,14 @@ npm -v
 
 If `nvm` is "not found" after the first command, close the Ubuntu window, open it again, and run `nvm install 24`.
 
+**If Node.js is also installed in Windows**, check that Ubuntu uses its own, because Ubuntu can see Windows' programs too:
+
+```bash
+command -v npm
+```
+
+**It should print** a path that starts with `/home/`. If it starts with `/mnt/c/`, that is Windows' npm, which cannot build this project: close the Ubuntu window, open it again, and check once more.
+
 ## Step 6: Get the project and test it
 
 Keep the project inside Ubuntu's own home folder. **Do not put it under `/mnt/c/`** (your Windows drive seen from Ubuntu): it is many times slower there.
@@ -177,13 +199,17 @@ Now run the project's own tests. They use the real ffmpeg on small videos they m
 npm test
 ```
 
-This takes two to three minutes and uses every processor core.
+This takes two to three minutes and uses every processor core. On a fast computer it is quicker in three parts side by side (86 seconds on the PC of 2026-12-30, with 20 processor threads); each part prints its own two lines:
+
+```bash
+for i in 1 2 3; do npx vitest run --shard=$i/3 --maxWorkers=4 & done; wait
+```
 
 **It should end with** two lines like these, with no failed count:
 
 ```
  Test Files  38 passed (38)
-      Tests  822 passed (822)
+      Tests  837 passed (837)
 ```
 
 The numbers grow as the project grows. What matters is that everything passed. If a test fails, see [Troubleshooting](#troubleshooting) before going on.
@@ -196,7 +222,7 @@ This step is needed for captions (speech turned into text) and for fetching YouT
 npm run setup
 ```
 
-It creates a folder `.venv` in the project and downloads about 520 MB into it. It takes a few minutes. On a PC with an NVIDIA graphics card it also downloads NVIDIA's libraries for it, about 2 GB more, so that transcripts (captions, and a whole video's for "Suggest moments") run on the card; it says so ("Found ... installing NVIDIA's libraries"). Without a card it prints "No NVIDIA graphics card found" and the transcripts use the processor.
+It creates a folder `.venv` in the project and downloads about 520 MB into it. It takes a few minutes. On a PC with an NVIDIA graphics card it also downloads NVIDIA's libraries for it, about 2 GB more, so that transcripts (captions, and a whole video's for "Suggest moments") run on the card; it says so ("Found ... installing NVIDIA's libraries"), and `.venv` is then 2.6 GB. Nothing has to be installed inside Ubuntu for the card: Windows' own NVIDIA driver is enough. Without a card it prints "No NVIDIA graphics card found" and the transcripts use the processor.
 
 **It should end with:**
 
@@ -219,6 +245,7 @@ node src/cli.js probe in/sample.mp4
 **It should print:**
 
 ```
+File        /home/<you>/wlc-clipper/in/sample.mp4
 Resolution  1280x720
 Frame rate  30 fps
 Duration    0:12.00 (12.00 s)
@@ -266,7 +293,7 @@ Leave this window open. In Windows, open **Chrome** and go to:
 http://localhost:4517
 ```
 
-**You should see** the WLC Clipper page with "Clips", "Cards", "Combine", "Compilations" and "Sources" on the left, and `sample.mp4` in the list of videos.
+**You should see** the WLC Clipper page with "Clips", "Cards", "Combine", "Compilations", "Download", "Upload", "Sources", "Match day", "Teams" and "My data" on the left, and `sample.mp4` in the list of videos.
 
 To stop the dashboard, click the Ubuntu window and press Ctrl+C.
 
@@ -296,7 +323,7 @@ The project's folders, all inside `~/wlc-clipper`:
 | `overlays/` | Logos and pictures shown over a whole clip |
 | `recordings/` | Live streams as they were recorded ("Record live streams"), to cut clips from. Large: about 2.5 GB for two hours |
 
-These six folders, and the file `.env`, are yours. They are never sent to GitHub and are not part of a download of the project. The tool creates the folders when it needs them.
+These seven folders, and the file `.env`, are yours. They are never sent to GitHub and are not part of a download of the project. The tool creates the folders when it needs them.
 
 **To see the folders from Windows,** either run `explorer.exe .` in the project folder in Ubuntu, or type this into the address bar of Windows Explorer, with your Ubuntu username in place of `<you>`:
 
@@ -401,6 +428,8 @@ npm run setup
 | What you see | What to do |
 |---|---|
 | `wsl` is not recognized, in PowerShell | Windows is too old. Do step 1. |
+| `Class not registered` from any `wsl` command | WSL's own program is missing. Install it with Microsoft's installer: the first point under "If things differ" in step 2. |
+| `'vite' is not recognized as an internal or external command`, or `UNC paths are not supported` | Windows' npm was used in place of Ubuntu's. Do the last check of step 5. |
 | `node: command not found`, or `nvm: command not found` | Close the Ubuntu window, open it again. If it is still missing, repeat step 5. |
 | `npm install` warns about an unsupported engine | Node is older than 22.12. Run `nvm install 24`, then `npm install` again. |
 | `npm test` fails with ffmpeg errors that name a filter or an encoder (`No such filter`, `Unknown encoder`) | Run check 2 of step 4. This ffmpeg is missing a piece; it must be Ubuntu 22.04's own package. |

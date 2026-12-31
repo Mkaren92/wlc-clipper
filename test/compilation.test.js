@@ -312,6 +312,7 @@ describe('buildCompilation', () => {
     // A missed penalty is a goal card, but "Automatic" is silent under it, though GOAL.wav is there.
     const miss = { type: 'goal', goalType: 'penalty-miss' };
     expect(soundKindOf(miss)).toBe('missed');
+    expect(soundKindOf({ type: 'goal', goalType: 'disallowed' })).toBe('missed');
     expect(soundKindOf({ type: 'goal', goalType: 'penalty' })).toBe('goal');
     expect(await resolveSound({ choice: 'auto', cardType: soundKindOf(miss), soundsDir })).toBeNull();
 
@@ -902,6 +903,8 @@ describe('description', () => {
     expect(cardTitle(match, match.cards[1])).toBe('FULL TIME FC Barcelona 1-0 Manchester United');
     expect(cardTitle(match, { ...goal, goalType: 'penalty-miss', team: 'away', scorer: 'Fernandes', minute: 70, added: null }))
       .toBe("PENALTY MISSED Fernandes (Manchester United, 70'), FC Barcelona 1-0 Manchester United");
+    expect(cardTitle(match, { ...goal, goalType: 'disallowed', team: 'away', scorer: 'Fernandes', minute: 70, added: null }))
+      .toBe("GOAL DISALLOWED Fernandes (Manchester United, 70'), FC Barcelona 1-0 Manchester United");
     // A VAR check (2026-12-01): what was decided and the minute, then the score; never read as full time.
     const check = { type: 'var', decision: 'Goal disallowed', minute: 90, added: 3, homeScore: 1, awayScore: 0 };
     expect(cardTitle(match, check)).toBe("VAR REACTION Goal disallowed (90+3'), FC Barcelona 1-0 Manchester United");
@@ -1027,6 +1030,7 @@ describe('description', () => {
       goalCard('home', 'B Two', 90, 3, 2, 'penalty', 4),
       { id: 'r1', type: 'red', team: 'away', player: 'C Three', minute: 60, added: null, redType: 'straight' },
       { ...goalCard('away', 'D Four', 80, 2, 2, 'penalty-miss'), id: 'm1' },
+      { ...goalCard('away', 'E Five', 85, 2, 2, 'disallowed'), id: 'm2' }, // in none of the facts
     ];
     const game = { home: 'Arsenal', away: 'Chelsea', cards };
     const story = matchStory(game);

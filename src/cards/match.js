@@ -5,7 +5,7 @@
 //
 // The PNG files are made in the browser from the same SVG as the preview and
 // sent here when a match is saved. The compilation builder reads them.
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { movingLogo } from './templates.js';
@@ -147,6 +147,11 @@ export async function saveMatch(dataDir, data) {
   }
   return match;
 }
+
+export const hasMatch = (dataDir, matchId) => stat(path.join(matchDir(dataDir, matchId), 'match.json')).then(() => true, () => false);
+
+/** Remove the pictures of all of a match's cards, until they are drawn again. */
+export const removeCardPictures = (dataDir, matchId) => rm(path.join(matchDir(dataDir, matchId), 'cards'), { recursive: true, force: true });
 
 export async function deleteMatch(dataDir, matchId) {
   await readMatch(dataDir, matchId); // throws unless it is a saved match

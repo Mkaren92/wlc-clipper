@@ -8,6 +8,7 @@
 // the recorder (src/record.js), with every rule it has: agreed channels, live streams, the 3 hours.
 import { statfs } from 'node:fs/promises';
 import { checkLive } from '../live.js';
+import { cardsOf } from './cards.js';
 import { choose, importance, listsOf, MATCH_DAY_MAX } from './choose.js';
 import { changePlan, readPlans } from './plans.js';
 import { readTitle } from './titles.js';
@@ -252,7 +253,7 @@ export function createMatchDay({ dataDir, recordingsDir, recorder, downloader, s
     const state = await read();
     const recordings = await recorder.list();
     const free = await freeSpace(recordingsDir).then((bytes) => bytes ?? freeSpace(dataDir));
-    const plans = state.plans.map((plan) => {
+    const plans = await Promise.all(state.plans.map(async (plan) => {
       const known = candidatesOf(plan, state);
       const chosen = new Set(chosenOf(plan, known, false));
       const of = (videoId) => {
@@ -268,9 +269,10 @@ export function createMatchDay({ dataDir, recordingsDir, recorder, downloader, s
         problems: [...(problems.get(plan.id)?.values() ?? [])].map((one) => `${one.name}: ${one.message}`),
         recorded: plan.recorded.length,
         actions: plan.actions,
+        cards: await cardsOf(dataDir, plan),
         streams: plan.recorded.map((one) => watchUrl(one.videoId)),
       };
-    });
+    }));
     return { plans, free, each: BYTES_EACH, max: MATCH_DAY_MAX };
   }
 

@@ -4,8 +4,9 @@
 // It takes what happened as a plain list, wherever it came from: typed in "Mark goals by hand",
 // entered on the Match day page, or, later, found by the tool. Nothing is saved here and no Node
 // module is imported: the page uses it, because only the page can draw the cards' pictures.
-import { goalsScore, goalType, redType, scorersFromGoals } from '../cards/config.js';
+import { goalCounts, goalsScore, goalType, redType, scorersFromGoals } from '../cards/config.js';
 import { HALF_TIME, halfOf, parseTypedTime } from '../marks/sums.js';
+import { actionName } from '../matchDay/actions.js';
 
 /** The kinds that have a card. "other" has none, so its clips are left out and named. */
 export const CARD_KINDS = ['goal', 'red', 'penalty', 'var'];
@@ -39,6 +40,68 @@ export function readScore(label) {
   return found ? { home: Number(found[1]), away: Number(found[2]) } : null;
 }
 
+/** The score after an action: the one given with it, else a goal more for its team when it was one. */
+function scoreAfter(before, { kind, team, type, score }) {
+  if (score) return { ...score };
+  return kind === 'goal' && team && goalCounts(type) ? { ...before, [team]: before[team] + 1 } : before;
+}
+
+/** An action's card. `minute` is as `minuteOf` gives it, and null while its time is not known. */
+function cardOf({ kind, team, who = '', type, assist = '', showScore = false }, { id, minute = null, added = null, score }) {
+  const base = { id, type: kind, minute, added, homeScore: score.home, awayScore: score.away };
+  const name = who.trim();
+  const goal = goalType(type);
+  return {
+    goal: () => ({ ...base, team, scorer: name, assist: goal.assist ? assist.trim() : '', goalType: goal.id }),
+    red: () => ({ ...base, team, player: name, redType: redType(type).id, showScore }),
+    penalty: () => ({ ...base, team, player: name }),
+    var: () => ({ ...base, decision: name }),
+  }[kind]();
+}
+
+/**
+ * What the full-time card says when the owner has not said it: the score and the scorers of the goal
+ * cards. A goal with no scorer is left out of the lines, which would say "Unknown".
+ */
+function fullTimeOf(cards) {
+  const lines = scorersFromGoals({ cards: cards.filter((card) => card.type !== 'goal' || card.scorer) });
+  return { score: goalsScore({ cards }) ?? { home: 0, away: 0 }, scorers: { home: lines.homeScorers.slice(0, 12), away: lines.awayScorers.slice(0, 12) } };
+}
+
+/** A plan's actions in the order of the match, each with its half. Those with no time yet come last, as they were pressed. */
+function placed(actions) {
+  const read = actions.filter((one) => one.kind !== 'fulltime').map((one) => {
+    try {
+      const { seconds, half } = parseTypedTime(one.time);
+      return { one, seconds, half: half ?? halfOf(seconds) };
+    } catch {
+      return { one, half: null }; // no time yet, or one half typed
+    }
+  });
+  return [...inOrder(read.filter((each) => each.half)), ...read.filter((each) => !each.half).sort((a, b) => a.one.at - b.one.at)];
+}
+
+/**
+ * How a match stands by the actions entered so far, for the form they are entered in: what a card
+ * will say where the owner leaves it empty. Those with no time yet come last, as they were pressed.
+ *
+ * @param {{ id: string, kind: string, team: string | null, time: string, note: string, type?: string, assist?: string, score?: { home: number, away: number } | null, at: number }[]} actions
+ *   as the plan keeps them (src/matchDay/plans.js)
+ * @returns {{ after: Map<string, { home: number, away: number }>, score: { home: number, away: number }, scorers: { home: string[], away: string[] } }}
+ *   `after`: the score after each action, by its id; the others are the full-time card's
+ */
+export function standingsOf(actions) {
+  const after = new Map();
+  const cards = [];
+  let score = { home: 0, away: 0 };
+  for (const { one, half } of placed(actions)) {
+    score = scoreAfter(score, one);
+    after.set(one.id, score);
+    if (one.kind === 'goal' && one.team) cards.push(cardOf({ ...one, who: one.note }, { id: one.id, ...(half ? minuteOf(one.time, half) : {}), score }));
+  }
+  return { after, ...fullTimeOf(cards) };
+}
+
 /** By half, then by the clock: 47:00 of the first half comes before 46:10 of the second. */
 export const inOrder = (actions) => [...actions].sort((a, b) => (a.half === b.half ? a.seconds - b.seconds : a.half === 'first' ? -1 : 1));
 
@@ -52,7 +115,7 @@ export const inOrder = (actions) => [...actions].sort((a, b) => (a.half === b.ha
  * @returns {A[]} in the order of the match
  */
 export function fillFromNames(actions) {
-  const score = { home: 0, away: 0 };
+  let score = { home: 0, away: 0 };
   return inOrder(actions).map((action) => {
     const named = readScore(action.label);
     const side = !named ? null
@@ -61,7 +124,7 @@ export function fillFromNames(actions) {
     const filled = { ...action };
     if (side && !action.kind) filled.kind = 'goal';
     if (side && filled.kind === 'goal' && !action.team) filled.team = side;
-    if (filled.kind === 'goal' && filled.team && !goalType(filled.type).missed) score[filled.team] += 1;
+    score = scoreAfter(score, filled);
     return filled;
   });
 }
@@ -90,6 +153,89 @@ function clubOf(name, clubs) {
   return { entries: same, best: same.find((club) => club.icon) ?? same[0] ?? null };
 }
 
+/** A match with its clubs filled in from the list, and no cards yet. `known`: which sides are in the list. */
+function matchOf(home, away, library) {
+  const clubs = { home: clubOf(home, library.clubs), away: clubOf(away, library.clubs) };
+  // The competition only when there is no doubt: two clubs of one league may also meet in Europe.
+  const shared = library.leagues.filter((league) => ['home', 'away'].every((side) => clubs[side].entries.some((club) => club.league === league.id)));
+  return {
+    known: { home: Boolean(clubs.home.best), away: Boolean(clubs.away.best) },
+    match: {
+      home, away, competition: shared.length === 1 ? shared[0].name : '', date: '',
+      colours: { home: clubs.home.best?.colour ?? COLOURS.home, away: clubs.away.best?.colour ?? COLOURS.away },
+      short: { home: '', away: '' },
+      icons: { home: clubs.home.best?.icon ?? '', away: clubs.away.best?.icon ?? '' },
+      cards: [],
+    },
+  };
+}
+
+/** What to call an action of a plan in a message: "Goal 67:20". */
+const called = (one) => `${actionName(one)}${one.time ? ` ${one.time}` : ' with no match time'}`;
+const hasCard = (one) => CARD_KINDS.includes(one.kind);
+/** The full-time card's id in a match made from a plan: the card is there whether or not the owner entered full time. */
+export const FULL_TIME_CARD = 'fulltime';
+
+/** Why no cards can be made of a plan's actions, in words for the owner, or ''. */
+export function cardsProblem(actions) {
+  if (!actions.some((one) => hasCard(one) || one.kind === 'fulltime')) return 'Nothing entered here has a card yet.';
+  const noTeam = actions.filter((one) => needsTeam(one.kind) && !one.team);
+  return noTeam.length > 0 ? `Choose the team first: ${noTeam.map(called).join(', ')}.` : '';
+}
+
+/** What is still empty on those cards. They can be made all the same. */
+export function cardsGaps(actions) {
+  const noTime = actions.filter((one) => hasCard(one) && !one.time);
+  const noName = actions.filter((one) => needsTeam(one.kind) && !one.note.trim());
+  return [
+    noTime.length > 0 && `No minute on the card: ${noTime.map(actionName).join(', ')}.`,
+    noName.length > 0 && `No player on the card: ${noName.map(called).join(', ')}.`,
+    actions.some((one) => one.kind === 'other') && '“Other” has no card.',
+  ].filter(Boolean);
+}
+
+/**
+ * A planned match's actions as a match with its cards, full time included (asked for on 2026-12-31).
+ * A card has its action's id, so when it is made again a compilation's timeline still finds its cards.
+ *
+ * @param {object} given
+ * @param {string} given.home
+ * @param {string} given.away
+ * @param {object[]} given.actions   as the plan keeps them (src/matchDay/plans.js)
+ * @param {object} [given.library]   as for `draftOf`
+ * @param {import('../cards/match.js').Match | null} [given.before]   the match made from this plan before: its
+ *   cards are replaced, and what was set for its teams on the Cards page stays
+ */
+export function matchFromActions({ home, away, actions, library = { leagues: [], clubs: [] }, before = null }) {
+  const problem = cardsProblem(actions);
+  if (problem) throw new Error(problem);
+  const { match } = matchOf(home, away, library);
+  if (before) {
+    Object.assign(match, { home: before.home, away: before.away, competition: before.competition || match.competition, date: before.date, short: before.short });
+    for (const side of /** @type {const} */ (['home', 'away'])) {
+      // A logo put into the clubs list since fills in a side that had none.
+      if (match.icons[side] && !before.icons[side]) continue;
+      match.colours[side] = before.colours[side];
+      match.icons[side] = before.icons[side];
+    }
+  }
+  let score = { home: 0, away: 0 };
+  for (const { one, half } of placed(actions)) {
+    score = scoreAfter(score, one);
+    if (hasCard(one)) match.cards.push(cardOf({ ...one, who: one.note }, { id: one.id, ...(half ? minuteOf(one.time, half) : {}), score }));
+  }
+  const said = actions.findLast((one) => one.kind === 'fulltime');
+  match.cards.push(fullTimeCard(FULL_TIME_CARD, said, fullTimeOf(match.cards)));
+  return match;
+}
+
+/** The full-time card: as the owner said it, else as counted. */
+function fullTimeCard(id, said, counted) {
+  const score = said?.score ?? counted.score;
+  const scorers = said?.scorers ?? counted.scorers;
+  return { id, type: 'fulltime', homeScore: score.home, awayScore: score.away, homeScorers: scorers.home, awayScorers: scorers.away };
+}
+
 /**
  * Why no draft can be made of these actions, in words for the owner, or ''.
  *
@@ -113,38 +259,31 @@ export function draftProblem({ home, away, actions }) {
  * @param {object} given
  * @param {string} given.home
  * @param {string} given.away
- * @param {Array<{ name: string, kind: string, team: 'home' | 'away' | null, who?: string, type?: string, time: string, seconds: number, half: 'first' | 'second', label?: string,
+ * @param {Array<{ name: string, kind: string, team: 'home' | 'away' | null, who?: string, type?: string, assist?: string, showScore?: boolean, score?: { home: number, away: number }, time: string, seconds: number, half: 'first' | 'second', label?: string,
  *   clips: { file: string, source: string | null, credit: string }[], missing: string[] }>} given.actions
  *   `name`: what to call it in a message; `who`: the scorer, the player or what VAR decided;
- *   `type`: the kind of goal or of red card, as on the Cards page;
+ *   `type`: the kind of goal or of red card, as on the Cards page; `assist`, `showScore` and `score` (else
+ *   the goals are counted) are the rest of its card;
  *   `clips`: the videos made from its marks; `missing`: the streamers with no clip of it
+ * @param {{ score?: { home: number, away: number }, scorers?: { home: string[], away: string[] } } | null} [given.fullTime]   what the owner said of the full-time card
  * @param {{ club: string, streamers: string[] }[]} [given.teams]
  * @param {{ id: string, clubs?: string[] }[]} [given.sources]
  * @param {{ leagues: { id: string, name: string }[], clubs: { name: string, league: string, colour: string, icon: string }[] }} [given.library]
  */
-export function draftOf({ home: typedHome, away: typedAway, actions, teams = [], sources = [], library = { leagues: [], clubs: [] } }) {
+export function draftOf({ home: typedHome, away: typedAway, actions, fullTime = null, teams = [], sources = [], library = { leagues: [], clubs: [] } }) {
   const [home, away] = [typedHome.trim(), typedAway.trim()];
   const problem = draftProblem({ home, away, actions });
   if (problem) throw new Error(problem);
   const notes = [];
-  const clubs = { home: clubOf(home, library.clubs), away: clubOf(away, library.clubs) };
-  // The competition only when there is no doubt: two clubs of one league may also meet in Europe.
-  const shared = library.leagues.filter((league) => ['home', 'away'].every((side) => clubs[side].entries.some((club) => club.league === league.id)));
-  const match = {
-    home, away, competition: shared.length === 1 ? shared[0].name : '', date: '',
-    colours: { home: clubs.home.best?.colour ?? COLOURS.home, away: clubs.away.best?.colour ?? COLOURS.away },
-    short: { home: '', away: '' },
-    icons: { home: clubs.home.best?.icon ?? '', away: clubs.away.best?.icon ?? '' },
-    cards: [],
-  };
+  const { match, known } = matchOf(home, away, library);
   for (const side of /** @type {const} */ (['home', 'away'])) {
-    if (!clubs[side].best) notes.push(`${match[side]} is not in your clubs list: choose its colour and logo on the Cards page.`);
+    if (!known[side]) notes.push(`${match[side]} is not in your clubs list: choose its colour and logo on the Cards page.`);
     else if (!match.icons[side]) notes.push(`${match[side]} has no logo in your clubs list.`);
   }
   if (!match.competition) notes.push('The competition is empty.');
 
   const items = [];
-  const score = { home: 0, away: 0 };
+  let score = { home: 0, away: 0 };
   let made = 0;
   const id = (kind) => `${kind}${++made}`;
   const nameless = [];
@@ -153,22 +292,14 @@ export function draftOf({ home: typedHome, away: typedAway, actions, teams = [],
       if (action.clips.length > 0) notes.push(`${action.name}: there is no card for “Other”, so its ${action.clips.length} ${action.clips.length === 1 ? 'clip is' : 'clips are'} left out.`);
       continue;
     }
-    const who = (action.who ?? '').trim();
-    const type = goalType(action.type);
-    if (action.kind === 'goal' && !type.missed) score[action.team] += 1;
-    const said = action.kind === 'goal' ? readScore(action.label) : null;
-    if (said && !type.missed && (said.home !== score.home || said.away !== score.away)) {
+    score = scoreAfter(score, action);
+    const said = action.kind === 'goal' && goalCounts(action.type) ? readScore(action.label) : null;
+    if (said && (said.home !== score.home || said.away !== score.away)) {
       notes.push(`${action.name}: its clips are named ${said.home}–${said.away}, and the goals here make it ${score.home}–${score.away}. Is a goal missing, or on the wrong side?`);
     }
-    const base = { id: id('c'), type: action.kind, ...minuteOf(action.time, action.half), homeScore: score.home, awayScore: score.away };
-    const card = {
-      goal: () => ({ ...base, team: action.team, scorer: who, assist: '', goalType: type.id }),
-      red: () => ({ ...base, team: action.team, player: who, redType: redType(action.type).id, showScore: false }),
-      penalty: () => ({ ...base, team: action.team, player: who }),
-      var: () => ({ ...base, decision: who }),
-    }[action.kind]();
+    const card = cardOf(action, { id: id('c'), ...minuteOf(action.time, action.half), score });
     match.cards.push(card);
-    if (!who) nameless.push(action.name);
+    if (!(action.who ?? '').trim()) nameless.push(action.name);
     items.push(cardItem(id('i'), card.id));
     for (const clip of streamersInOrder(action.clips, action.team, { home, away, teams, sources })) {
       items.push({ id: id('i'), kind: 'video', library: 'in', name: clip.file, credit: clip.credit });
@@ -179,10 +310,11 @@ export function draftOf({ home: typedHome, away: typedAway, actions, teams = [],
   }
   if (nameless.length > 0) notes.push(`No name on the card at ${nameless.join(', ')}.`);
 
-  // A goal with no scorer is left out of the full-time card's lines, which would say "Unknown".
-  const named = scorersFromGoals({ cards: match.cards.filter((card) => card.type !== 'goal' || card.scorer) });
-  const end = goalsScore(match) ?? { home: 0, away: 0 };
-  const last = { id: id('c'), type: 'fulltime', homeScore: end.home, awayScore: end.away, homeScorers: named.homeScorers.slice(0, 12), awayScorers: named.awayScorers.slice(0, 12) };
+  const last = fullTimeCard(id('c'), fullTime, fullTimeOf(match.cards));
+  const end = { home: last.homeScore, away: last.awayScore };
+  if (end.home !== score.home || end.away !== score.away) {
+    notes.push(`The full-time card says ${end.home}–${end.away}, and the last action leaves the match at ${score.home}–${score.away}. Is that right?`);
+  }
   match.cards.push(last);
   items.push(cardItem(id('i'), last.id));
   if (items.length > MAX_ITEMS) throw new Error(`This makes ${items.length} cards and clips, and a compilation holds ${MAX_ITEMS}.`);

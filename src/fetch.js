@@ -521,7 +521,9 @@ export function subscribersInPage(text) {
  */
 export function ytDlp() {
   const root = fileURLToPath(new URL('..', import.meta.url));
-  const python = process.env.CLIPPER_PYTHON ?? path.join(root, '.venv', 'bin', 'python');
+  // The downloader can have a Python of its own: since December 2026 yt-dlp and its puzzle solver
+  // need 3.11, and Ubuntu 22.04's own, which the captions are installed for, is 3.10.
+  const python = process.env.CLIPPER_DOWNLOADER_PYTHON || (process.env.CLIPPER_PYTHON ?? path.join(root, '.venv', 'bin', 'python'));
   const cookies = youtubeCookiesFile(root);
   // `signedIn: false` for the questions asked about every channel again and again (the live
   // check, pictures and subscriber counts): asked for on 2026-11-23, so the account in the

@@ -2,12 +2,13 @@
 // Make the still cards shown between reaction clips: goal, red card, VAR reaction, full time.
 // The preview and the exported PNG come from the same template functions
 // (src/cards/templates.js), so they always match.
-import { computed, onMounted, ref } from 'vue';
-import { CARD_SIZES, GOAL_TYPES, goalsScore, goalType, minuteLabel, RED_TYPES, scorersFromGoals } from '../../../src/cards/config.js';
+import { computed, onMounted, ref, watch } from 'vue';
+import { CARD_SIZES, GOAL_TYPES, goalCounts, goalsScore, goalType, minuteLabel, RED_TYPES, scorersFromGoals } from '../../../src/cards/config.js';
 import { MAX_SCORERS, renderCard } from '../../../src/cards/templates.js';
 import { api } from '../api.js';
 import { cardPng, download, iconFromFile, loadCardFont, saveCardPictures } from '../cardPng.js';
 import { drafts } from '../drafts.js';
+import { drawnCards } from '../plannedCards.js';
 import ClubLibrary from '../components/ClubLibrary.vue';
 import Icon from '../components/Icon.vue';
 import TrashButton from '../components/TrashButton.vue';
@@ -67,6 +68,14 @@ function open(saved) {
   waitingNote.value = '';
   confirming.value = '';
 }
+// A match made on the Match day page, or made again there, is shown as it is now.
+watch(() => drawnCards.at, async () => {
+  await load();
+  const fresh = matches.value.find((one) => one.id === drawnCards.match);
+  if (!fresh || match.value?.id !== fresh.id) return;
+  if (unsaved.value) waitingNote.value = 'This match was made again on the Match day page. Saving here puts your version back; “Discard changes” shows the new one.';
+  else open(fresh);
+});
 function resume(key) {
   drafts.cards.resume(key);
   showFirstCard();
@@ -180,7 +189,7 @@ function fillFromGoals() {
 }
 
 function label(c) {
-  if (c.type === 'goal' && goalType(c.goalType).missed) return `${minuteLabel(c.minute, c.added)} ${c.scorer || ''} (penalty missed)`.replace(/\s+/g, ' ').trim();
+  if (c.type === 'goal' && !goalCounts(c.goalType)) return `${minuteLabel(c.minute, c.added)} ${c.scorer || ''} (${goalType(c.goalType).label.toLowerCase()})`.replace(/\s+/g, ' ').trim();
   if (c.type === 'goal') return `${minuteLabel(c.minute, c.added)} ${c.scorer || 'Goal'}`.trim();
   if (c.type === 'red') return `${minuteLabel(c.minute, c.added)} ${c.player || 'Red card'}`.trim();
   if (c.type === 'var') return `${minuteLabel(c.minute, c.added)} VAR ${c.decision || ''}`.replace(/\s+/g, ' ').trim();
@@ -378,7 +387,7 @@ async function exportPng(name) {
         <template v-if="card.type === 'goal'">
           <div class="row">
             <div>
-              <label for="team">{{ goalType(card.goalType).missed ? 'Team that missed' : 'Scoring team' }}</label>
+              <label for="team">{{ goalType(card.goalType).missed ? 'Team that missed' : goalCounts(card.goalType) ? 'Scoring team' : 'Team' }}</label>
               <select id="team" v-model="card.team">
                 <option value="home">{{ match.home || 'Home' }}</option>
                 <option value="away">{{ match.away || 'Away' }}</option>
@@ -396,8 +405,8 @@ async function exportPng(name) {
             <div v-if="goalType(card.goalType).assist"><label for="assist">Assist (optional)</label><input id="assist" v-model="card.assist" type="text" /></div>
             <div class="narrow"><label for="minute">Minute</label><input id="minute" v-model="minute" type="number" min="0" /></div>
             <div class="narrow"><label for="added">Added time (optional)</label><input id="added" v-model="added" type="number" min="0" /></div>
-            <div class="narrow"><label for="home-score">{{ match.home || 'Home' }} {{ goalType(card.goalType).missed ? 'score' : 'score after' }}</label><input id="home-score" v-model.number="card.homeScore" type="number" min="0" /></div>
-            <div class="narrow"><label for="away-score">{{ match.away || 'Away' }} {{ goalType(card.goalType).missed ? 'score' : 'score after' }}</label><input id="away-score" v-model.number="card.awayScore" type="number" min="0" /></div>
+            <div class="narrow"><label for="home-score">{{ match.home || 'Home' }} {{ goalCounts(card.goalType) ? 'score after' : 'score' }}</label><input id="home-score" v-model.number="card.homeScore" type="number" min="0" /></div>
+            <div class="narrow"><label for="away-score">{{ match.away || 'Away' }} {{ goalCounts(card.goalType) ? 'score after' : 'score' }}</label><input id="away-score" v-model.number="card.awayScore" type="number" min="0" /></div>
           </div>
         </template>
 

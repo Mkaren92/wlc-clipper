@@ -1,33 +1,42 @@
-# Handoff: for the Claude Code session on another computer
+# Handoff: where the work stands, for the next Claude Code session
 
-Written on 2026-12-30 on the work PC, for the session on the home notebook (or the home PC) that goes on from here. That session does not have the conversation or the notes this was written from. Read `CLAUDE.md` first: its rules hold everywhere. This file adds where the work stands and how the owner likes to work. **When it no longer describes the present, bring it up to date or delete it.**
+Written on 2026-12-30, brought up to date on 2026-12-31 on the Windows 11 notebook. Read `CLAUDE.md` first: its rules hold everywhere. This file adds where the work stands and how the owner likes to work. **When it no longer describes the present, bring it up to date or delete it.**
 
 ## Where the work stands
 
 The goal is a match day with little work by hand. The plan and its six steps are under "Next" in `docs/roadmap.md`; the reasons are in `docs/decisions.md`.
 
-| Step | State on 2026-12-30 |
+| Step | State on 2026-12-31 |
 |---|---|
-| 1. Teams page | Built |
-| 2. Match day page: finds and records a planned match's streams | Built, not yet used on a real match |
-| 3. The page on the phone, through ngrok | Built, public by the owner's choice. A demo was opened on the owner's phone. Off until `CLIPPER_PHONE=on` |
-| The notebook that stays on | Guide written (`docs/always-on.md`), Windows steps never run |
-| 5, first half. "Make the draft video" from marked clips | Built, tried only with made-up clips |
-| **4. Finding each streamer's reaction by itself** | **Next. Discuss with the owner before building** |
+| 1. Teams page | Built, in use |
+| 2. Match day page: finds and records a planned match's streams | Used on 2026-12-30 for two real matches at once, 16 streams. One stream came out in 8 files; why was not looked into |
+| 3. The page on the phone, through ngrok | In use. The owner found its form for actions too small, and it was made larger (below) |
+| 5, first half. "Make the draft video" from marked clips | Built. A video of one of the two matches was made and uploaded |
+| The Windows 11 notebook | In use, with sync connected. `docs/always-on.md` has not been run |
+| **4. Finding each streamer's reaction by itself** | **Being measured since 2026-12-31, at the owner's word ("move to big one"). Nothing is built** |
 | 5, second half, and 6. No button; review on the phone, upload, delete recordings | After 4 |
 
-## First, on the notebook
+## Built on 2026-12-31
 
-1. If the tool is not installed: `docs/install-windows.md`, then sync on the "My data" page (`docs/home-pc.md`), then `docs/always-on.md` with its test. **None of the Windows steps has been run by anyone.** Correct the guides from what really happens there, and note which steps have now been run.
-2. Find out what this computer has: free disk, an NVIDIA card or not, memory. Three matches at once need about 60 GB and up to 24 recordings.
-3. It is not on all the time: at weekends yes, on other days maybe not. A match is recorded only if it is on, signed in and running.
+Committed and pushed the same day, together with some changes from the day before (the notebook's install guide, `CLIPPER_DOWNLOADER_PYTHON` in `src/fetch.js`, two matches at once sorted into their own forms). The owner chose not to wait for a try on a real match.
+
+1. **The phone's form has everything a card has**: assist, scores, kind of goal or red card, full time with scorers. What is left empty is counted from the goals and shown in grey (`standingsOf`).
+2. **"Goal disallowed"** is a kind of goal, on the Cards page and the phone. It counts for nothing (`goalCounts` in `src/cards/config.js`) and is silent on "Automatic". It had a button of its own for a few minutes; the owner wanted only the option in the list.
+3. **"Make the cards"** on the Match day page and the phone (`src/matchDay/cards.js`, `web/src/plannedCards.js`): the actions become one match on the Cards page, full time included. Making it again replaces that match and no other (the plan remembers which: `cards`), keeping what was set for the teams. The phone never gets the logos, so an open dashboard page draws the pictures.
+4. **Ticks on the recordings list** of the Download page, to delete several with one question.
+5. **Built, tested and switched off: planned matches going into the first empty of matches 1 to 3 by themselves** when their recording starts (`attachPlans` in `web/src/marksDraft.js`, `watchPlanned` in `web/src/matches.js`). The owner asked for it, then wondered about choosing by hand on the phone, and has not decided. To switch it on: call `watchPlanned()` and `stopWatchingPlanned()` in `web/src/App.vue` beside the other watchers, and say so in the hint beside the matches' switch on the Download page. Ask first.
+
+**What was checked:** all the tests, and each page by hand in a browser on a copy with folders of its own, the last one with the owner's clubs and logos. **Not checked:** a real phone, a whole real match, and those cards in a finished video. Ask how "Make the cards" went after the owner's next match.
+
+## The notebook
+
+About 920 GB free, 64 GB of memory (Ubuntu gets 31), 20 processor threads, an NVIDIA RTX A500 with 4 GB. Clips are made on the card. Whether captions fit in its 4 GB is not known: the speech model has not been downloaded there. The copy that runs is the one in Ubuntu's home folder (`~/wlc-clipper`). It is not on all the time, and a match is recorded only while it is on, signed in and running. **Still to ask:** is it the one that is to stay on (`docs/always-on.md`)?
 
 ## Then, step 4
 
-On the evening of 2026-12-30 the owner planned to record a match by hand with several streamers, mark its goals, and keep the recordings. Recordings and marks do not sync: the work has to happen on the computer that has them. The marks are in that computer's browser; each clip also carries its mark inside the file (`goalTag` in `src/marks/sums.js`).
+The owner kept one match of 2026-12-30 for this, on the notebook: 8 recordings of about two hours, each in one piece (25 GB), and 24 clips, the same three moments (1:41, 24:30 and 66:31 on the match clock) marked in all 8. Each clip carries its mark inside the file (`goalTag` in `src/marks/sums.js`); where each mark is in its recording is only in that computer's browser, in the match's form on the Download page. The owner was asked to delete none of it, and not to clear that form, until this is measured. Recordings and marks do not sync.
 
-- **Ask first:** how did it go, which computer has the recordings, and how did the draft video look on real clips?
-- **Then measure, before building anything.** The idea is to compare how loud all the streams are at the same time of day: a goal makes them all loud together, and one streamer's own shout does not. It is an idea and nothing more. The owner's marks are the right answers to compare with. Count what it misses and what it finds where nothing happened, and show the owner the numbers.
+- **Measure before building anything.** The idea is to compare how loud all the streams are at the same time of day: a goal makes them all loud together, and one streamer's own shout does not. It is an idea and nothing more. The owner's marks are the right answers to compare with. Count what it misses and what it finds where nothing happened, and show the owner the numbers. One match and three moments are enough for a first look and no more: try it on another match before anyone relies on it.
 - **What failed before**, so it is not tried again as if new: reading the match timer off the picture, and guessing from one streamer's shout (wrong on about half the clips). Both are in `docs/decisions.md`.
 - The owner gives each action's kind and time by hand, from the phone or the PC. The search is only for the moment in each stream near it. Every recorded streamer is shown for every action.
 - `draftOf` in `src/compilation/draft.js` takes a plain list of actions with clips, so found reactions can go into it as marked ones do.
@@ -46,6 +55,9 @@ On the evening of 2026-12-30 the owner planned to record a match by hand with se
 - Is stopping two minutes after "The match has ended" right?
 - Should planned matches and their actions sync between computers? They do not now.
 - Recordings deleted after the upload: only once YouTube has finished processing the video? (Claude's proposal.)
+- Planned matches into matches 1 to 3 by themselves, or chosen by hand on the phone? (Built and off, above.)
+- Should "Make the draft video" use the match made with "Make the cards"? It makes a second match with the same cards now.
+- Should a goal cancelled by VAR stop counting? Choosing "Goal disallowed" as its kind does that now.
 - Three choices in the draft video, told to the owner: 21:08 on the clock is written 22', clips of "Other" are left out, and the competition stays empty when two clubs share more than one league.
 
 ## How the owner likes to work
@@ -54,6 +66,8 @@ On the evening of 2026-12-30 the owner planned to record a match by hand with se
 - **No long silences.** Say when something is a big job, give a line at each step, and stop and ask when something goes wrong.
 - **Never lose what they typed or marked.** It happened once, with half an hour of work. Save at once, and never say "reload" without saying what would be lost.
 - During a change only the tests that cover it; all of them once, before a push. The two halves side by side take about three minutes: `npx vitest run --shard=1/2 --maxWorkers=4` and `--shard=2/2`.
+- They try things on a real match themselves. Say plainly what was not tried, and what to look at.
+- Say what you are about to do before using their own browser. Ask in plain text, not in a dialog with choices.
 - Commit and push only when they say so. Ask before installing or downloading.
 - They are a JavaScript developer and read the code.
 - "Pull and learn" means: check that nothing is uncommitted, `git pull --ff-only`, `npm install` if the packages changed, read what changed in the docs, and tell them shortly what is new, what is not verified and what waits for them.

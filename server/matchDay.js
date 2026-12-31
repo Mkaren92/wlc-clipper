@@ -1,5 +1,6 @@
 // The planned matches (src/matchDay/): plan one, choose its streams, say when it has ended. Every
 // request changes one thing and answers with all of them as they stand.
+import { makeCards } from '../src/matchDay/cards.js';
 import { MATCH_DAY_MAX } from '../src/matchDay/choose.js';
 import { addPlan, changePlan, putAction, readPlans, removeAction, removePlan, streamIdOf } from '../src/matchDay/plans.js';
 import { readSources, siteOf } from '../src/sources.js';
@@ -73,6 +74,9 @@ export function addMatchDayRoutes(app, { matchDay, dataDir, clubs, teams = () =>
   // sent again after a lost answer is not a second one.
   app.put('/api/match-day/:id/actions/:action', (req, res) => answer(res, (async () => putAction(dataDir, req.params.id, req.params.action, req.body ?? {}))(), { act: false }));
   app.delete('/api/match-day/:id/actions/:action', (req, res) => answer(res, removeAction(dataDir, req.params.id, req.params.action), { act: false }));
+
+  // The actions as cards on the Cards page: the match made from this plan before, and no other, is replaced.
+  app.post('/api/match-day/:id/cards', (req, res) => answer(res, makeCards(dataDir, req.params.id), { act: false }));
 
   // The names the page offers: a few kilobytes, where the lists themselves hold every logo.
   app.get('/api/match-day/names', async (req, res) => {

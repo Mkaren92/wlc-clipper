@@ -2,6 +2,7 @@
 import express from 'express';
 import { readLibrary, removeClub, removeLeague, saveClub, saveLeague } from '../src/cards/clubs.js';
 import { cardPngPath, deleteMatch, isCardSize, isId, listMatches, newMatchId, readMatch, saveCardPng, saveMatch } from '../src/cards/match.js';
+import { cardsDrawn, undrawnMatches } from '../src/matchDay/cards.js';
 import { HttpError } from './http.js';
 
 /**
@@ -45,6 +46,13 @@ export function addCardRoutes(app, { dataDir }) {
   // --- Matches -----------------------------------------------------------------
 
   app.get('/api/matches', async (req, res) => res.json(await listMatches(dataDir)));
+
+  // Made on the Match day page, mostly from the phone: the dashboard's page draws their pictures.
+  app.get('/api/matches/undrawn', async (req, res) => res.json(await undrawnMatches(dataDir)));
+  app.put('/api/matches/:id/drawn', async (req, res) => {
+    await cardsDrawn(dataDir, req.params.id, req.body?.at).catch(asHttp);
+    res.json({ ok: true });
+  });
 
   // A new match gets its id from the team names.
   app.post('/api/matches', async (req, res) => {
