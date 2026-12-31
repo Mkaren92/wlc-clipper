@@ -227,6 +227,7 @@ function openJob(job) {
   }
   if (job.kind === 'titles') return go('compilations');
   if (job.kind === 'upload') return go('upload');
+  if (job.kind === 'match-video') return go('match-day');
   if (job.kind === 'pictures' || job.kind === 'channel') return go('sources');
   if (job.kind === 'fetch') return openVideo(job.result.name);
   if (job.kind === 'mark-clip') return openVideo(job.result.name);

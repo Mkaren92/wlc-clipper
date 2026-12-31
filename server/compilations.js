@@ -16,6 +16,27 @@ import { creditPictures } from '../src/pictures.js';
 import { creditLinks, readSources } from '../src/sources.js';
 import { HttpError } from './http.js';
 
+const readText = (file) => readFile(file, 'utf8').catch(() => null);
+
+async function readMade(dir) {
+  try {
+    const made = JSON.parse(await readFile(path.join(dir, 'made.json'), 'utf8'));
+    // The timeline it was made from is read as timelines are read today, so a field added since
+    // (a card's goal video, 2026-12-09) does not make every older video look out of date.
+    return Array.isArray(made?.items) && Array.isArray(made?.from) ? { ...made, from: itemsAsRead(made.from) } : null;
+  } catch {
+    return null; // a video made before this was kept: its chapters come back with the next Generate
+  }
+}
+
+/** description.txt follows the owner's own text: it is written again when a made compilation is saved. */
+export async function refreshDescription(dataDir, timeline) {
+  const dir = compilationDir(dataDir, timeline.id);
+  const made = await readMade(dir);
+  if (!made) return;
+  await writeFile(path.join(dir, 'description.txt'), buildDescription(made.items, creditLinks(await readSources(dataDir)), timeline.post));
+}
+
 /**
  * @param {import('express').Express} app
  * @param {object} options
@@ -31,8 +52,6 @@ export function addCompilationRoutes(app, { dataDir, inDir, soundsDir, jobs, res
   const asHttp = (error) => {
     throw new HttpError(/^No such/.test(error.message) ? 404 : 400, error.message);
   };
-  const readText = (file) => readFile(file, 'utf8').catch(() => null);
-
   /** A timeline with what was last generated from it, if anything. */
   async function withResult(timeline) {
     const dir = compilationDir(dataDir, timeline.id);
@@ -49,28 +68,9 @@ export function addCompilationRoutes(app, { dataDir, inDir, soundsDir, jobs, res
     };
   }
 
-  const readMade = async (dir) => {
-    try {
-      const made = JSON.parse(await readFile(path.join(dir, 'made.json'), 'utf8'));
-      // The timeline it was made from is read as timelines are read today, so a field added since
-      // (a card's goal video, 2026-12-09) does not make every older video look out of date.
-      return Array.isArray(made?.items) && Array.isArray(made?.from) ? { ...made, from: itemsAsRead(made.from) } : null;
-    } catch {
-      return null; // a video made before this was kept: its chapters come back with the next Generate
-    }
-  };
-
   // The page gets `final`, `description` and `made` with a timeline and sends the whole
   // thing back when saving; those three are not part of what is stored.
   const timelineFrom = ({ final: _final, description: _description, made: _made, ...timeline } = {}) => timeline;
-
-  /** description.txt follows the owner's own text: it is written again when a made compilation is saved. */
-  async function refreshDescription(timeline) {
-    const dir = compilationDir(dataDir, timeline.id);
-    const made = await readMade(dir);
-    if (!made) return;
-    await writeFile(path.join(dir, 'description.txt'), buildDescription(made.items, creditLinks(await readSources(dataDir)), timeline.post));
-  }
 
   app.get('/api/compilations', async (req, res) => {
     res.json(await Promise.all((await listCompilations(dataDir)).map(withResult)));
@@ -89,7 +89,7 @@ export function addCompilationRoutes(app, { dataDir, inDir, soundsDir, jobs, res
   app.put('/api/compilations/:id', async (req, res) => {
     await readTimeline(dataDir, req.params.id).catch(asHttp);
     const saved = await saveTimeline(dataDir, { ...timelineFrom(req.body), id: req.params.id }).catch(asHttp);
-    await refreshDescription(saved);
+    await refreshDescription(dataDir, saved);
     res.json(await withResult(saved));
   });
 

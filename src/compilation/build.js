@@ -5,7 +5,7 @@
 // the others. Segments that match like that can be joined end to end without
 // encoding anything again, which is fast and loses no quality.
 import { createHash } from 'node:crypto';
-import { access, mkdir, readFile, readdir, rename, rm, stat, statfs, symlink, writeFile } from 'node:fs/promises';
+import { access, link, mkdir, readFile, readdir, rename, rm, stat, statfs, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CARD_SIZES, LOGO_SWING, soundKindOf } from '../cards/config.js';
@@ -55,6 +55,23 @@ const besideLoudness = (mode) => `${STEREO},loudnorm=I=${BESIDE_LEVEL[mode]}:TP=
 const JOIN = ['-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy', '-af', 'aresample=async=1:min_hard_comp=0.001', ...AUDIO, '-movflags', '+faststart'];
 // Rough room a second of finished video needs, for the free-space check.
 const BYTES_PER_SECOND = 2_500_000;
+
+/**
+ * Lend one compilation the segments another one has made, as links to the same files: where both show
+ * the same clip it is then not made again. Those it has no use for go when it is built. One that cannot
+ * be lent is only made again.
+ *
+ * @param {string} dataDir
+ * @param {string} from   a compilation's id
+ * @param {string} to
+ */
+export async function lendSegments(dataDir, from, to) {
+  const [source, target] = [from, to].map((id) => path.join(compilationDir(dataDir, id), 'work'));
+  await mkdir(target, { recursive: true });
+  for (const name of await readdir(source).catch(() => [])) {
+    if (/^seg_\w+\.mp4$/.test(name)) await link(path.join(source, name), path.join(target, name)).catch(() => {});
+  }
+}
 
 /**
  * Render a compilation.

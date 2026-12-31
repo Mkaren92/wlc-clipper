@@ -14,7 +14,7 @@ The goal is a match day with little work by hand. The plan and its six steps are
 | 5, first half. "Make the draft video" from marked clips | Built. A video of one of the two matches was made and uploaded |
 | The Windows 11 notebook | In use, with sync connected. `docs/always-on.md` has not been run |
 | **4. Finding each streamer's reaction by itself** | **Built on 2026-12-31 as "Find the reactions", at the owner's word. Measured on one match only** |
-| 5, second half, and 6. No button; review on the phone, upload, delete recordings | Not begun. The owner says what comes next (below) |
+| **5, second half, and 6. The videos and their upload with only the phone** | **Built on 2026-12-31 as "Make the videos". The owner ran it from their phone the same day and uploaded both videos as private. Deleting recordings: not begun** |
 
 ## Built on 2026-12-31
 
@@ -26,7 +26,15 @@ Committed and pushed the same day, together with some changes from the day befor
 4. **Ticks on the recordings list** of the Download page, to delete several with one question.
 5. **Built, tested and switched off: planned matches going into the first empty of matches 1 to 3 by themselves** when their recording starts (`attachPlans` in `web/src/marksDraft.js`, `watchPlanned` in `web/src/matches.js`). The owner asked for it, then wondered about choosing by hand on the phone, and has not decided. To switch it on: call `watchPlanned()` and `stopWatchingPlanned()` in `web/src/App.vue` beside the other watchers, and say so in the hint beside the matches' switch on the Download page. Ask first.
 
-**What was checked:** all the tests, and each page by hand in a browser on a copy with folders of its own, the last one with the owner's clubs and logos. **Not checked:** a real phone, a whole real match, and those cards in a finished video. Ask how "Make the cards" went after the owner's next match.
+**What was checked:** all the tests, and each page by hand in a browser on a copy with folders of its own, the last one with the owner's clubs and logos. The owner then made cards from their phone, and they were right in two finished videos. **Not checked:** entering actions while a match is on.
+
+## "Make the videos", and what it still needs
+
+One press on the Match day page or the phone (`src/matchDay/video.js`, `server/matchVideos.js`, `web/src/components/MatchVideos.vue`). The rules are in `CLAUDE.md`, the numbers in `docs/decisions.md`, "A match's videos with only the phone".
+
+- **It worked from the owner's phone on 2026-12-31**, sign-in and private uploads included, on the match the clip finder was measured on: 21 of 22 clips right, the wrong one on the list of places to look at. The clips, cards and compilations of that try were deleted at the owner's word.
+- **Ask after the next match**, best one with streamers of both clubs: how many of the listed places were wrong, and which of the two videos was published.
+- Offered for later, if missed: leaving one wrong clip out on the phone.
 
 ## The notebook
 
@@ -39,7 +47,7 @@ The owner kept one match of 2026-12-30 for this, on the notebook: 8 recordings o
 - **It is built** (2026-12-31): the button "Find the reactions" above the table of "Mark goals by hand". The code is `src/marks/find.js`, `react.js`, `loudness.js` and `reactProcess.js`; how it works, the numbers and what they are worth are in `docs/decisions.md`, "Finding each streamer's reaction"; its rules are in `CLAUDE.md`.
 - **Ask how it went after the next match**: how many "Check" cells were right, and whether any sure one was far off. Best a match with streamers of both clubs.
 - **Measuring again**: the scripts are in `~/clipper-measure` on the notebook, outside the project. `check1.mjs` listens to the recordings and compares one run with the marks, `check2.mjs` and then `rules.mjs` run the 115 cases (about a minute), `real.mjs` and then `ends.py` cut the clips into a temporary folder and compare them with the owner's by sound (`ends.py` needs numpy: run it with the project's `.venv/bin/python`). They read where each mark is from `truth.json`, made by `truth.py`. `halftime.mjs` moves each stream at half time; `variants.mjs` and `agree.mjs` compared the ways of handling that, from a copy of the code before it (`react-before-half-time.js`); `words.py` and `said.py` are the try with spoken words.
-- **Keep the 8 recordings and 24 clips** until a second match is marked: they are the only answers to test against.
+- **Keep the 8 recordings and 24 clips** until a second match is marked: they are the only answers to test against. The clips are in `~/clips-marked-by-hand/` on the notebook since 2026-12-31, outside the project, with their checksums; the scripts read them there.
 - **What failed before**, so it is not tried again as if new: listening for words such as "goal", reading the match timer off the picture, and guessing from one streamer's shout (wrong on about half the clips). Both are in `docs/decisions.md`.
 - The owner gives each action's kind and time by hand, from the phone or the PC. The search is only for the moment in each stream near it. Every recorded streamer is shown for every action.
 - `draftOf` in `src/compilation/draft.js` takes a plain list of actions with clips. Found reactions go into it once the owner has checked them.
@@ -48,14 +56,13 @@ The owner kept one match of 2026-12-30 for this, on the notebook: 8 recordings o
 
 - Videos are streamers' reactions only, with no goal video beside them. Actions are goals, red cards, penalties, VAR and others.
 - No paid football data.
-- One look by the owner before anything is uploaded stays, later from the phone.
+- The owner looks before anything is **published**. For a match's two videos that look is in YouTube Studio, after they went up as private; for everything else it stays before the upload.
 - 8 streamers for a match, 24 at once, up to three matches. From 5 minutes before kick-off until the match ends. The length of the video does not matter.
-- The phone page is public, with no sign-in, to keep it simple. Raise a sign-in again only before the phone can upload or delete.
+- The phone page may stay public for entering a match. Making and uploading videos from it need the Google sign-in, which the owner agreed to on 2026-12-31. Deleting from the phone would need it too.
 - One thumbnail, as it is. A second one with faces was built and turned down: do not offer it again.
 
 ## Asked, and not answered yet
 
-- **What comes next is the owner's to say** (their word on 2026-12-31). They noted that a video cannot be published with only the phone. Proposed, not answered: a sign-in for the phone's page first (it is public, and uploading must not be), then checking the found clips on the phone (the marks are kept in the dashboard's browser and would have to move to the server), then making the video from it, then uploading as private.
 - Is stopping two minutes after "The match has ended" right?
 - Should planned matches and their actions sync between computers? They do not now.
 - Recordings deleted after the upload: only once YouTube has finished processing the video? (Claude's proposal.)

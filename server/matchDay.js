@@ -13,14 +13,17 @@ import { HttpError } from './http.js';
  * @param {ReturnType<import('../src/matchDay/desk.js').createMatchDay>} options.matchDay
  * @param {string} options.dataDir
  * @param {() => Promise<string[]>} options.clubs   the names of the teams and the clubs
+ * @param {ReturnType<import('./matchVideos.js').createMatchVideos> | null} [options.videos]   the matches' videos; null where they
+ *   cannot be made or uploaded: on the phone's page while it asks for no sign-in
  */
-export function addMatchDayRoutes(app, { matchDay, dataDir, clubs, teams = () => readTeams(dataDir) }) {
+export function addMatchDayRoutes(app, { matchDay, dataDir, clubs, teams = () => readTeams(dataDir), videos = null }) {
+  const shown = async () => (videos ? videos.withVideos(await matchDay.view()) : { ...await matchDay.view(), videos: null });
   /** Do the change, answer, and act on it at once rather than at the next look at the clock. */
   const answer = async (res, change, { act = true } = {}) => {
     await change.catch((error) => {
-      throw new HttpError(/^No such/.test(error.message) ? 404 : 400, error.message);
+      throw new HttpError(error.status ?? (/^No such/.test(error.message) ? 404 : 400), error.message);
     });
-    res.json(await matchDay.view());
+    res.json(await shown());
     if (act) matchDay.tick().catch(() => {});
   };
   const youtubeSource = async (id) => {
@@ -30,13 +33,14 @@ export function addMatchDayRoutes(app, { matchDay, dataDir, clubs, teams = () =>
     return id;
   };
 
-  app.get('/api/match-day', async (req, res) => res.json(await matchDay.view()));
+  app.get('/api/match-day', async (req, res) => res.json(await shown()));
   // Only planned: `act` is false so that a plan made by mistake for a match that is on can still be corrected.
   app.post('/api/match-day', (req, res) => answer(res, clubs().then((names) => addPlan(dataDir, req.body ?? {}, names)), { act: false }));
 
   app.delete('/api/match-day/:id', async (req, res) => {
     const plan = (await readPlans(dataDir)).find((one) => one.id === req.params.id);
     if (plan && matchDay.isBusy(plan) && plan.recorded.length > 0) throw new HttpError(409, 'This match is being recorded. Say that it has ended first.');
+    if (videos?.isMaking(req.params.id)) throw new HttpError(409, 'The videos of this match are being made. Stop that first.');
     await answer(res, removePlan(dataDir, req.params.id));
   });
 
@@ -88,4 +92,11 @@ export function addMatchDayRoutes(app, { matchDay, dataDir, clubs, teams = () =>
   app.post('/api/match-day/:id/look', (req, res) => answer(res, matchDay.lookNow(req.params.id)));
   app.post('/api/match-day/:id/end', (req, res) => answer(res, matchDay.end(req.params.id)));
   app.post('/api/match-day/:id/resume', (req, res) => answer(res, matchDay.resume(req.params.id)));
+
+  if (!videos) return;
+  // Its videos (server/matchVideos.js). Making and uploading are jobs: these only start or stop them.
+  app.post('/api/match-day/:id/videos', (req, res) => answer(res, videos.make(req.params.id), { act: false }));
+  app.post('/api/match-day/:id/videos/stop', (req, res) => answer(res, videos.stop(req.params.id), { act: false }));
+  app.put('/api/match-day/:id/videos/text', (req, res) => answer(res, videos.setText(req.params.id, req.body), { act: false }));
+  app.post('/api/match-day/:id/videos/upload', (req, res) => answer(res, videos.upload(req.params.id), { act: false }));
 }

@@ -324,7 +324,18 @@ Plan a match and the dashboard records its streams by itself. Give the two teams
 
 **Make the cards**, under the actions, turns them into one match on the [Cards page](#cards), with a full-time card at the end whether you entered full time or not. The teams' colours and logos come from your clubs list. What is still missing is listed (a card with no minute or no player can be made all the same; a goal, red card or penalty with no team cannot), and "Other" has no card. Entered or changed something since? The page says so, and "Make the cards again" replaces that match's cards, with anything you changed in them on the Cards page; what you set there for the teams (colours, logos, short names, competition, date) stays. No other match is touched. The button works from the phone too, but the pictures are drawn by the dashboard in the PC's browser: made while it is closed, they are drawn when it is opened next.
 
-**On your phone:** the Match day page, and only that page, can be opened from your phone through ngrok. It takes one line in `.env`. Whoever has the address can use that page. [docs/phone.md](docs/phone.md) has the steps. An action entered without a connection is kept on the phone and sent when the connection is back.
+**Make the videos**, under the cards, does the rest in one go, for a day when you have only the phone. It needs the match's streams **recorded** on this computer, ended, and at least 5 of them, and each action's time on the match clock. It finds the reactions, cuts the clips, makes the cards if they are not made yet, and makes two new compilations:
+
+- **Full video:** every clip it is sure or almost sure of. **Safe video:** only the sure ones. When all clips are as sure as each other there is one video. With 5 or 6 streams nothing is sure, so there is only the full one.
+- **The almost sure clips can be wrong**, and nobody has looked at them: the page lists where each one is in the full video (3:06, 3:57), so you look at those places. On the one match it was measured on, almost sure clips were right 95% of the time with 8 streams, 90% with 7 and about 80% with 5 or 6.
+- A streamer with no clip is skipped. A goal keeps its card without clips; another card without one is left out. What is missing is listed. A clip you marked by hand before is used as it is.
+- The title, hashtags, tags and description are filled in, with your usual sentences from the compilation you saved last. The two videos get different titles, so you can tell them apart. Title and hashtags can be changed there; the rest on the Compilations page.
+- **Upload both as private** sends them to the channel, category and language chosen last on the [Upload page](#uploading-to-youtube), with their thumbnails. Never as anything but private. Then publish the one you like in YouTube Studio and delete the other there: the tool cannot delete a video on YouTube.
+- "Make the videos again" makes two more; the ones before stay on the Compilations page.
+
+For 8 streams and three moments it took under four minutes on a notebook with 20 threads. The dashboard's page has to be open in the PC's browser meanwhile, since only that can draw the cards and the thumbnails.
+
+**On your phone:** the Match day page, and only that page, can be opened from your phone through ngrok. It takes one line in `.env`. Whoever has the address can use that page, except for the videos: those are there only when the page asks for a Google sign-in. [docs/phone.md](docs/phone.md) has the steps. An action entered without a connection is kept on the phone and sent when the connection is back.
 
 The page can be closed, but the dashboard has to be running and the computer awake. [docs/always-on.md](docs/always-on.md) sets a computer up for that. At most 24 streams are recorded for planned matches at once, the most important team's match first. If the dashboard is started again in the middle of a match, its recordings go on in new files. The page warns when the next day's matches may not fit on the disk. Plans stay on the computer they were made on (`data/match-plans.json`), so that two computers never record the same match. The recordings are ordinary ones: they are on the Download page. To mark its goals, press "Match 1", "2" or "3" on the planned match, which puts its streams into that match of "Mark goals by hand". With two matches at once each keeps to its own, and a streamer recorded for both is in both.
 
@@ -383,7 +394,7 @@ The next section of the Download page is for a match that several of your channe
 - Each action gets its card, in the order of the match, with the score counted from the goals unless you gave one; the full-time card comes last. A goal at 21:08 on the clock is written as 22', as football does; a time typed without seconds is taken as the minute itself.
 - Every streamer's clip goes under its card with their credit. The streamers of the action's team come first (for a goal, the side it counts for), in the order of the Teams page, then the other team's, then the rest.
 - It is a **new** match on the Cards page and a **new** compilation, saved at once; nothing you made before is changed. That holds for the match made with "Make the cards" too: the draft makes its own. "Open it" shows it. Nothing is rendered until you press "Generate the video" there.
-- Clips that "Find the reactions" cut and you have not checked yet are left out; the page says how many.
+- Clips that "Find the reactions" cut and you have not checked yet are left out; the page says how many. ("Make the videos" on the [Match day](#match-day) page is the one that uses clips nobody has checked.)
 - What needs a look is listed: a streamer with no clip of an action, a card with no name, a club with no logo, a score that does not agree with the clips' names. "Other" has no card, so its clips are left out.
 
 If you mark more goals later, make the draft again and delete the older one.
@@ -465,7 +476,7 @@ cp "data/backups/sources/2026-11-20T18-22-45-123Z.json" data/sources.json
 
 ## Uploading to YouTube
 
-The **Upload** page sends a finished clip or a generated compilation to one of your own YouTube channels. It is the one thing the tool posts anywhere, and it happens only when you press Upload for that one video.
+The **Upload** page sends a finished clip or a generated compilation to one of your own YouTube channels. It is the one thing the tool posts anywhere, and it happens only when you press Upload for that one video, or "Upload both as private" for the two videos of a match on the [Match day](#match-day) page.
 
 It needs a Google Cloud project of your own, set up once: [docs/youtube-upload.md](docs/youtube-upload.md) has the steps. Until its two lines are in `.env` (`YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`; the file `.env.example` shows them), the page shows those steps and nothing else.
 

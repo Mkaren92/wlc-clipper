@@ -271,6 +271,8 @@ export function createMatchDay({ dataDir, recordingsDir, recorder, downloader, s
         actions: plan.actions,
         cards: await cardsOf(dataDir, plan),
         streams: plan.recorded.map((one) => watchUrl(one.videoId)),
+        // How many of its streams have a recording on this computer, and how many of those still run.
+        files: ((own) => ({ here: new Set(own.filter((one) => one.bytes > 0).map((one) => one.videoId)).size, running: own.filter(running).length }))(recordings.filter((one) => plan.recorded.some((known) => known.videoId === one.videoId))),
       };
     }));
     return { plans, free, each: BYTES_EACH, max: MATCH_DAY_MAX };

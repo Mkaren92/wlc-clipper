@@ -1,12 +1,12 @@
 # The match day page on your phone
 
-What it gives you: planning a match, choosing its streams, entering goals, cards, penalties, VAR and full time as they happen, making the match's cards from them, and saying that the match has ended. Nothing else of the dashboard can be reached from the phone.
+What it gives you: planning a match, choosing its streams, entering goals, cards, penalties, VAR and full time as they happen, making the match's cards from them, and saying that the match has ended. With a Google sign-in also: making the match's videos and uploading them as private. Nothing else of the dashboard can be reached from the phone.
 
-How it gets there: ngrok gives the page a public web address. The dashboard starts ngrok itself and ends it when it is closed. The phone needs no app, no VPN and no sign-in.
+How it gets there: ngrok gives the page a public web address. The dashboard starts ngrok itself and ends it when it is closed. The phone needs no app and no VPN, and a sign-in only if you turn it on.
 
 **Whoever has the address can use the page**: plan matches, start recordings of your channels, change what was entered, make a match's cards again, end a match. That is your choice of 2026-12-30, to keep it simple. Do not share the address; a Google sign-in can be added at any time (below).
 
-Tried on 2026-12-30 with a demo copy, on your phone over mobile data. Not tried: the Google sign-in, and Windows with WSL.
+Tried on 2026-12-30 with a demo copy, on your phone over mobile data, and on 2026-12-31 with the dashboard in WSL on Windows: the Google sign-in, a match's two videos made from the phone, and both uploaded as private.
 
 ## Once
 
@@ -33,13 +33,27 @@ printf 'CLIPPER_PHONE_HOST=%s\n' 'something.ngrok-free.app' >> .env
 
 Use it on one computer at a time: the one that records.
 
-### A Google sign-in
+### A Google sign-in, which the videos need
 
-With this line only that account gets in. The sign-in lasts a month, or until a week passes without a visit.
+With this line only that account gets in, and the page has "Make the videos" and "Upload both as private". Without it those two are not there, because anyone with the address could use them. The sign-in lasts a month, or until a week passes without a visit.
 
 ```bash
 printf 'CLIPPER_PHONE_LOGIN=%s\n' 'you@gmail.com' >> .env
 ```
+
+1. Put your own account in that line, and start the dashboard again when nothing is being recorded.
+2. Open the page's address on the phone. Google asks for the account; then the page opens as before.
+3. Open the **Upload** page once on the PC and choose the channel, the category and the language. The phone's uploads go by that choice.
+
+## A video with only the phone
+
+1. During the match enter each goal, card and penalty with its **time on the match clock**: the clips are looked for by it.
+2. Press "The match has ended" and wait two minutes, until the recordings have stopped.
+3. Press **Make the videos**. It takes some minutes; the page may be closed meanwhile.
+4. Read the titles, change them if you like, and press **Upload both as private**.
+5. Look at the listed places of the full video in YouTube Studio. Publish one of the two there and delete the other.
+
+At home the notebook has to be on and awake, with the dashboard running **and its page open in the browser**: that page draws the cards and the thumbnails. A page in a tab the browser has put to sleep draws nothing. The surest way is to leave it as the tab on the screen. In Edge you can also add `http://127.0.0.1:4517` under Settings, "System and performance", Performance, "Never put these sites to sleep" (some versions call it "Always keep these sites active"). That comes from Microsoft's page and was not tried here.
 
 **Never point ngrok at port 4517**: that is the whole dashboard.
 

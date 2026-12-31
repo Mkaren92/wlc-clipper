@@ -1162,6 +1162,21 @@ Asked for on 2026-12-31, after two real matches: the phone's form was too small 
 - **The full-time card is there without "Full time"**, since every video ends with one.
 - Checked with the tests that cover each part and by hand on a copy of the dashboard, the last time with the owner's clubs and logos. Not checked: a real phone, a whole real match, and these cards in a finished video. The owner chose to go on without trying it first.
 
+## A match's videos with only the phone
+
+Asked for on 2026-12-31: to publish without the notebook at hand, taking what there is, with the clips marked by the tool. The owner then chose two videos: one with the sure clips and the almost sure ones ("over 75%"), one with only the sure ones, both uploaded, and the choice made in YouTube Studio.
+
+- **Almost sure is one rule, measured on the same match and cases as "sure"** (115 cases, right within 5 s, and its share of all clips): 8 streams 95% and 35%, 7 streams 90% and 38%, 6 streams 80% and 73%, 5 streams 81% and 81%. With 4 streams it was 72%, under what the owner asked for, so there is none. The rule: three of the four ways agree, and the place beats the next one by 1. In a second run of 67 cases it was 59 of 62, 57 of 63, 130 of 142 and 102 of 131.
+- **Where it is weak:** a streamer whose delay changes at half time. Such a stream's own almost sure clip after the break was right in 1 of 10. Asking the half-time look as well did not help (1 of 4) and lost half of the right ones. A time typed 15 s wrong brings it down to 54%.
+- **So the page lists where each almost sure clip is in the video.** It is quicker to look at ten places than at ten minutes.
+- **The safe video is made of the full one's pieces**, by hard links between the two work folders. The names are hashes of what is in them, so nothing else is needed. The second video took 6 s.
+- **A run is one job, and a failed or stopped one takes its compilations away again.** What it cut stays: the next run uses it.
+- **The thumbnail is saved for these two only.** The phone cannot draw it, and nobody may be at the PC when Upload is pressed.
+- **The text tells of what is in the video.** The first try called the safe video "RED CARD FOR ..." though its red card had no clip and was left out.
+- **On the phone only behind the sign-in.** Without one the routes are not there at all, rather than there and refusing.
+- Checked on 2026-12-31 on a copy with the 8 recordings and a stand-in for YouTube, from a page of a phone's width: 3 min 45 s from the press to both videos; 22 of 24 clips in the full one and 12 in the safe one. Compared by sound with the clips the owner had marked, 21 of the 22 were within 3 s; one was 10 s off, and it was on the list of places to look at. Not checked there: a second match, a real phone, the Google sign-in, a real upload, and a run while recordings go on.
+- **The owner's own run the same day, from their phone** behind the Google sign-in, with the same match and recordings: 3 min 24 s to both videos, and both on YouTube as private, with thumbnails, about five and a half minutes after the press. The clips came out as on the copy: 22 of 24, 21 of them within 3 s of the owner's marks, and the same one 10 s off and on the list. The safe video's 12 were all right. For the two missing ones it was not sure enough. Still not checked: a second match, streamers of both clubs, and a run while recordings go on.
+
 ## A goal that was not given
 
 Asked for on 2026-12-31. It is a goal type ("Goal disallowed"), like the missed penalty, and not a kind of card: it has the scorer, the team, the minute and the score.

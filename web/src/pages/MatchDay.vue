@@ -13,6 +13,7 @@ import { send } from '../actions.js';
 import { api } from '../api.js';
 import Icon from '../components/Icon.vue';
 import MatchActions from '../components/MatchActions.vue';
+import MatchVideos from '../components/MatchVideos.vue';
 import TrashButton from '../components/TrashButton.vue';
 import { fileSize } from '../format.js';
 import { addActions, placePlan, plannedForms, urlsIn } from '../marksDraft.js';
@@ -22,7 +23,7 @@ import { loadMatches, matches } from '../matches.js';
 // On the phone (web/src/Phone.vue) the parts that belong to the dashboard's other pages are left out.
 const props = defineProps({ phone: { type: Boolean, default: false } });
 
-const day = ref({ plans: [], free: null, each: 0, max: 24 });
+const day = ref({ plans: [], free: null, each: 0, max: 24, videos: null });
 const sources = ref([]);
 const clubs = ref([]);
 const teams = ref([]);
@@ -187,6 +188,10 @@ function openCards(match) {
   drafts.cards.wanted.value = match.cards.match;
   location.hash = 'cards';
 }
+function openVideo(id) {
+  drafts.compilations.wanted.value = id;
+  location.hash = 'compilations';
+}
 const end = (match) => act(match.id, () => api.endMatch(match.id)).then(() => { ending.value = ''; });
 const remove = (match) => act(match.id, () => api.deletePlan(match.id)).then(() => { confirming.value = ''; });
 </script>
@@ -239,6 +244,7 @@ const remove = (match) => act(match.id, () => api.deletePlan(match.id)).then(() 
 
       <MatchActions v-if="match.phase !== 'planned' || match.actions.length > 0" :match="match" @answer="take" />
       <button v-if="!props.phone && match.cards" class="small open-cards" @click="openCards(match)"><Icon name="card" /> Open them on the Cards page</button>
+      <MatchVideos v-if="match.actions.length > 0 && match.phase !== 'planned'" :match="match" :all="day.videos" :phone="props.phone" @answer="take" @open="openVideo" />
       <template v-if="props.phone" />
       <div v-else-if="toSend(match) && match.streams.length > 0" class="tools">
         <span>Put its {{ toSend(match) }} into “Mark goals by hand”:</span>

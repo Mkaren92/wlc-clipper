@@ -11,7 +11,8 @@ import { matchFromActions } from '../compilation/draft.js';
 import { inTurn } from '../listFile.js';
 import { changePlan, readPlans } from './plans.js';
 
-const markOf = (actions) => createHash('sha256').update(JSON.stringify(actions)).digest('hex').slice(0, 16);
+/** A short mark of a plan's actions: another one says that something was entered or changed since. */
+export const markOf = (actions) => createHash('sha256').update(JSON.stringify(actions)).digest('hex').slice(0, 16);
 
 /** Make a plan's cards, or make them again. One at a time: a button pressed twice must not make two matches. */
 export const makeCards = (dataDir, planId) => inTurn(path.join(dataDir, 'matches'), async () => {

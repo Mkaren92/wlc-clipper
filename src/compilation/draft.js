@@ -171,7 +171,7 @@ function matchOf(home, away, library) {
 }
 
 /** What to call an action of a plan in a message: "Goal 67:20". */
-const called = (one) => `${actionName(one)}${one.time ? ` ${one.time}` : ' with no match time'}`;
+export const called = (one) => `${actionName(one)}${one.time ? ` ${one.time}` : ' with no match time'}`;
 const hasCard = (one) => CARD_KINDS.includes(one.kind);
 /** The full-time card's id in a match made from a plan: the card is there whether or not the owner entered full time. */
 export const FULL_TIME_CARD = 'fulltime';
@@ -227,6 +227,34 @@ export function matchFromActions({ home, away, actions, library = { leagues: [],
   const said = actions.findLast((one) => one.kind === 'fulltime');
   match.cards.push(fullTimeCard(FULL_TIME_CARD, said, fullTimeOf(match.cards)));
   return match;
+}
+
+/**
+ * The timeline of a planned match's video ("Make the videos", asked for on 2026-12-31): the cards of
+ * the match made from its actions, in their order, each with the clips of its action under it. A goal
+ * keeps its card without a clip, and so does full time; another card with nothing after it is left out.
+ *
+ * @param {object} given
+ * @param {{ id: string, cards: object[] }} given.match   as it is saved
+ * @param {string} given.home   the clubs as they are planned, which the Teams page's lists go by
+ * @param {string} given.away
+ * @param {{ action: string, file: string, source: string | null, credit: string }[]} given.clips   `action`: its card's id
+ * @param {{ club: string, streamers: string[] }[]} [given.teams]
+ * @param {{ id: string, clubs?: string[] }[]} [given.sources]
+ */
+export function videoItems({ match, home, away, clips, teams = [], sources = [] }) {
+  const items = [];
+  const id = () => `i${items.length + 1}`;
+  for (const card of match.cards) {
+    const own = clips.filter((clip) => clip.action === card.id);
+    if (own.length === 0 && !['goal', 'fulltime'].includes(card.type)) continue;
+    items.push({ ...cardItem(id(), card.id), matchId: match.id });
+    for (const clip of streamersInOrder(own, card.team ?? null, { home, away, teams, sources })) {
+      items.push({ id: id(), kind: 'video', library: 'in', name: clip.file, credit: clip.credit });
+    }
+  }
+  if (items.length > MAX_ITEMS) throw new Error(`This makes ${items.length} cards and clips, and a compilation holds ${MAX_ITEMS}.`);
+  return items;
 }
 
 /** The full-time card: as the owner said it, else as counted. */

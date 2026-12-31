@@ -70,6 +70,16 @@ const SURE = 3;
 const AGREE = 3;
 export const ENOUGH = 7;
 export const ENOUGH_MARKED = 5;
+/**
+ * An answer that is not sure is almost sure when it is this much better than the next best place and
+ * three of the four ways give it within AGREE seconds. The owner asked for clips that are right in more
+ * than three of four cases (2026-12-31): measured, these were in 95 of 100 with 8 streams, 90 with 7 and
+ * about 80 with 5 or 6, and in 72 with 4, which is why fewer than ENOUGH_ALMOST streams give none. The
+ * second look over half time is not asked for here: asking for it threw away half of the right ones.
+ */
+const ALMOST = 1;
+const ALMOST_WAYS = 3;
+export const ENOUGH_ALMOST = 5;
 
 /** Always the same numbers for the same match, so asking again gives the same answer. */
 function randomFrom(seed) {
@@ -472,6 +482,9 @@ export function findReactions({ streams, actions, marks = [], kickoff = null }) 
     const apart = Math.max(between, Math.abs(again[i][s].place - all[0].place) * STEP);
     const { margin } = all[0];
     // The first way is the one that did best where it was measured; the others say whether it can be believed.
-    return { at: zero + all[0].place * STEP, sure: margin >= SURE && apart <= AGREE && enough[s], margin, apart };
+    const sure = margin >= SURE && apart <= AGREE && enough[s];
+    const alike = all.filter((one) => Math.abs(one.place - all[0].place) * STEP <= AGREE).length;
+    const almost = !sure && margin >= ALMOST && alike >= ALMOST_WAYS && streams.length >= ENOUGH_ALMOST;
+    return { at: zero + all[0].place * STEP, sure, almost, margin, apart };
   }));
 }

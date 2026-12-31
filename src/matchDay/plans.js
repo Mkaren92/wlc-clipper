@@ -53,6 +53,17 @@ const planSchema = z.strictObject({
   // replaces that one. `at`: when it was last made; `of`: the actions it was made from, as a short
   // mark; `drawn`: whether a dashboard page has drawn its pictures since.
   cards: z.strictObject({ match: sourceId, at: z.number().int().positive(), count: z.number().int().min(0), of: z.string().max(64), drawn: z.boolean() }).optional(),
+  // The videos made of it last (video.js): `which` says whether every clip in it is sure, `checks` where
+  // the almost sure ones begin, `missing` what has no clip, in words, and `of` is as in `cards`.
+  videos: z.strictObject({
+    at: z.number().int().positive(),
+    of: z.string().max(64),
+    made: z.array(z.strictObject({
+      which: z.enum(['all', 'sure']), compilation: sourceId, seconds: z.number().min(0), clips: z.number().int().min(0),
+      checks: z.array(z.strictObject({ at: z.number().int().min(0), action: z.string().max(120), who: z.string().max(80) })).max(200),
+    })).min(1).max(2),
+    missing: z.array(z.string().max(2000)).max(MAX_ACTIONS),
+  }).optional(),
   // When the owner said the match had ended, or null.
   endedAt: z.number().int().positive().nullable().default(null),
 });

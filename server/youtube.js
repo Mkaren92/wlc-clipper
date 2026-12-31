@@ -14,7 +14,7 @@ import { compilationDir, readTimeline } from '../src/compilation/timeline.js';
 import { readClip } from '../src/cut.js';
 import { STOPPED, stopSignalHere } from '../src/run.js';
 import { CHANNEL_ID, GoogleError, LANGUAGE, proofPair, VIDEO_ID } from '../src/youtube/google.js';
-import { connectedChannels, forgetChannel, forgetUpload, readUploads, recordUpload, refreshTokenOf, saveChannel } from '../src/youtube/store.js';
+import { connectedChannels, forgetChannel, forgetUpload, readUploads, recordUpload, refreshTokenOf, saveChannel, saveUsualUpload } from '../src/youtube/store.js';
 import { checkDetails, isThumbnail, MAX_THUMBNAIL_BYTES, PRIVACIES, setThumbnail, uploadVideo } from '../src/youtube/upload.js';
 import { HttpError } from './http.js';
 
@@ -222,10 +222,23 @@ export function addYoutubeRoutes(app, { dataDir, jobs, google, clipPath, pause }
     res.json(languages);
   });
 
-  // Uploads one clip or one generated compilation to one connected channel.
-  app.post('/api/youtube/upload', async (req, res) => {
+  // What was chosen last on the Upload page: a video sent from the phone goes by it.
+  app.put('/api/youtube/usual', async (req, res) => {
+    await channelOf(String(req.body?.channel ?? ''));
+    await saveUsualUpload(dataDir, req.body).catch((error) => {
+      throw new HttpError(400, error.message);
+    });
+    res.json({ ok: true });
+  });
+
+  /**
+   * Check what is asked for one upload, and give back what starts it.
+   *
+   * @returns {Promise<() => object>} starts the upload, and gives its job
+   */
+  async function prepareUpload(asked) {
     needConfigured();
-    const parsed = uploadRequest.safeParse(req.body);
+    const parsed = uploadRequest.safeParse(asked);
     if (!parsed.success) throw new HttpError(400, z.prettifyError(parsed.error));
     const request = parsed.data;
     const channel = await channelOf(request.channel);
@@ -242,7 +255,7 @@ export function addYoutubeRoutes(app, { dataDir, jobs, google, clipPath, pause }
       throw new HttpError(409, 'This video was already uploaded to that channel. Tick “Upload it again” if you want a second copy there.');
     }
 
-    const job = jobs.add('upload', source.label, async (onStep) => {
+    const send = async (onStep, job) => {
       const signal = stopSignalHere();
       // Read again now: the job may have waited behind others, and the text may have been edited.
       const now = await sourceOf(request);
@@ -282,8 +295,24 @@ export function addYoutubeRoutes(app, { dataDir, jobs, google, clipPath, pause }
         await recordUpload(dataDir, entry);
       }
       return { ...entry, thumbnailError };
-    });
-    job.uploading = `${request.kind}/${request.name}/${channel.id}`;
+    };
+    return () => {
+      const job = jobs.add('upload', source.label, (onStep) => send(onStep, job));
+      job.uploading = `${request.kind}/${request.name}/${channel.id}`;
+      return job;
+    };
+  }
+
+  /** Start the uploads asked for, one after another. None is started when one of them cannot be. */
+  async function startUploads(asked) {
+    const ready = [];
+    for (const one of asked) ready.push(await prepareUpload(one));
+    return ready.map((start) => start());
+  }
+
+  // Uploads one clip or one generated compilation to one connected channel.
+  app.post('/api/youtube/upload', async (req, res) => {
+    const [job] = await startUploads([req.body]);
     res.status(202).json(job);
   });
 
@@ -309,6 +338,8 @@ export function addYoutubeRoutes(app, { dataDir, jobs, google, clipPath, pause }
     if (!(await forgetUpload(dataDir, req.params.videoId))) throw new HttpError(404, 'This video is not on the list.');
     res.json({ ok: true, uploads: await readUploads(dataDir) });
   });
+
+  return { configured: google.configured, startUploads };
 }
 
 const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

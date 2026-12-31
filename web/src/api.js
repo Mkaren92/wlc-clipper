@@ -13,7 +13,7 @@ async function request(path, { method = 'GET', body, headers = {}, signal } = {}
     method,
     signal,
     ...(through.phone ? { redirect: 'manual' } : {}),
-    headers: { ...headers, ...(through.phone ? { 'ngrok-skip-browser-warning': '1' } : {}), ...(body === undefined ? {} : { 'Content-Type': isPicture ? 'image/png' : 'application/json' }) },
+    headers: { ...headers, ...(through.phone ? { 'ngrok-skip-browser-warning': '1' } : {}), ...(body === undefined ? {} : { 'Content-Type': isPicture ? body.type || 'image/png' : 'application/json' }) },
     body: body === undefined ? undefined : isPicture ? body : JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
@@ -108,6 +108,13 @@ export const api = {
   putAction: (id, action, body) => request(`/api/match-day/${enc(id)}/actions/${enc(action)}`, { method: 'PUT', body }),
   removeAction: (id, action) => request(`/api/match-day/${enc(id)}/actions/${enc(action)}`, { method: 'DELETE' }),
   makeCards: (id) => request(`/api/match-day/${enc(id)}/cards`, { method: 'POST' }),
+  // A match's videos (server/matchVideos.js): made, given their text and uploaded, with only the phone at hand.
+  makeVideos: (id) => request(`/api/match-day/${enc(id)}/videos`, { method: 'POST' }),
+  stopVideos: (id) => request(`/api/match-day/${enc(id)}/videos/stop`, { method: 'POST' }),
+  setVideoText: (id, change) => request(`/api/match-day/${enc(id)}/videos/text`, { method: 'PUT', body: change }),
+  uploadVideos: (id) => request(`/api/match-day/${enc(id)}/videos/upload`, { method: 'POST' }),
+  undrawnVideos: () => request('/api/match-videos/undrawn'),
+  saveThumbnail: (id, picture) => request(`/api/match-videos/${enc(id)}/thumbnail`, { method: 'PUT', body: picture }),
   planMatch: (plan) => request('/api/match-day', { method: 'POST', body: plan }),
   deletePlan: (id) => request(`/api/match-day/${enc(id)}`, { method: 'DELETE' }),
   setPlanCount: (id, count) => request(`/api/match-day/${enc(id)}/count`, { method: 'PUT', body: { count } }),
@@ -142,6 +149,8 @@ export const api = {
   youtubeDisconnect: (id) => request(`/api/youtube/channels/${enc(id)}`, { method: 'DELETE' }),
   youtubeCategories: (channel) => request(`/api/youtube/categories?channel=${enc(channel)}`),
   youtubeLanguages: (channel) => request(`/api/youtube/languages?channel=${enc(channel)}`),
+  // What the phone's uploads go by.
+  youtubeUsual: (usual) => request('/api/youtube/usual', { method: 'PUT', body: usual }),
   youtubeUpload: (options) => request('/api/youtube/upload', { method: 'POST', body: options }),
   youtubeCheck: (videoId) => request(`/api/youtube/uploads/${enc(videoId)}/check`, { method: 'POST' }),
   youtubeForgetUpload: (videoId) => request(`/api/youtube/uploads/${enc(videoId)}`, { method: 'DELETE' }),

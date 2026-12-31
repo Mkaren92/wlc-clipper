@@ -27,6 +27,7 @@ import { HttpError } from './http.js';
 import { createJobs } from './jobs.js';
 import { createFinder } from '../src/marks/find.js';
 import { createMarkDesk } from '../src/marks/marks.js';
+import { createVideoMaker } from '../src/matchDay/video.js';
 import { createRecorder } from '../src/record.js';
 import { readSources } from '../src/sources.js';
 import { addMarkRoutes } from './marks.js';
@@ -35,7 +36,8 @@ import { addSourceRoutes } from './sources.js';
 import { addSyncRoutes } from './sync.js';
 import { addTeamRoutes } from './teams.js';
 import { addMatchDayRoutes } from './matchDay.js';
-import { createPhoneApp } from './phone.js';
+import { addThumbnailRoutes, createMatchVideos } from './matchVideos.js';
+import { createPhoneApp, phoneSettings } from './phone.js';
 import { createMatchDay } from '../src/matchDay/desk.js';
 import { ytDlp } from '../src/fetch.js';
 import { readTeams } from '../src/teams.js';
@@ -160,11 +162,12 @@ const suggestRequest = z.strictObject({
  * @param {{ host: string, login: string, key: string } | null} [options.phone]   who the phone's page answers, and under
  *   which name (server/phone.js); without it there is none
  * @param {object} [options.matchDayOptions]   its clock and free space, replaced in tests
+ * @param {object} [options.videoOptions]   how a match's videos are built and waited for, replaced in tests
  * @param {number} [options.syncEvery]   how often to look whether the owner's data needs syncing, in
  *   milliseconds. 0, the default, never looks by itself: the real dashboard passes a minute.
  * @param {boolean} [options.syncAnyAddress]   for tests, which sync with a folder and not with GitHub
  */
-export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), recordingsDir = path.join(dataDir, '..', 'recordings'), liveRecord, webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, marksDir, youtube = {}, syncEvery = 0, syncAnyAddress = false, matchDayEvery = 0, matchDayOptions = {}, phone = null, phoneState = null }) {
+export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsDir = path.join(dataDir, '..', 'sounds'), overlaysDir = path.join(dataDir, '..', 'overlays'), recordingsDir = path.join(dataDir, '..', 'recordings'), liveRecord, webDir, toolVersion, transcriber, ai = getAi(), downloader, pictureDownload, marksDir, youtube = {}, syncEvery = 0, syncAnyAddress = false, matchDayEvery = 0, matchDayOptions = {}, videoOptions = {}, phone = null, phoneState = null }) {
   const app = express();
   const jobs = createJobs();
 
@@ -481,7 +484,11 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
 
   // --- Match cards (server/cards.js) -----------------------------------------
 
-  addCardRoutes(app, { dataDir });
+  // When a page of the dashboard last asked for something to draw: only a page can draw, and one in a
+  // hidden tab asks once a minute.
+  const page = { seen: 0 };
+  const pageOpen = () => Date.now() - page.seen < 150_000;
+  addCardRoutes(app, { dataDir, page });
 
   // --- Compilations (server/compilations.js) ---------------------------------
 
@@ -517,7 +524,8 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
   addRecordingRoutes(app, { recorder, jobs });
   // Goal clips marked by hand (src/marks/), from the recordings or from stretches of finished streams.
   const desk = createMarkDesk({ recorder, outDir: inDir, tempDir: marksDir ?? path.join(os.tmpdir(), `clipper-marks-${createHash('sha256').update(path.resolve(dataDir)).digest('hex').slice(0, 12)}`) });
-  addMarkRoutes(app, { desk, finder: createFinder({ desk, recorder }), jobs, dataDir, ...(downloader ? { downloader } : {}) });
+  const finder = createFinder({ desk, recorder });
+  addMarkRoutes(app, { desk, finder, jobs, dataDir, ...(downloader ? { downloader } : {}) });
   addSourceRoutes(app, { dataDir, inDir, jobs, downloader, pictureDownload, cacheDir: path.join(outDir, '.cache'), transcriber: () => transcriber ?? getTranscriber() });
   addTeamRoutes(app, { dataDir });
   // Planned matches: their streams found, recorded and stopped by the clock (src/matchDay/).
@@ -533,18 +541,23 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
     dataDir, recordingsDir, recorder, downloader: downloader ?? ytDlp(), sources: () => readSources(dataDir), teams: () => readTeams(dataDir),
     clubs: clubNames, ...matchDayOptions,
   });
-  const matchDayRoutes = (to) => addMatchDayRoutes(to, { matchDay, dataDir, clubs: async () => [...(await readTeams(dataDir)).map((team) => team.club), ...await clubNames()] });
-  matchDayRoutes(app);
-  // How the phone's page stands, for the dashboard alone.
-  app.get('/api/phone', (req, res) => res.json(phoneState ?? { url: '', open: false, problem: '' }));
-  // The same routes behind the phone's own door, and nothing else (server/phone.js).
-  const phoneApp = phone ? createPhoneApp({ ...phone, address: () => phoneState?.url ?? '', addRoutes: matchDayRoutes, webDir }) : null;
-  if (matchDayEvery > 0) matchDay.begin(matchDayEvery);
-  addChatRoutes(app, { dataDir, outDir, inDir, jobs, videoPath, ai, ...(downloader ? { downloader } : {}) });
-
   // --- Uploading to the owner's YouTube channels (server/youtube.js) -------------
 
-  addYoutubeRoutes(app, { dataDir, jobs, google: createGoogle(youtube), clipPath, pause: youtube.pause });
+  const uploading = addYoutubeRoutes(app, { dataDir, jobs, google: createGoogle(youtube), clipPath, pause: youtube.pause });
+
+  // A planned match's videos, made and uploaded with only the phone (src/matchDay/video.js).
+  const maker = createVideoMaker({ dataDir, inDir, soundsDir, finder, recorder, resolveVideo, pageOpen, ...videoOptions });
+  addThumbnailRoutes(app, { dataDir, maker });
+  const videos = createMatchVideos({ dataDir, jobs, maker, youtube: uploading, pageOpen });
+  const matchDayRoutes = (to, { withVideos }) => addMatchDayRoutes(to, { matchDay, dataDir, videos: withVideos ? videos : null, clubs: async () => [...(await readTeams(dataDir)).map((team) => team.club), ...await clubNames()] });
+  matchDayRoutes(app, { withVideos: true });
+  // How the phone's page stands, for the dashboard alone.
+  app.get('/api/phone', (req, res) => res.json(phoneState ?? { url: '', open: false, problem: '' }));
+  // The same routes behind the phone's own door, and nothing else (server/phone.js). Those that make and
+  // upload videos only where the owner has to sign in.
+  const phoneApp = phone ? createPhoneApp({ ...phone, address: () => phoneState?.url ?? '', addRoutes: (to) => matchDayRoutes(to, { withVideos: Boolean(phoneSettings(phone).login) }), webDir }) : null;
+  if (matchDayEvery > 0) matchDay.begin(matchDayEvery);
+  addChatRoutes(app, { dataDir, outDir, inDir, jobs, videoPath, ai, ...(downloader ? { downloader } : {}) });
 
   // --- The owner's data that travels between machines (src/transfer/contents.js) ---
 

@@ -49,15 +49,17 @@ export function createFinder({ desk, recorder, listen = readLoudness }) {
   /**
    * @param {object} given
    * @param {string[]} given.streams   the match's streams, by their links
-   * @param {{ key: string, time: number, half: 'first' | 'second', label: string, tap: number | null, marks: { url: string, src: string, at: number }[] }[]} given.actions
-   *   `tap`: when it was entered on the Match day page, in milliseconds; `marks`: the owner's own
+   * @param {{ key: string, time: number, half: 'first' | 'second', label: string, tap: number | null, marks: { url: string, src: string, at: number }[], done?: string[] }[]} given.actions
+   *   `tap`: when it was entered on the Match day page, in milliseconds; `marks`: the owner's own; `done`: the
+   *   streams that need no clip of it, because there is one already
    * @param {number | null} given.kickoff   the planned kick-off, in milliseconds
+   * @param {boolean} [given.almost]   cut the clips it is almost sure of too (ENOUGH_ALMOST in react.js); such a cell says `almost`
    * @param {(step: string, detail?: object) => void} [given.onStep]
    * @returns {Promise<{ cells: object[], silent: string[] }>}
    *   a cell is `{ key, url, src, at, sure, clip?, kept?, problem? }`, `at` in seconds of the recording; `silent`: the
    *   channels of recordings that could not be listened to
    */
-  async function find({ streams, actions, kickoff, onStep = () => {} }) {
+  async function find({ streams, actions, kickoff, almost = false, onStep = () => {} }) {
     const listed = await recorder.list();
     const recordings = (await Promise.all(listed.filter((one) => streams.includes(one.url)).map((one) => recorder.withFile(one.id)))).filter(Boolean);
     if (recordings.length === 0) throw new Error('None of these streams is recorded here. Only recordings can be searched; mark a finished stream by hand.');
@@ -104,18 +106,18 @@ export function createFinder({ desk, recorder, listen = readLoudness }) {
     });
 
     const cells = asked.flatMap((action, i) => urls.flatMap((url, s) => {
-      if (action.marks.some((mark) => mark.url === url)) return []; // the owner's own mark stands
-      const { at, sure } = found[i][s];
+      if (action.marks.some((mark) => mark.url === url) || action.done?.includes(url)) return []; // the owner's own mark stands
+      const { at, sure, almost: nearly } = found[i][s];
       // The recording that holds the whole clip, or else the moment.
       const holds = (one, from, to) => from >= beganAt(one) && to <= beganAt(one) + levels.get(one.id).length * STEP;
       const { start, end } = clipAround(at);
       const recording = heardOf(url).find((one) => holds(one, start, end)) ?? heardOf(url).find((one) => holds(one, at, at));
-      return recording ? [{ key: action.key, url, src: `rec:${recording.id}`, at: Math.round((at - beganAt(recording)) * 100) / 100, sure, action, recording }] : [];
+      return recording ? [{ key: action.key, url, src: `rec:${recording.id}`, at: Math.round((at - beganAt(recording)) * 100) / 100, sure, ...(almost && nearly ? { almost: true } : {}), action, recording }] : [];
     }));
 
-    const sure = cells.filter((cell) => cell.sure);
-    for (const [index, cell] of sure.entries()) {
-      onStep('clips', { done: index, total: sure.length });
+    const wanted = cells.filter((cell) => cell.sure || cell.almost);
+    for (const [index, cell] of wanted.entries()) {
+      onStep('clips', { done: index, total: wanted.length });
       try {
         const { name, kept } = await desk.clip({ kind: 'rec', id: cell.recording.id, at: cell.at, time: cell.action.time, half: cell.action.half, label: cell.action.label, found: true });
         Object.assign(cell, kept ? { kept: name } : { clip: name });

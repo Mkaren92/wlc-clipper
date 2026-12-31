@@ -2,6 +2,7 @@
 // same thing and it survives moving between screens or reloading the page.
 import { reactive } from 'vue';
 import { api } from './api.js';
+import { videoStep } from './videoSteps.js';
 
 const STEP_NAMES = {
   transcribing: 'transcribing the speech',
@@ -143,11 +144,13 @@ export function describe(job) {
     'mark-window': `Downloading ${job.label}`,
     'mark-clip': `Cutting ${job.label}`,
     'mark-find': `Finding ${job.label}`,
+    'match-video': `Making the videos of ${job.label}`,
     upload: `Uploading ${job.label} to YouTube`,
   }[job.kind] ?? job.label;
   if (job.status === 'queued') return `${what}: waiting for the job before it`;
   if (job.status === 'running') {
     const seconds = Math.max(0, Math.round((jobs.now - (job.startedAt ?? job.createdAt)) / 1000));
+    if (job.kind === 'match-video') return `${what}: ${videoStep(job)}… ${seconds} s`;
     // A job that makes several parts says which one it is on.
     // An upload says how much of the file has gone.
     const sent = job.step === 'uploading' && job.detail?.size ? `${Math.floor((job.detail.sent / job.detail.size) * 100)}% sent` : null;
@@ -177,6 +180,7 @@ export function describe(job) {
     'chat-clips': `${job.result?.clips?.filter((clip) => clip.name).length ?? 0} clips are in your videos${job.result?.words?.length ? `, ${job.result.matched} with your words` : ''}.`,
     'chat-check': job.result?.error ? `The chat check for ${job.label} did not work: ${job.result.error}` : `The chat moments of ${job.label} are checked.`,
     upload: `${job.label} is on YouTube, on ${job.result?.channelTitle}${job.result?.publishAt ? ', private until its publish time' : ` (${job.result?.privacy})`}.${job.result?.thumbnail === 'refused' ? ` Its thumbnail was not taken: ${job.result.thumbnailError}` : ''}`,
+    'match-video': `The videos of ${job.label} are ready on the Match day page.`,
     'mark-window': `${job.label} is ready to look through on the Download page.`,
     'mark-find': `${job.result?.cells?.filter((cell) => cell.clip).length ?? 0} reactions found and cut, for you to look at on the Download page.`,
     'mark-clip': `${job.result?.name} is in your videos${job.result?.replaced ? ', in place of the one made before' : ''}.`,

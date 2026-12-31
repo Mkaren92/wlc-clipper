@@ -8,10 +8,11 @@
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { CHANNEL_ID, VIDEO_ID } from './google.js';
+import { CHANNEL_ID, LANGUAGE, VIDEO_ID } from './google.js';
 
 const CHANNELS_FILE = 'youtube-channels.json';
 const UPLOADS_FILE = 'youtube-uploads.json';
+const USUAL_FILE = 'youtube-usual.json';
 /** How many uploads the record keeps, newest first. */
 const KEEP_UPLOADS = 300;
 
@@ -37,6 +38,14 @@ const uploadSchema = z.strictObject({
   publishAt: z.string().max(40).nullable(),
   uploadedAt: z.string().max(40),
   thumbnail: z.enum(['none', 'set', 'refused']).default('none'),
+});
+
+// What was chosen last on the Upload page. The phone has no such choice, so what is uploaded from
+// there goes by it. No password in it, and it stays on this machine with the channels it names.
+const usualSchema = z.strictObject({
+  channel: z.string().regex(CHANNEL_ID),
+  categoryId: z.string().regex(/^\d{1,3}$/).nullable().default(null),
+  language: z.string().regex(LANGUAGE).nullable().default(null),
 });
 
 async function readJson(file) {
@@ -129,4 +138,24 @@ export async function forgetUpload(dataDir, videoId) {
   if (kept.length === uploads.length) return false;
   await writeJson(path.join(dataDir, UPLOADS_FILE), kept);
   return true;
+}
+
+/**
+ * Where a video sent from the phone goes: the channel, category and language chosen last on the Upload
+ * page. With none chosen, the one channel there is, and English, which that page starts with too.
+ *
+ * @returns {Promise<{ channel: { id: string, title: string }, categoryId: string | null, language: string | null } | null>}
+ */
+export async function usualUpload(dataDir) {
+  const channels = await connectedChannels(dataDir);
+  const read = usualSchema.safeParse(await readJson(path.join(dataDir, USUAL_FILE)).catch(() => null));
+  const chosen = read.success && channels.find((channel) => channel.id === read.data.channel);
+  if (chosen) return { ...read.data, channel: chosen };
+  return channels.length === 1 ? { channel: channels[0], categoryId: null, language: 'en' } : null;
+}
+
+export async function saveUsualUpload(dataDir, usual) {
+  const read = usualSchema.safeParse(usual);
+  if (!read.success) throw new Error('That is not a channel, a category and a language.');
+  await writeJson(path.join(dataDir, USUAL_FILE), read.data);
 }

@@ -7,9 +7,9 @@ import { HttpError } from './http.js';
 
 /**
  * @param {import('express').Express} app
- * @param {{ dataDir: string }} options
+ * @param {{ dataDir: string, page?: { seen: number } }} options   `page`: when a page of the dashboard last asked for something to draw
  */
-export function addCardRoutes(app, { dataDir }) {
+export function addCardRoutes(app, { dataDir, page = { seen: 0 } }) {
   // "No such match" is the person's mistake in the address; anything else is in what they sent.
   const asHttp = (error) => {
     throw new HttpError(/^No such/.test(error.message) ? 404 : 400, error.message);
@@ -48,7 +48,10 @@ export function addCardRoutes(app, { dataDir }) {
   app.get('/api/matches', async (req, res) => res.json(await listMatches(dataDir)));
 
   // Made on the Match day page, mostly from the phone: the dashboard's page draws their pictures.
-  app.get('/api/matches/undrawn', async (req, res) => res.json(await undrawnMatches(dataDir)));
+  app.get('/api/matches/undrawn', async (req, res) => {
+    page.seen = Date.now();
+    res.json(await undrawnMatches(dataDir));
+  });
   app.put('/api/matches/:id/drawn', async (req, res) => {
     await cardsDrawn(dataDir, req.params.id, req.body?.at).catch(asHttp);
     res.json({ ok: true });

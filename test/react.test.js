@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createFinder } from '../src/marks/find.js';
 import { readLoudness } from '../src/marks/loudness.js';
-import { ENOUGH, findReactions, kickoffs, STEP } from '../src/marks/react.js';
+import { ENOUGH, ENOUGH_ALMOST, findReactions, kickoffs, STEP } from '../src/marks/react.js';
 import { run } from '../src/run.js';
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'clipper-react-test-'));
@@ -67,6 +67,11 @@ describe('finding where each streamer reacts', () => {
     expect(found[0][4].at).toBeCloseTo(marks[0].at, 0);
     const few = findReactions({ streams: streams.slice(0, ENOUGH - 1), actions, kickoff: KICKOFF });
     expect(few.flat().some((one) => one.sure)).toBe(false);
+    // With one stream too few to be sure it is almost sure of most, and with fewer than five of none.
+    expect(few.flat().filter((one) => one.almost).length).toBeGreaterThan(12);
+    expect(found.flat().some((one) => one.sure && one.almost)).toBe(false);
+    const fewer = findReactions({ streams: streams.slice(0, ENOUGH_ALMOST - 1), actions, kickoff: KICKOFF });
+    expect(fewer.flat().some((one) => one.sure || one.almost)).toBe(false);
     expect(() => findReactions({ streams, actions })).toThrow(/Nothing says when/);
   }, 60_000);
 
@@ -167,6 +172,20 @@ describe('finding the reactions of a match in its recordings', () => {
     expect([...new Set(steps)]).toEqual(['listening', 'comparing', 'clips']);
     await finder.find(asked);
     expect(listened).toHaveLength(8);
+  }, 60_000);
+
+  it('cuts the clips it is almost sure of only when asked, and none for a stream that has one', async () => {
+    const six = { ...given, streams: given.streams.slice(0, 6), actions: given.actions.map((action) => (action.key === 'a1' ? { ...action, done: [url(2)] } : action)) };
+    const { finder, cut } = set();
+    const plain = await finder.find(six);
+    expect(cut).toEqual([]);
+    expect(plain.cells.some((cell) => 'almost' in cell)).toBe(false);
+    const { cells } = await finder.find({ ...six, almost: true });
+    expect(cells.some((cell) => cell.key === 'a1' && cell.url === url(2))).toBe(false);
+    expect(cells.filter((cell) => cell.almost).length).toBeGreaterThan(10);
+    expect(cut).toHaveLength(cells.filter((cell) => cell.almost).length);
+    expect(cells.every((cell) => Boolean(cell.clip) === Boolean(cell.almost) && !cell.sure)).toBe(true);
+    expect(cut.every((one) => one.found === true)).toBe(true); // never written over one of the owner's
   }, 60_000);
 
   it('says what is missing before it listens, and goes on without a recording that has no sound', async () => {

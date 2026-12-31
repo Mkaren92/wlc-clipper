@@ -56,7 +56,12 @@ watch(() => [form.channel, form.categoryId, form.language], ([channel, categoryI
   } catch {
     // Not remembered, then.
   }
+  keepUsual();
 });
+/** The same three for what the phone uploads, which has no such choice (server/matchVideos.js). */
+function keepUsual() {
+  if (form.channel) api.youtubeUsual({ channel: form.channel, categoryId: form.categoryId || null, language: form.language || null }).catch(() => {});
+}
 
 async function loadInfo() {
   try {
@@ -93,6 +98,7 @@ onMounted(async () => {
   window.addEventListener('beforeunload', warnBeforeLeaving);
   await Promise.all([loadInfo(), loadVideos(), loadCardFont().catch(() => {})]);
   loaded.value = true;
+  if (info.value.channels.length > 0) keepUsual();
   await putBackTyped();
   try {
     const [matches, sourceList] = await Promise.all([api.matches(), api.sources()]);
