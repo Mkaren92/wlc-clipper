@@ -13,8 +13,8 @@ The goal is a match day with little work by hand. The plan and its six steps are
 | 3. The page on the phone, through ngrok | In use. The owner found its form for actions too small, and it was made larger (below) |
 | 5, first half. "Make the draft video" from marked clips | Built. A video of one of the two matches was made and uploaded |
 | The Windows 11 notebook | In use, with sync connected. `docs/always-on.md` has not been run |
-| **4. Finding each streamer's reaction by itself** | **Being measured since 2026-12-31, at the owner's word ("move to big one"). Nothing is built** |
-| 5, second half, and 6. No button; review on the phone, upload, delete recordings | After 4 |
+| **4. Finding each streamer's reaction by itself** | **Built on 2026-12-31 as "Find the reactions", at the owner's word. Measured on one match only** |
+| 5, second half, and 6. No button; review on the phone, upload, delete recordings | Not begun. The owner says what comes next (below) |
 
 ## Built on 2026-12-31
 
@@ -32,14 +32,17 @@ Committed and pushed the same day, together with some changes from the day befor
 
 About 920 GB free, 64 GB of memory (Ubuntu gets 31), 20 processor threads, an NVIDIA RTX A500 with 4 GB. Clips are made on the card. Whether captions fit in its 4 GB is not known: the speech model has not been downloaded there. The copy that runs is the one in Ubuntu's home folder (`~/wlc-clipper`). It is not on all the time, and a match is recorded only while it is on, signed in and running. **Still to ask:** is it the one that is to stay on (`docs/always-on.md`)?
 
-## Then, step 4
+## Step 4, built, and what it still needs
 
 The owner kept one match of 2026-12-30 for this, on the notebook: 8 recordings of about two hours, each in one piece (25 GB), and 24 clips, the same three moments (1:41, 24:30 and 66:31 on the match clock) marked in all 8. Each clip carries its mark inside the file (`goalTag` in `src/marks/sums.js`); where each mark is in its recording is only in that computer's browser, in the match's form on the Download page. The owner was asked to delete none of it, and not to clear that form, until this is measured. Recordings and marks do not sync.
 
-- **Measure before building anything.** The idea is to compare how loud all the streams are at the same time of day: a goal makes them all loud together, and one streamer's own shout does not. It is an idea and nothing more. The owner's marks are the right answers to compare with. Count what it misses and what it finds where nothing happened, and show the owner the numbers. One match and three moments are enough for a first look and no more: try it on another match before anyone relies on it.
-- **What failed before**, so it is not tried again as if new: reading the match timer off the picture, and guessing from one streamer's shout (wrong on about half the clips). Both are in `docs/decisions.md`.
+- **It is built** (2026-12-31): the button "Find the reactions" above the table of "Mark goals by hand". The code is `src/marks/find.js`, `react.js`, `loudness.js` and `reactProcess.js`; how it works, the numbers and what they are worth are in `docs/decisions.md`, "Finding each streamer's reaction"; its rules are in `CLAUDE.md`.
+- **Ask how it went after the next match**: how many "Check" cells were right, and whether any sure one was far off. Best a match with streamers of both clubs.
+- **Measuring again**: the scripts are in `~/clipper-measure` on the notebook, outside the project. `check1.mjs` listens to the recordings and compares one run with the marks, `check2.mjs` and then `rules.mjs` run the 115 cases (about a minute), `real.mjs` and then `ends.py` cut the clips into a temporary folder and compare them with the owner's by sound (`ends.py` needs numpy: run it with the project's `.venv/bin/python`). They read where each mark is from `truth.json`, made by `truth.py`. `halftime.mjs` moves each stream at half time; `variants.mjs` and `agree.mjs` compared the ways of handling that, from a copy of the code before it (`react-before-half-time.js`); `words.py` and `said.py` are the try with spoken words.
+- **Keep the 8 recordings and 24 clips** until a second match is marked: they are the only answers to test against.
+- **What failed before**, so it is not tried again as if new: listening for words such as "goal", reading the match timer off the picture, and guessing from one streamer's shout (wrong on about half the clips). Both are in `docs/decisions.md`.
 - The owner gives each action's kind and time by hand, from the phone or the PC. The search is only for the moment in each stream near it. Every recorded streamer is shown for every action.
-- `draftOf` in `src/compilation/draft.js` takes a plain list of actions with clips, so found reactions can go into it as marked ones do.
+- `draftOf` in `src/compilation/draft.js` takes a plain list of actions with clips. Found reactions go into it once the owner has checked them.
 
 ## Settled by the owner
 
@@ -52,6 +55,7 @@ The owner kept one match of 2026-12-30 for this, on the notebook: 8 recordings o
 
 ## Asked, and not answered yet
 
+- **What comes next is the owner's to say** (their word on 2026-12-31). They noted that a video cannot be published with only the phone. Proposed, not answered: a sign-in for the phone's page first (it is public, and uploading must not be), then checking the found clips on the phone (the marks are kept in the dashboard's browser and would have to move to the server), then making the video from it, then uploading as private.
 - Is stopping two minutes after "The match has ended" right?
 - Should planned matches and their actions sync between computers? They do not now.
 - Recordings deleted after the upload: only once YouTube has finished processing the video? (Claude's proposal.)

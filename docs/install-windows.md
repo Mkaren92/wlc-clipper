@@ -209,7 +209,7 @@ for i in 1 2 3; do npx vitest run --shard=$i/3 --maxWorkers=4 & done; wait
 
 ```
  Test Files  38 passed (38)
-      Tests  837 passed (837)
+      Tests  847 passed (847)
 ```
 
 The numbers grow as the project grows. What matters is that everything passed. If a test fails, see [Troubleshooting](#troubleshooting) before going on.

@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fetchVideo, filePrefix } from '../fetch.js';
 import { fileLabel, videoLink } from '../fetchLink.js';
+import { probe } from '../probe.js';
 import { cutRecording, recordedSeconds } from '../record.js';
 import { run, STOPPED } from '../run.js';
 import { clipAround, goalTag, LAST_PICTURE, MARK_AFTER, MARK_BEFORE, pieceAround, WINDOW_SECONDS } from './sums.js';
@@ -211,11 +212,13 @@ export function createMarkDesk({ recorder, outDir, tempDir = path.join(os.tmpdir
    * @param {number} given.time   the action's time on the match clock, for the name
    * @param {'first' | 'second'} given.half
    * @param {string} [given.label]   the owner's text for the start of the name
-   * @returns {Promise<{ name: string, seconds: number, goalAt: number, tagged: boolean, start: number, place: number, replaced: boolean }>}
+   * @param {boolean} [given.found]   the place was found by the tool (find.js) and not marked by the owner: the
+   *   clip is not tagged with it, and a clip that carries the owner's own mark is left as it is (`kept`)
+   * @returns {Promise<{ name: string, seconds: number, goalAt: number, tagged: boolean, start: number, place: number, replaced: boolean, kept?: boolean }>}
    *   `goalAt`: where the mark is in the clip; `tagged`: whether it was kept in the clip (`tagGoal`);
    *   `place`: where it is in the stream or recording
    */
-  async function clip({ kind, id, at, time, half, label = '' }) {
+  async function clip({ kind, id, at, time, half, label = '', found = false }) {
     if (!Number.isFinite(at) || at < 0) throw new Error('Mark where the goal is first.');
     const one = await source(kind, id);
     const { start, end } = clipAround(at);
@@ -229,9 +232,11 @@ export function createMarkDesk({ recorder, outDir, tempDir = path.join(os.tmpdir
     await mkdir(outDir, { recursive: true });
     const out = path.join(outDir, name);
     const replaced = Boolean(await stat(out).catch(() => null));
+    // One that cannot be read may be the owner's too, so it is not written over either.
+    if (found && replaced && (await probe(out).catch(() => ({ goalMark: 0 }))).goalMark !== undefined) return { name, kept: true };
     const cut = await cutRecording({ file: one.file, start, end, out });
     const goalAt = Math.round((at - start + cut.early) * 100) / 100;
-    const tagged = await tagGoal(out, goalAt);
+    const tagged = !found && await tagGoal(out, goalAt);
     return { name, seconds: cut.seconds, goalAt, tagged, start, place: one.offset + at, replaced };
   }
 

@@ -27,13 +27,41 @@ export const newStream = (url = '') => ({ id: next++, url: String(url) });
  * An action. `marks` holds, by stream link, where its goal was marked: `src` is `rec:<recording id>`
  * for a recording (`at` in seconds of that recording) or `yt` for the finished stream (`at` in its
  * own seconds); `job` is the job cutting its clip, until it ends; `clip` is the file made from the mark, once it is made.
-
+ * `found` is on a mark the tool made (src/marks/find.js) that the owner has not looked at: marking there, or
+ * saying it is right, makes it the owner's. `looks` holds, by stream link, where the tool would look when it was not sure.
+ *
  * `kind`, `team`, `who` and `type` are for the draft of the video (src/compilation/draft.js); not set
  * until the owner says them, and until then taken from the Match day page or the action's name.
  */
-export const newAction = ({ key, time = '', half = 'auto', label = '', marks = {}, kind = '', team = null, who = null, type = '' } = {}) => ({ id: next++, key: key ?? newKey(), time, half, label, marks, kind, team, who, type });
+export const newAction = ({ key, time = '', half = 'auto', label = '', marks = {}, looks = {}, kind = '', team = null, who = null, type = '' } = {}) => ({ id: next++, key: key ?? newKey(), time, half, label, marks, looks, kind, team, who, type });
 
-export const newForm = () => ({ streams: [newStream()], actions: [newAction()], home: null, away: null });
+/** `find`: the job finding this match's reactions, `{ id, at }`, until its answer has been put in (`takeFound`). */
+export const newForm = () => ({ streams: [newStream()], actions: [newAction()], home: null, away: null, find: null });
+
+/**
+ * Put what "Find the reactions" found into a match: a clip it cut becomes a mark to look at, and a
+ * place it was not sure of is where that stream is opened. The owner's own marks stand, also those
+ * made while it was looking, and so does a clip found before where it is now less sure.
+ *
+ * @param {ReturnType<typeof newForm>} form
+ * @param {{ key: string, url: string, src: string, at: number, clip?: string, kept?: string, problem?: string }[]} cells
+ * @returns {{ key: string, url: string, text: string }[]}   what there is to say of a cell
+ */
+export function takeFound(form, cells) {
+  const says = [];
+  const urls = urlsIn(form);
+  for (const { key, url, src, at, clip, kept, problem } of cells) {
+    const action = form.actions.find((one) => one.key === key);
+    if (!action || !urls.includes(url) || (action.marks[url] && !action.marks[url].found)) continue;
+    if (clip) {
+      action.marks[url] = { src, at, clip, found: true };
+      delete action.looks[url];
+    } else if (!action.marks[url]) action.looks[url] = { src, at };
+    if (kept) says.push({ key, url, text: 'You marked this one before: its clip is in your videos and was left as it is.' });
+    else if (problem) says.push({ key, url, text: problem });
+  }
+  return says;
+}
 
 /** The streams a match's rows name, each once; a link that cannot be read is left out. */
 export const urlsIn = (form) => [...new Set(form.streams.flatMap((stream) => {
@@ -186,8 +214,10 @@ export function sortRecorded(forms, match, plans, urls) {
 function readMark(mark) {
   if (!mark || typeof mark !== 'object' || typeof mark.src !== 'string' || !Number.isFinite(mark.at) || mark.at < 0) return null;
   if (!/^(?:rec:[^/\\]{1,200}|yt)$/u.test(mark.src)) return null;
-  return { src: mark.src, at: mark.at, ...(typeof mark.clip === 'string' ? { clip: mark.clip } : {}), ...(typeof mark.job?.id === 'string' && Number.isFinite(mark.job.at) ? { job: { id: mark.job.id, at: mark.job.at } } : {}) };
+  return { src: mark.src, at: mark.at, ...(typeof mark.clip === 'string' ? { clip: mark.clip, ...(mark.found === true ? { found: true } : {}) } : {}), ...(typeof mark.job?.id === 'string' && Number.isFinite(mark.job.at) ? { job: { id: mark.job.id, at: mark.job.at } } : {}) };
 }
+
+const readMarks = (kept) => Object.fromEntries(Object.entries(kept && typeof kept === 'object' ? kept : {}).map(([url, mark]) => [url, readMark(mark)]).filter(([, mark]) => mark));
 
 /**
  * The matches as kept in this browser. A draft from before there were several matches is the first
@@ -213,6 +243,7 @@ export function readDraft(text, limits) {
       const urls = Array.isArray(one?.streams) ? one.streams.map((stream) => String(stream?.url ?? ''))
         : typeof one?.links === 'string' ? one.links.split(/\s+/).filter(Boolean) : [];
       for (const side of ['home', 'away']) forms[index][side] = typeof one?.[side] === 'string' ? one[side].slice(0, 80) : null;
+      if (typeof one?.find?.id === 'string' && Number.isFinite(one.find.at)) forms[index].find = { id: one.find.id, at: one.find.at };
       if (urls.length > 0) forms[index].streams = urls.slice(0, limits.streams * 2).map((url) => newStream(url));
       if (Array.isArray(one?.actions) && one.actions.length > 0) {
         forms[index].actions = one.actions.slice(0, limits.actions).map((action) => newAction({
@@ -224,8 +255,8 @@ export function readDraft(text, limits) {
           team: ['home', 'away'].includes(action?.team) ? action.team : null,
           who: typeof action?.who === 'string' ? action.who.slice(0, 80) : null,
           type: [...GOAL_TYPES, ...RED_TYPES].some((type) => type.id === action?.type) ? action.type : '',
-          marks: Object.fromEntries(Object.entries(action?.marks && typeof action.marks === 'object' ? action.marks : {})
-            .map(([url, mark]) => [url, readMark(mark)]).filter(([, mark]) => mark)),
+          marks: readMarks(action?.marks),
+          looks: Object.fromEntries(Object.entries(readMarks(action?.looks)).map(([url, { src, at }]) => [url, { src, at }])),
         }));
       }
     });
@@ -245,9 +276,10 @@ export function draftText(forms, match, boxes = [], attached = null) {
   return JSON.stringify({
     matches: forms.map((form) => ({
       streams: form.streams.map(({ url }) => ({ url })),
-      actions: form.actions.map(({ key, time, half, label, marks, kind, team, who, type }) => ({ key, time, half, label, marks, kind, team, who, type })),
+      actions: form.actions.map(({ key, time, half, label, marks, looks, kind, team, who, type }) => ({ key, time, half, label, marks, ...(Object.keys(looks ?? {}).length ? { looks } : {}), kind, team, who, type })),
       home: form.home,
       away: form.away,
+      ...(form.find ? { find: form.find } : {}),
     })),
     match,
     boxes,

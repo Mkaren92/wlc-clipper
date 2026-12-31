@@ -188,6 +188,7 @@ export const api = {
   markPiece: (options) => request('/api/marks/piece', { method: 'POST', body: options }),
   markPieceUrl: (name) => `/media/marks/${enc(name)}`,
   markWindow: (options) => request('/api/marks/window', { method: 'POST', body: options }),
+  markFind: (options) => request('/api/marks/find', { method: 'POST', body: options }),
   markClip: (options) => request('/api/marks/clip', { method: 'POST', body: options }),
   fixWords: (name) => request(`/api/clips/${enc(name)}/fix-words`, { method: 'POST' }),
   render: (name) => request(`/api/clips/${enc(name)}/render`, { method: 'POST' }),

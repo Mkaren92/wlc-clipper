@@ -230,7 +230,7 @@ function openJob(job) {
   if (job.kind === 'pictures' || job.kind === 'channel') return go('sources');
   if (job.kind === 'fetch') return openVideo(job.result.name);
   if (job.kind === 'mark-clip') return openVideo(job.result.name);
-  if (job.kind === 'mark-window') return go('download');
+  if (job.kind === 'mark-window' || job.kind === 'mark-find') return go('download');
   if (job.kind === 'chat-clips') {
     const first = job.result.clips.find((clip) => clip.name);
     return first ? openVideo(first.name) : go('download');

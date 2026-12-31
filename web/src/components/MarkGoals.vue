@@ -10,9 +10,10 @@ import {
   beganAt, formatMatchTime, formatPlace, guessMoment, guessPlace, HALF_TIME, halfOf, halfProblem, LAST_PICTURE, MARK_AFTER, MARK_BEFORE, MAX_MARK_ACTIONS, MAX_MARK_STREAMS,
   parsePlace, parseTypedTime, STRIP_RECORDING, STRIP_WINDOW, stripPlaces, WINDOW_SECONDS,
 } from '../../../src/marks/sums.js';
+import { ENOUGH, ENOUGH_MARKED } from '../../../src/marks/react.js';
 import { api } from '../api.js';
 import { describe, isActive, jobs, track } from '../jobs.js';
-import { addStreams, newAction, newStream } from '../marksDraft.js';
+import { addStreams, newAction, newStream, takeFound } from '../marksDraft.js';
 import DraftVideo from './DraftVideo.vue';
 import Icon from './Icon.vue';
 
@@ -133,7 +134,61 @@ watch(() => jobs.list, () => {
 }, { immediate: true });
 const markedCount = computed(() => ready.value.reduce((sum, action) => sum + urls.value.filter((url) => markOf(action, url)?.clip).length, 0));
 
-const cutting = computed(() => ready.value.some((action) => urls.value.some((url) => isActive(cellJob(action, url) ?? {}))));
+// --- "Find the reactions" (src/marks/find.js) ----------------------------------
+
+const recorded = computed(() => urls.value.filter((url) => recordingsOf(url).length > 0));
+/** The clips the tool found that the owner has not looked at yet. */
+const toCheck = computed(() => ready.value.reduce((sum, action) => sum + urls.value.filter((url) => markOf(action, url)?.found).length, 0));
+const findErrors = reactive({});
+const findJob = computed(() => jobOf({ job: props.form.find }));
+const starting = ref(false); // asked for, and the server has not answered yet
+const finding = computed(() => starting.value || Boolean(props.form.find) && (!findJob.value || isActive(findJob.value)));
+/** Why there is nothing to find, or ''. */
+const findProblem = computed(() => {
+  if (recorded.value.length < 2) return 'At least two of the streams have to be recorded here.';
+  if (urls.value.length > MAX_MARK_STREAMS) return `At most ${MAX_MARK_STREAMS} streams.`;
+  if (ready.value.every((action) => recorded.value.every((url) => markOf(action, url) && !markOf(action, url).found))) return 'Every recorded stream is marked by you.';
+  return '';
+});
+async function findAll() {
+  const form = props.form;
+  const { match } = props;
+  delete findErrors[match];
+  starting.value = true;
+  try {
+    const job = await api.markFind({
+      streams: recorded.value,
+      actions: ready.value.map((action) => ({
+        key: action.raw.key, time: action.seconds, half: action.settled, label: fileLabel(action.raw.label),
+        // Only what the owner marked: a mark the tool made says nothing it did not know.
+        marks: recorded.value.flatMap((url) => {
+          const mark = markOf(action, url);
+          return mark && !mark.found && mark.src.startsWith('rec:') ? [{ url, src: mark.src, at: mark.at }] : [];
+        }),
+      })),
+    });
+    form.find = { id: job.id, at: job.createdAt };
+    track(job).catch(() => {});
+  } catch (e) {
+    findErrors[match] = e.message;
+  }
+  starting.value = false;
+}
+// Its answer is put in once, also when the owner was on another page or reloaded meanwhile.
+watch([() => jobs.list, () => props.form], () => {
+  const { form, match } = props;
+  if (!form.find) return;
+  const job = jobOf({ job: form.find });
+  if (job && isActive(job)) return;
+  if (!job && !jobs.list.some((one) => one.createdAt > form.find.at)) return; // a list from before it was started
+  form.find = null;
+  if (job?.status === 'done') {
+    for (const { key, url, text } of takeFound(form, job.result.cells)) cellErrors[`${key}|${url}`] = text;
+    if (job.result.silent.length > 0) findErrors[match] = `Could not be listened to: ${job.result.silent.join(', ')}.`;
+  } else findErrors[match] = job ? job.error : 'The dashboard was started again before this finished. Press it once more.';
+}, { immediate: true });
+
+const cutting = computed(() => finding.value || ready.value.some((action) => urls.value.some((url) => isActive(cellJob(action, url) ?? {}))));
 
 // --- The desk: one action in one stream, looked through and marked -------------
 
@@ -162,12 +217,12 @@ let pieceAsked = 0;
 /** The marks of the other actions of this stream in one source, for the guess. */
 const marksIn = (url, src) => ready.value.flatMap((one) => {
   const mark = markOf(one, url);
-  return mark && mark.src === src && one.raw.key !== desk.value?.key ? [{ seconds: one.seconds, half: one.settled, at: mark.at }] : [];
+  return mark && !mark.found && mark.src === src && one.raw.key !== desk.value?.key ? [{ seconds: one.seconds, half: one.settled, at: mark.at }] : [];
 });
 /** The goals marked in this match's recordings, of any stream, with the moment each recording begins at. */
 const recordedMarks = computed(() => ready.value.flatMap((one) => urls.value.flatMap((url) => {
   const mark = markOf(one, url);
-  const recording = mark?.src.startsWith('rec:') ? props.recordings.find((rec) => `rec:${rec.id}` === mark.src) : null;
+  const recording = mark?.src.startsWith('rec:') && !mark.found ? props.recordings.find((rec) => `rec:${rec.id}` === mark.src) : null;
   return recording ? [{ seconds: one.seconds, half: one.settled, at: mark.at, began: beganAt(recording) }] : [];
 })));
 /** The time of day this action probably happened at, from the marks in every recording, or null. */
@@ -175,10 +230,12 @@ const momentOf = (action) => guessMoment({ seconds: action.seconds, half: action
 /**
  * Where this action probably is in a source, on that source's own clock (a recording's, or the
  * stream's), or null: from the goals marked in it, or, for the first goal of a recording, from
- * the goals marked in the match's other recordings.
+ * the goals marked in the match's other recordings. Between the two comes the place "Find the
+ * reactions" would look when it was not sure.
  */
 const guessIn = (action, url, src) => {
-  const own = guessPlace({ seconds: action.seconds, half: action.settled }, marksIn(url, src));
+  const look = action.raw.looks?.[url];
+  const own = guessPlace({ seconds: action.seconds, half: action.settled }, marksIn(url, src)) ?? (look?.src === src ? look.at : null);
   const recording = own === null && src.startsWith('rec:') ? props.recordings.find((one) => `rec:${one.id}` === src) : null;
   const moment = recording ? momentOf(action) : null;
   if (moment === null) return own;
@@ -195,6 +252,12 @@ const target = computed(() => {
   const src = srcOf(source.value);
   if (mark?.src === src) return mark.at;
   return guessIn(deskAction.value, desk.value.url, src);
+});
+
+/** The mark on the desk when the tool made it and the owner has not looked at it. */
+const foundHere = computed(() => {
+  const mark = deskAction.value ? markOf(deskAction.value, desk.value.url) : null;
+  return mark?.found && source.value && srcOf(source.value) === mark.src ? mark : null;
 });
 
 const every = computed(() => (source.value?.kind === 'rec' ? STRIP_RECORDING : STRIP_WINDOW));
@@ -229,7 +292,8 @@ async function openDesk(action, url) {
     const withMarks = recs.find((one) => marksIn(url, `rec:${one.id}`).length > 0);
     const moment = momentOf(action);
     const running = moment === null ? null : recs.find((one) => beganAt(one) <= moment && (one.endedAt === null || one.endedAt / 1000 >= moment));
-    await useSource('rec', (marked ?? running ?? withMarks ?? recs[0]).id);
+    const looked = recs.find((one) => `rec:${one.id}` === action.raw.looks?.[url]?.src);
+    await useSource('rec', (marked ?? looked ?? running ?? withMarks ?? recs[0]).id);
     return;
   }
   // A finished stream: a stretch already here that holds the place, or else the place to download one around.
@@ -315,7 +379,9 @@ async function showPiece(at) {
 
 function pieceReady() {
   if (!player.value || !piece.value) return;
-  player.value.currentTime = Math.max(0, piece.value.target - piece.value.zero);
+  // What the tool found is looked at from where its clip begins.
+  const early = foundHere.value && piece.value.target === foundHere.value.at ? MARK_BEFORE : 0;
+  player.value.currentTime = Math.max(0, piece.value.target - piece.value.zero - early);
 }
 function step(seconds) {
   if (!player.value) return;
@@ -351,11 +417,14 @@ async function downloadWindow() {
 const windowRunning = computed(() => jobs.list.find((job) => job.kind === 'mark-window' && isActive(job)));
 
 /** "The goal is here": the mark is kept with the action at once, and the clip is cut around it. */
-async function markHere() {
+function markHere() {
+  if (player.value && piece.value) return markAt(Math.round((piece.value.zero + player.value.currentTime) * 100) / 100);
+}
+/** The same at a second of the source: "It is right" makes the place the tool found the owner's own mark. */
+async function markAt(at) {
   const action = deskAction.value;
   const url = desk.value?.url;
-  if (!action || !url || !source.value || !player.value || !piece.value) return;
-  const at = Math.round((piece.value.zero + player.value.currentTime) * 100) / 100;
+  if (!action || !url || !source.value) return;
   const key = cellKey(action, url);
   delete cellErrors[key];
   const mark = { src: srcOf(source.value), at: Math.round((source.value.offset + at) * 100) / 100 };
@@ -370,7 +439,7 @@ async function markHere() {
   }
 }
 
-/** The next stream of this action that is not marked yet, then the next action's first. */
+/** The next stream of this action that is not marked yet, or found and not looked at, then the next action's first. */
 const nextCell = computed(() => {
   if (!desk.value) return null;
   const at = ready.value.findIndex((one) => one.raw.key === desk.value.key);
@@ -378,7 +447,7 @@ const nextCell = computed(() => {
   for (const action of order) {
     for (const url of urls.value) {
       if (action.raw.key === desk.value.key && url === desk.value.url) continue;
-      if (!markOf(action, url)) return { action, url };
+      if (!markOf(action, url) || markOf(action, url).found) return { action, url };
     }
   }
   return null;
@@ -477,7 +546,7 @@ watch(() => props.match, () => {
       <button class="fixed" :disabled="form.actions.length >= MAX_MARK_ACTIONS" @click="addAction"><Icon name="plus" /> Add an action</button>
       <button class="fixed" @click="holdsWork ? (asking = 'match') : clearAll()">Clear match {{ match + 1 }}</button>
       <span />
-      <span v-if="ready.length && urls.length" class="muted fixed">{{ markedCount }} of {{ ready.length * urls.length }} clips made</span>
+      <span v-if="ready.length && urls.length" class="muted fixed">{{ markedCount }} of {{ ready.length * urls.length }} clips made<template v-if="toCheck">, {{ toCheck }} to check</template></span>
     </div>
     <div v-if="asking === 'match'" class="confirm" role="alertdialog" :aria-label="`Clear match ${match + 1}?`">
       <span>Clear the streams, the goals and the marks of match {{ match + 1 }}? Clips already made stay in your videos, and recordings go on.</span>
@@ -489,6 +558,26 @@ watch(() => props.match, () => {
       <code>{{ fileLabel(ready[0]?.raw.label ?? '') || '10' }} channel_videoid_mark-h1-21m08s.mp4</code>. Marking a goal again makes its clip
       again, in place of the old one. What you type here, and where you marked, is kept in this browser until you clear it.
     </p>
+
+    <div v-if="ready.length && urls.length" class="find">
+      <div class="row middle">
+        <button class="primary fixed" :disabled="finding || Boolean(findProblem)" @click="findAll">
+          <span v-if="finding" class="spinner" aria-hidden="true" /><Icon v-else name="spark" /> Find the reactions
+        </button>
+        <span v-if="finding" class="muted numbers" role="status">{{ findJob ? describe(findJob) : 'Starting…' }}</span>
+        <span v-else class="muted">{{ findProblem || 'Listens to the recordings and finds where each streamer reacts to each action.' }}</span>
+      </div>
+      <p class="hint">
+        Where it is sure, the clip is cut and waits for you to <strong>check</strong>; the others open near the place it would look, for you to
+        mark. It can be wrong, so no clip it found goes into the draft video before you have checked it. The times on the match clock have to be
+        right to a few seconds. Every goal you mark helps it with the rest: press it again after a few.
+      </p>
+      <p v-if="!findProblem && recorded.length < ENOUGH" class="hint">
+        {{ recorded.length }} of these streams {{ recorded.length === 1 ? 'is' : 'are' }} recorded. With fewer than {{ ENOUGH }} it only shows where to look<template v-if="recorded.length >= ENOUGH_MARKED">,
+        except in a stream you have marked a goal in</template>.
+      </p>
+      <p v-if="findErrors[match]" class="error" role="alert">{{ findErrors[match] }}</p>
+    </div>
 
     <!-- One row for each goal, one button for each stream: where it was marked, or "Mark". -->
     <div v-if="ready.length && urls.length" class="grid-wrap">
@@ -507,11 +596,12 @@ watch(() => props.match, () => {
             </th>
             <td v-for="url in urls" :key="url">
               <button
-                class="small cell" :class="{ primary: desk?.key === action.raw.key && desk?.url === url }"
-                :title="markOf(action, url) ? `Marked at ${formatPlace(markOf(action, url).at)} of the ${markOf(action, url).src === 'yt' ? 'stream' : 'recording'}` : 'Find this goal in this stream'"
+                class="small cell" :class="{ check: markOf(action, url)?.found, primary: desk?.key === action.raw.key && desk?.url === url }"
+                :title="markOf(action, url)?.found ? `Found by the tool at ${formatPlace(markOf(action, url).at)} of the recording: look at it` : markOf(action, url) ? `Marked at ${formatPlace(markOf(action, url).at)} of the ${markOf(action, url).src === 'yt' ? 'stream' : 'recording'}` : 'Find this goal in this stream'"
                 @click="openDesk(action, url)"
               >
                 <template v-if="cellJob(action, url) && isActive(cellJob(action, url))"><span class="spinner" aria-hidden="true" /> cutting</template>
+                <template v-else-if="markOf(action, url)?.found">Check {{ formatPlace(markOf(action, url).at) }}</template>
                 <template v-else-if="markOf(action, url)?.clip"><Icon name="check" /> {{ formatPlace(markOf(action, url).at) }}</template>
                 <template v-else-if="markOf(action, url)">marked {{ formatPlace(markOf(action, url).at) }}</template>
                 <template v-else>Mark</template>
@@ -611,16 +701,21 @@ watch(() => props.match, () => {
           <button class="small fixed" @click="step(5)">+5 s</button>
           <span class="muted numbers fixed">at {{ shown(now) }}</span>
           <span />
-          <button class="primary fixed" @click="markHere"><Icon name="scissors" /> The goal is here</button>
+          <button v-if="foundHere" class="primary fixed" @click="markAt(foundHere.at)"><Icon name="check" /> It is right</button>
+          <button class="fixed" :class="{ primary: !foundHere }" @click="markHere"><Icon name="scissors" /> The goal is here</button>
         </div>
-        <p class="hint">
+        <p v-if="foundHere" class="hint">
+          The tool found the goal at <strong class="numbers">{{ shown(foundHere.at) }}</strong>; the player starts {{ MARK_BEFORE }} s before it. If the
+          streamer sees the goal there, press <strong>It is right</strong>. If not, stop the video on the right moment and press <strong>The goal is here</strong>.
+        </p>
+        <p v-else class="hint">
           Shown: {{ shown(piece.zero) }} to {{ shown(piece.end) }}. Stop the video on the moment the streamer sees the goal and press the
           button: the clip is cut from {{ MARK_BEFORE }} s before it to {{ MARK_AFTER }} s after. For another part, choose a picture above.
         </p>
       </div>
       <p v-if="markOf(deskAction, desk.url)" class="row middle marked-line">
-        <Icon name="check" class="fixed" />
-        <span>Marked at {{ formatPlace(markOf(deskAction, desk.url).at) }} of the {{ markOf(deskAction, desk.url).src === 'yt' ? 'stream' : 'recording' }}.</span>
+        <Icon v-if="!markOf(deskAction, desk.url).found" name="check" class="fixed" />
+        <span>{{ markOf(deskAction, desk.url).found ? 'Found by the tool, not checked yet, at' : 'Marked at' }} {{ formatPlace(markOf(deskAction, desk.url).at) }} of the {{ markOf(deskAction, desk.url).src === 'yt' ? 'stream' : 'recording' }}.</span>
         <template v-if="cellJob(deskAction, desk.url) && isActive(cellJob(deskAction, desk.url))"><span class="running fixed"><span class="spinner" aria-hidden="true" /> {{ describe(cellJob(deskAction, desk.url)) }}</span></template>
         <button v-else-if="markOf(deskAction, desk.url).clip" class="small fixed" @click="emit('open', markOf(deskAction, desk.url).clip)"><Icon name="scissors" /> Open the clip</button>
       </p>
@@ -655,6 +750,9 @@ watch(() => props.match, () => {
 .grid th, .grid td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; white-space: nowrap; }
 .grid .stream-head { font-size: 13px; color: var(--muted); font-weight: 550; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .grid .cell { display: inline-flex; align-items: center; gap: 6px; }
+.grid .check:not(.primary) { border-color: var(--warn); color: var(--warn); }
+.find { margin-top: 14px; }
+.find .hint { margin: 8px 0 0; }
 .cell-error { white-space: normal; max-width: 220px; font-size: 12px; }
 /* The desk: one goal in one stream. */
 .desk { margin-top: 14px; padding: 12px; border: 1px solid var(--accent); border-radius: var(--radius); }

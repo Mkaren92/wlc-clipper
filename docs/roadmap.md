@@ -6,6 +6,7 @@ Last updated 2026-12-31. Update this file when something here changes.
 
 Version 1 of the spec is complete: all three "evenings".
 
+- "Find the reactions" (2026-12-31), above the table of "Mark goals by hand": from the sound of the match's recordings it finds where each streamer reacts to each action, cuts the clip where it is sure for the owner to check, and says where to look where it is not
 - A match's cards from the phone (2026-12-31): the Match day page's form has everything a card has, with the score and the scorers counted from the goals where they are left empty, "Full time" among the actions, and "Make the cards", which makes one match on the Cards page from them and replaces that one when it is made again
 - "Goal disallowed" (2026-12-31): a goal type that counts in neither the score nor the scorers and is silent on "Automatic"
 - Tick boxes on the recordings list (2026-12-31), to delete several with one question
@@ -81,7 +82,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-837 tests pass (on 2026-12-31 in WSL on a Windows 11 notebook, ffmpeg 4.4.2; the 822 of the day before passed on the work PC too, Linux). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
+847 tests pass (on 2026-12-31 in WSL on a Windows 11 notebook, ffmpeg 4.4.2; the 822 of the day before passed on the work PC too, Linux). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
 
 ## Waiting on the owner
 
@@ -115,6 +116,7 @@ Found at the first match recorded live, on the home PC on 2026-12-02, and after:
 
 ## Not verified
 
+- **"Find the reactions" on a second match (2026-12-31).** Measured on one match of 8 streams, all fans of one club, with three moments (`docs/decisions.md`), and driven in a hidden browser on a copy of the dashboard with those recordings. Not tried: another match, streamers of both clubs, the phone's real taps, more than 8 streams, and pressing it while recordings run. The next match is the test: count how many "Check" cells were right.
 - **The cards made from the phone (2026-12-31).** Tried by hand on a copy of the dashboard, with the owner's clubs and logos. Not tried: a real phone, a whole real match, and such cards in a finished video. The first match is the test: enter the actions on the phone, press "Make the cards", and look at the match on the Cards page.
 - **"Goal disallowed" in a finished compilation.** Its card, its silence and its chapter title are tested; no video was generated with one.
 - **One stream of 2026-12-30 came out in 8 files.** Its recording ended and went on again seven times; why is not known.
@@ -193,13 +195,13 @@ The owner was told about the rest on 2026-11-19 and accepted them as they are, a
 
 ## Next
 
-**Automating a match day** (agreed with the owner on 2026-12-30, planned in this order; the first three and the draft of the fifth are built):
+**Automating a match day** (agreed with the owner on 2026-12-30, planned in this order; the first four and the draft of the fifth are built):
 
 1. The Teams page: built.
 2. Planning a match: built (the Match day page). The owner names the two teams and the kick-off, for any match, also one of clubs not on the Teams page. The tool looks at which of the team's streamers are live and whether the stream's title is about this match (a fan channel can be live with a Q&A), and proposes the first 8; an unclear one waits for the owner. When two listed teams meet: the first 4 of each, a streamer on both lists counted once. At most 24 recordings, three matches at a time. Recording starts 5 minutes before kick-off, by itself with the clear ones if the owner has not answered, and ends two minutes after the owner says the match has ended.
 3. A phone page through ngrok, and only that page: built, and opened by the owner on their phone as a demo; off until `CLIPPER_PHONE=on` is in `.env` (`docs/phone.md`). Matches, recordings (how many, which streams), and the actions of the match (goal, red card, penalty, VAR and others) with the moment each was pressed. No paid football data service (the owner's choice). It touches the rule that only this machine reaches the dashboard, so the way in is settled first.
-4. Finding each streamer's reaction near an action. Not settled: comparing how loud all the streams are at once is an idea, not measured; reading the timer and guessing from one shout both failed before. Every recorded streamer is shown for every action.
-5. The video made by itself, reactions only, with no goal video beside them. **The draft is built** (2026-12-30, "Make the draft video"): from clips marked by hand, on a button. Left for later: doing it without the button, from reactions the tool found.
+4. Finding each streamer's reaction near an action: built (2026-12-31, "Find the reactions"), as proposals the owner checks. To be tried on another match, best one with streamers of both clubs, before anyone relies on it.
+5. The video made by itself, reactions only, with no goal video beside them. **The draft is built** (2026-12-30, "Make the draft video"): from clips marked by hand, on a button. It takes the reactions the tool found once the owner has checked them. Left for later: doing it without the button.
 6. The owner's review on the phone before anything is uploaded; the match's recordings deleted after the upload.
 
 It is meant to run on a notebook at home that is always on (Windows with WSL). The steps are in `docs/always-on.md`, written on 2026-12-30; the Windows ones have not been run. Uploading, deleting and starting recordings by themselves each change a rule in `CLAUDE.md`, so each rule is changed with the owner when its step is built.

@@ -11,7 +11,7 @@ import {
   parseMatchTime, parsePlace, parseTypedTime, pieceAround, readGoalTag, stripPlaces, TIMER_AFTER, USUAL_BREAK,
 } from '../src/marks/sums.js';
 import { probe } from '../src/probe.js';
-import { addActions, addStreams, attachPlans, draftText, MATCHES, newForm, placePlan, plannedForms, plansWait, readDraft, sortRecorded, urlsIn } from '../web/src/marksDraft.js';
+import { addActions, addStreams, attachPlans, draftText, MATCHES, newForm, placePlan, plannedForms, plansWait, readDraft, sortRecorded, takeFound, urlsIn } from '../web/src/marksDraft.js';
 import { run } from '../src/run.js';
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'clipper-marks-test-'));
@@ -264,6 +264,38 @@ describe('what happened, kept with the marks for the draft video', () => {
   });
 });
 
+describe('what "Find the reactions" found, put into a match', () => {
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((name) => `https://www.youtube.com/watch?v=${name.padEnd(11, '0')}`);
+  const form = newForm();
+  addStreams(form, [a, b, c, d]);
+  addActions(form, [{ id: 'xgoal0001', time: '21:08', label: 'Goal' }]);
+  const [action] = form.actions;
+  action.marks[a] = { src: 'rec:a', at: 100, clip: 'mine.mp4' };
+  const cell = (url, more) => ({ key: 'xgoal0001', url, src: `rec:${url.at(-11)}`, at: 50, ...more });
+
+  it('leaves the owner\'s marks, takes a clip as one to check, and only looks where it was not sure', () => {
+    const says = takeFound(form, [cell(a, { clip: 'other.mp4' }), cell(b, { clip: 'b.mp4' }), cell(c, {}), cell(d, { kept: 'd.mp4' }), cell('https://elsewhere', { clip: 'x.mp4' }), { ...cell(b, { clip: 'x.mp4' }), key: 'xgone' }]);
+    expect(action.marks).toEqual({ [a]: { src: 'rec:a', at: 100, clip: 'mine.mp4' }, [b]: { src: 'rec:b', at: 50, clip: 'b.mp4', found: true } });
+    expect(action.looks).toEqual({ [c]: { src: 'rec:c', at: 50 }, [d]: { src: 'rec:d', at: 50 } });
+    expect(says).toEqual([{ key: 'xgoal0001', url: d, text: expect.stringMatching(/You marked this one before/) }]);
+    // Asked again: a clip found before stays where it is now less sure, and moves where it is sure of another place.
+    takeFound(form, [cell(b, { at: 70 }), cell(c, { at: 60, clip: 'c.mp4' })]);
+    expect(action.marks[b]).toMatchObject({ at: 50, found: true });
+    expect([action.marks[c].at, action.looks[c]]).toEqual([60, undefined]);
+    takeFound(form, [cell(b, { at: 70, clip: 'b.mp4' })]);
+    expect(action.marks[b]).toMatchObject({ at: 70, found: true });
+  });
+
+  it('is kept over a reload with what is not checked yet, and the job that is still looking', () => {
+    form.find = { id: 'job-1', at: 5 };
+    const limits = { streams: 20, actions: 20 };
+    const [again, other] = readDraft(draftText([form, newForm(), newForm()], 0), limits).forms;
+    expect(again.actions[0]).toMatchObject({ marks: action.marks, looks: action.looks });
+    expect([again.find, other.find]).toEqual([{ id: 'job-1', at: 5 }, null]);
+    expect(readDraft(JSON.stringify({ matches: [{ find: 'x', actions: [{ time: '1:00', looks: { [a]: { src: '/etc', at: 1 } } }] }] }), limits).forms[0]).toMatchObject({ find: null, actions: [{ looks: {} }] });
+  });
+});
+
 describe('the marking desk, on a recording', () => {
   let dir;
   let outDir;
@@ -309,6 +341,22 @@ describe('the marking desk, on a recording', () => {
     expect(await desk.tempFile(path.basename(one))).toBe(one);
     expect(await desk.tempFile('../frame-0000000000000000-30.jpg')).toBeNull();
   }, 30_000);
+
+  it('does not mark a clip the tool found as the owner\'s, and never puts one in place of a clip the owner marked', async () => {
+    const given = { kind: 'rec', id: ID, time: 300, half: 'first', label: 'found' };
+    const found = await desk.clip({ ...given, at: 40, found: true });
+    expect(found).toMatchObject({ tagged: false, replaced: false });
+    const file = path.join(outDir, found.name);
+    expect((await probe(file)).goalMark).toBeUndefined();
+    // Found again: made again. Then the owner marks it, and it is the owner's.
+    expect(await desk.clip({ ...given, at: 42, found: true })).toMatchObject({ replaced: true });
+    expect(await desk.clip({ ...given, at: 41 })).toMatchObject({ name: found.name, replaced: true, tagged: true });
+    const mine = (await probe(file)).goalMark;
+    expect(mine).toBeGreaterThan(4.9);
+    expect(await desk.clip({ ...given, at: 60, found: true })).toEqual({ name: found.name, kept: true });
+    expect((await probe(file)).goalMark).toBe(mine);
+    await rm(file);
+  }, 60_000);
 
   it('cuts the piece around a place for the player, and keeps only the newest pieces', async () => {
     const piece = await desk.piece('rec', ID, 40);

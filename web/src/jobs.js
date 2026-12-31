@@ -19,6 +19,7 @@ const STEP_NAMES = {
   checking: 'checking the result',
   thinking: 'waiting for the AI service',
   listening: 'measuring where the voice gets loud',
+  comparing: 'comparing the streams',
   uploading: 'sending the video to YouTube',
   thumbnail: 'setting the thumbnail',
 };
@@ -141,6 +142,7 @@ export function describe(job) {
     'chat-clips': `Getting ${job.label}`,
     'mark-window': `Downloading ${job.label}`,
     'mark-clip': `Cutting ${job.label}`,
+    'mark-find': `Finding ${job.label}`,
     upload: `Uploading ${job.label} to YouTube`,
   }[job.kind] ?? job.label;
   if (job.status === 'queued') return `${what}: waiting for the job before it`;
@@ -149,7 +151,9 @@ export function describe(job) {
     // A job that makes several parts says which one it is on.
     // An upload says how much of the file has gone.
     const sent = job.step === 'uploading' && job.detail?.size ? `${Math.floor((job.detail.sent / job.detail.size) * 100)}% sent` : null;
-    const which = sent ?? (job.detail?.total ? `downloading clip ${Math.min(job.detail.done + 1, job.detail.total)} of ${job.detail.total}` : null);
+    const of = job.detail?.total ? `${Math.min(job.detail.done + 1, job.detail.total)} of ${job.detail.total}` : '';
+    const finding = job.kind === 'mark-find' && of ? `${job.step === 'clips' ? 'cutting clip' : 'listening to recording'} ${of}` : null;
+    const which = sent ?? finding ?? (job.detail?.total ? `downloading clip ${Math.min(job.detail.done + 1, job.detail.total)} of ${job.detail.total}` : null);
     // One that goes through several streams says which stream too.
     const where = job.detail?.streams > 1 ? ` (stream ${job.detail.stream} of ${job.detail.streams})` : '';
     return `${what}: ${which ?? STEP_NAMES[job.step] ?? (job.kind === 'part' || job.kind === 'combine' ? 'encoding' : 'starting')}${where}… ${seconds} s`;
@@ -174,6 +178,7 @@ export function describe(job) {
     'chat-check': job.result?.error ? `The chat check for ${job.label} did not work: ${job.result.error}` : `The chat moments of ${job.label} are checked.`,
     upload: `${job.label} is on YouTube, on ${job.result?.channelTitle}${job.result?.publishAt ? ', private until its publish time' : ` (${job.result?.privacy})`}.${job.result?.thumbnail === 'refused' ? ` Its thumbnail was not taken: ${job.result.thumbnailError}` : ''}`,
     'mark-window': `${job.label} is ready to look through on the Download page.`,
+    'mark-find': `${job.result?.cells?.filter((cell) => cell.clip).length ?? 0} reactions found and cut, for you to look at on the Download page.`,
     'mark-clip': `${job.result?.name} is in your videos${job.result?.replaced ? ', in place of the one made before' : ''}.`,
   }[job.kind];
 }

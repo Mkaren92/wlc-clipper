@@ -1085,6 +1085,55 @@ Asked for on 2026-12-30: enter a match's actions from the phone. Tailscale was c
 - **The same page as the dashboard's**, without the part about "Mark goals by hand", which is a form in the PC's browser. The names it offers come from `/api/match-day/names`, because the clubs list holds every logo.
 - **One tap first, details after.** The moment is what cannot be typed later. The time on the match clock is three number boxes, because a phone's number keys have no colon.
 
+## Finding each streamer's reaction
+
+Measured on 2026-12-31 on the one match the owner kept: Manchester United - Sunderland, 8 recordings, and three moments (a goal at 1:41, a missed penalty at 24:30, a goal at 66:31) marked by the owner in all 8. The marks were used only to count, never to find. Only the sound was used: the voice band (300 to 3000 Hz) every 0.1 s, as how unusual that loudness is for that stream (its rank, so a microphone that is silent between sentences and one with music under it compare).
+
+- **The streams are not at the same moment at the same time of day.** They were 22 s before to 52 s after the middle one. The gap is a stream's own and stays within 1 to 3 s, but it can jump: one stream by 13 s between the first goal and the penalty, one by more than a minute between the halves.
+- **One stream alone is not enough** (as found on 2026-12-09): the sharpest rise near the right moment was more than 10 s off for 8 of 24, with the exact kick-off given to it.
+- **Lined up, the goal is the loudest shared moment**: the first goal of each half came first in its half with no times given at all, the missed penalty fifth.
+- **What failed on the way:** following each stream's delay step by step through the match (from 2 to 12 of 24 right within 3 s as its settings were moved a little), and looking for where the loudness starts to rise, which is the attack before the goal. The loudest 3 seconds sit on the owner's marks.
+- **What held:** one question for the whole match. Which kick-off of each half, and which delay of each stream at each action, fit best together: every stream loud at the typed times, and the streams alike over each half when moved by those delays (likeness of each pair, within -40 to +80 s), with a price for a stream that jumps between two actions. A typed time may be up to 5 s wrong.
+
+| Of all answers | within 3 s | within 5 s | the tool says "sure" | right within 5 s when sure |
+|---|---|---|---|---|
+| By itself, ten different taps | 87% | 91% | 68% | 99% |
+| By itself, 16 other settings | 71% | 82% | 55% | 96% |
+| By itself, only 5 of the streams | 78% | 79% | 88% | 82% |
+| By itself, a typed time 4 s wrong | 66% | 75% | 68% | 85% |
+| First action marked by hand in each stream, ten taps | 94% | 94% | 81% | 100% |
+| First action marked by hand, only 5 of the streams | 95% | 98% | 92% | 97% |
+
+With only one action known, or only three streams, an earlier form of it was right within 5 s for 62% and 48%. These are the first measurements, made with throwaway scripts; what was built is measured below.
+
+- **How far to trust this.** One match, three moments, and the method was changed five times while looking at them, so the first row is the best case and the second nearer the truth. All 8 streamers were of one club: a goal that one half of the streamers cheers and the other half does not was not measured. The taps were made up (up to 45 s from the middle of the streams), since this match had none. The stream that shows several matches at once was wrong most often.
+- **A mark by hand and the tool's own finding are one method**: a mark fixes that stream's delay, and the rest follow better.
+- Reading 16 hours of sound took 11 s on the notebook, and one fit a few seconds.
+
+**Built the same day as "Find the reactions"** (`src/marks/find.js`, `react.js`, `loudness.js`), after the owner's yes to building it as proposals. The project's own code was measured again on the same match, 115 cases:
+
+| Of all answers | within 3 s | within 5 s | says "sure" | right within 5 s when sure |
+|---|---|---|---|---|
+| All 8 streams, only the planned kick-off | 92% | 92% | 58% | 100% |
+| All 8, with made-up taps | 89% | 92% | 49% | 100% |
+| 7 of the streams | 82% | 86% | 47% | 95% |
+| 6, 5, 4 and 3 of the streams | 69, 67, 68, 56% | 75, 73, 72, 64% | never | |
+| 5 of the streams, first action marked in each | 83% | 87% | 65% | 97% |
+| One mark in one stream | 84% | 88% | 50% | 94% |
+| A typed time 4 s wrong | 82% | 83% | 47% | 97% |
+| A typed time 15 s wrong | 69% | 71% | 60% | 86% |
+| One action alone | 58% | 79% | 38% | 89% |
+| Pressed one minute after the 24:30, or the 66:31 | 69, 88% | 75, 92% | 50, 21% | 88, 100% |
+
+- **"Sure" is four ways of asking that agree within 3 s**, and a place clearly better than the next. The margin alone, as in the first measurements, called 90% of the answers with 3 streams sure, and a third of those were right. With 6 streams one sure answer in eight was wrong and with 4 or 5 one in six, so it takes 7, or 5 in a stream with a mark of the owner's. The wrong ones among the sure were mostly 5 to 10 s off, and mostly in the stream that follows several matches.
+- **A stream may be 60 s before to 80 s after the middle one**, wider than first measured with: one stream stood 41.8 s before it, outside the 40 s searched. From the mark of a single stream it is 110 s both ways, since that stream may be the first or the last.
+- **100 beginnings for the search.** With 30 the number of sure answers went from 12 to 18 with the order the streams were listed in, and one was wrong; with 100 and with 300 it was 14 to 17 and the answers were the same in every order. A match of 20 streams and 10 actions gets 30, which took 18 s.
+- **A mistake of 3 s that the numbers did not show.** ffmpeg counts a transport stream from its first sound when only the sound is asked for, and in four of the 8 recordings the sound begins 1 or 3 s after the picture. The marks used for counting had been located the same way, so both were wrong together. A test on a file with late sound found it. After that the clips themselves were compared: each clip the tool cut, by its sound, with the clip the owner had marked for the same moment. With the final code 12 clips of the 24, the furthest 2.0 s away.
+- **Not one job for each clip.** The page takes a clip from the list of finished jobs, which holds 50; a match can have more clips than that.
+- **A delay that changes at half time** (the owner's case, 2026-12-31: a streamer's timer 15 s off, stopped at the break and started again 35 s off). The timer is not read, but the delay does change like that: in the measured match one stream went from 17 s behind the middle to 43 s ahead of it. Each of the 8 streams was moved by 20 s at half time in the real recordings, forwards and back, with and without the first goal marked: the goal after it was right in 15 of 32, mostly exactly 20 s off otherwise, because a changed delay costs 6 and the first half's was kept; and 4 of the 17 "sure" ones were wrong. Marking the first goal did not help. Letting the delay change for nothing there found more of those goals (24 of 32) and lost others (all 8 streams as recorded: 90% down to 78%). So the place stays the first look's, and it is sure only if the look with a free change gives it too: 0 of 13 sure ones wrong, and with moves of 40 s 1 of 14 (10 s off, in the stream that follows several matches; 2 of 15 before). It costs about 7 sure answers in a hundred. The table above is with it.
+- **What the streamers say was tried and not built** (2026-12-31, the owner asked whether an LLM or another way would help). The 24 windows of 3 minutes were transcribed here with large-v3-turbo, and a list of words written beforehand ("goal", "scored", "missed", "yes", "no way") counted beside the loudness. Alone it pointed within 5 s of the mark in 5 of 24; added, it took all 8 streams from 90% to 84% and 7 streams from 86% to 70%. The times of the words were right (0.1 s from the sound) and as many words were heard after a goal as elsewhere: they are just not those words. An LLM reading the text was not tried: it would send the streamers' words out, so it waits until the next match shows whether it is needed.
+- **Not measured:** a second match, a goal only half of the streamers cheer, real taps, and more than 8 streams.
+
 ## A computer that stays on
 
 - **A window in the Startup folder, not a service.** Microsoft's page says that systemd services do not keep Ubuntu alive under WSL, so something in Windows has to hold it; a window the owner can see also shows what is wrong. The price: it needs a sign-in after a restart.

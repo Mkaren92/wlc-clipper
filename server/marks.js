@@ -6,7 +6,8 @@
 // and cutting a clip are jobs, so they wait their turn like any other work. The browser names a
 // source (`rec` and a recording's id, `win` and a stretch's id) and never a path.
 import { z } from 'zod';
-import { formatMatchTime, formatPlace, MAX_MATCH_SECONDS } from '../src/marks/sums.js';
+import { formatMatchTime, formatPlace, MAX_MARK_ACTIONS, MAX_MARK_STREAMS, MAX_MATCH_SECONDS } from '../src/marks/sums.js';
+import { readPlans } from '../src/matchDay/plans.js';
 import { readSources } from '../src/sources.js';
 import { HttpError } from './http.js';
 
@@ -22,6 +23,30 @@ const clipRequest = z.strictObject({
   label: z.string().max(200).default(''),
 });
 
+const findRequest = z.strictObject({
+  streams: z.array(z.string().min(1).max(300)).min(2).max(MAX_MARK_STREAMS),
+  actions: z.array(z.strictObject({
+    key: z.string().regex(/^[\w-]{1,40}$/),
+    time: z.number().finite().min(0).max(MAX_MATCH_SECONDS),
+    half: z.enum(['first', 'second']),
+    label: z.string().max(200).default(''),
+    // Only the owner's own marks: what the tool found before is looked for again.
+    marks: z.array(z.strictObject({ url: z.string().min(1).max(300), src: z.string().max(210), at: seconds })).max(MAX_MARK_STREAMS).default([]),
+  })).min(1).max(MAX_MARK_ACTIONS),
+});
+
+/**
+ * The planned match these actions and streams are of, or null: the one an action was entered for, else
+ * the one that most of the streams were recorded for.
+ */
+function planOf(plans, { streams, actions }) {
+  const entered = plans.find((plan) => plan.actions.some((one) => actions.some((action) => action.key === one.id)));
+  if (entered) return entered;
+  const shared = (plan) => plan.recorded.filter((one) => streams.some((url) => url.endsWith(`=${one.videoId}`))).length;
+  const best = plans.reduce((most, plan) => (most === null || shared(plan) > shared(most) ? plan : most), null);
+  return best && shared(best) > streams.length / 2 ? best : null;
+}
+
 /** An error from the desk, with the status it carries (404, 416), or 400. */
 const asHttp = (error) => new HttpError(error.status ?? 400, error.message);
 
@@ -29,11 +54,12 @@ const asHttp = (error) => new HttpError(error.status ?? 400, error.message);
  * @param {import('express').Express} app
  * @param {object} options
  * @param {ReturnType<import('../src/marks/marks.js').createMarkDesk>} options.desk
+ * @param {ReturnType<import('../src/marks/find.js').createFinder>} options.finder
  * @param {ReturnType<import('./jobs.js').createJobs>} options.jobs
  * @param {string} options.dataDir
  * @param {import('../src/fetch.js').Downloader} [options.downloader]   replaced in tests
  */
-export function addMarkRoutes(app, { desk, jobs, dataDir, downloader }) {
+export function addMarkRoutes(app, { desk, finder, jobs, dataDir, downloader }) {
   // How much of a source there is so far, and whose stream it is.
   app.get('/api/marks/source/:kind/:id', async (req, res) => {
     const parsed = z.strictObject({ kind, id }).safeParse(req.params);
@@ -79,6 +105,18 @@ export function addMarkRoutes(app, { desk, jobs, dataDir, downloader }) {
     const sources = await readSources(dataDir);
     const job = jobs.add('mark-window', `10 minutes of a stream around ${formatPlace(parsed.data.at)}`, (onStep) =>
       desk.window({ ...parsed.data, sources, downloader, onStep }));
+    res.status(202).json(job);
+  });
+
+  // Finds the reactions in the recordings, and cuts the clips of those it is sure of (src/marks/find.js).
+  app.post('/api/marks/find', async (req, res) => {
+    const parsed = findRequest.safeParse(req.body);
+    if (!parsed.success) throw new HttpError(400, z.prettifyError(parsed.error));
+    const { streams, actions } = parsed.data;
+    const plan = planOf(await readPlans(dataDir), parsed.data);
+    const tapped = new Map((plan?.actions ?? []).map((action) => [action.id, action.at]));
+    const job = jobs.add('mark-find', `the reactions to ${actions.length === 1 ? '1 action' : `${actions.length} actions`} in ${streams.length} streams`, (onStep) =>
+      finder.find({ streams, actions: actions.map((action) => ({ ...action, tap: tapped.get(action.key) ?? null })), kickoff: plan?.kickoff ?? null, onStep }));
     res.status(202).json(job);
   });
 

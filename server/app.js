@@ -25,6 +25,7 @@ import { addCombinationRoutes } from './combinations.js';
 import { addCompilationRoutes } from './compilations.js';
 import { HttpError } from './http.js';
 import { createJobs } from './jobs.js';
+import { createFinder } from '../src/marks/find.js';
 import { createMarkDesk } from '../src/marks/marks.js';
 import { createRecorder } from '../src/record.js';
 import { readSources } from '../src/sources.js';
@@ -516,7 +517,7 @@ export function createApp({ inDir, outDir, briefsDir, partsDir, dataDir, soundsD
   addRecordingRoutes(app, { recorder, jobs });
   // Goal clips marked by hand (src/marks/), from the recordings or from stretches of finished streams.
   const desk = createMarkDesk({ recorder, outDir: inDir, tempDir: marksDir ?? path.join(os.tmpdir(), `clipper-marks-${createHash('sha256').update(path.resolve(dataDir)).digest('hex').slice(0, 12)}`) });
-  addMarkRoutes(app, { desk, jobs, dataDir, ...(downloader ? { downloader } : {}) });
+  addMarkRoutes(app, { desk, finder: createFinder({ desk, recorder }), jobs, dataDir, ...(downloader ? { downloader } : {}) });
   addSourceRoutes(app, { dataDir, inDir, jobs, downloader, pictureDownload, cacheDir: path.join(outDir, '.cache'), transcriber: () => transcriber ?? getTranscriber() });
   addTeamRoutes(app, { dataDir });
   // Planned matches: their streams found, recorded and stopped by the clock (src/matchDay/).

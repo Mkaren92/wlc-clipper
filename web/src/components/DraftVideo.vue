@@ -49,6 +49,8 @@ const rows = computed(() => fillFromNames(props.actions.map(({ raw, seconds, set
 })));
 const problem = computed(() => (props.unread ? 'Correct the time of the action above first.'
   : draftProblem({ home: home.value, away: away.value, actions: rows.value }) || (props.cutting ? 'Clips of this match are still being cut.' : '')));
+/** Clips the tool found that the owner has not looked at yet: none of them goes into a video. */
+const unseen = computed(() => props.actions.reduce((sum, { raw }) => sum + props.streams.filter(({ url }) => raw.marks?.[url]?.found).length, 0));
 const mine = computed(() => drafting.match === props.match);
 /** Another kind has other types. */
 function setKind(action, kind) {
@@ -63,7 +65,7 @@ async function make() {
   if (problem.value) return;
   await makeDraft(props.match, {
     home: home.value, away: away.value, fullTime: plan.value?.actions.findLast((one) => one.kind === 'fulltime') ?? null,
-    actions: rows.value.map(({ raw, ...row }) => ({ ...row, marked: props.streams.map(({ url, name }) => ({ url, name, clip: raw.marks?.[url]?.clip ?? '' })) })),
+    actions: rows.value.map(({ raw, ...row }) => ({ ...row, marked: props.streams.map(({ url, name }) => ({ url, name, clip: raw.marks?.[url]?.found ? '' : raw.marks?.[url]?.clip ?? '' })) })),
   });
 }
 </script>
@@ -97,6 +99,7 @@ async function make() {
       <input v-if="row.kind && row.kind !== 'other'" :value="row.who" type="text" maxlength="80" autocomplete="off" :placeholder="whoLabel(row.kind, row.type)" :aria-label="`${whoLabel(row.kind, row.type)} at ${row.name}`" @input="row.raw.who = $event.target.value" />
       <span v-if="more(row)" class="muted">{{ more(row) }}</span>
     </div>
+    <p v-if="unseen" class="hint">{{ unseen }} {{ unseen === 1 ? 'clip' : 'clips' }} the tool found {{ unseen === 1 ? 'is' : 'are' }} not checked yet, and will be left out.</p>
     <div class="row middle end">
       <button class="primary fixed" :disabled="Boolean(problem) || drafting.busy" @click="make">
         <span v-if="drafting.busy && mine" class="spinner" aria-hidden="true" /><Icon v-else name="layers" /> {{ drafting.busy && mine ? 'Drawing the cards…' : 'Make the draft' }}

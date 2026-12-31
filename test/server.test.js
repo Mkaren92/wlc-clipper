@@ -656,6 +656,16 @@ describe('sources and fetching', () => {
     expect((await api('/api/marks/source/file/..%2F..%2Fsecret')).status).toBe(404);
     expect((await api('/api/marks/frame/rec/..%2F..%2Fsecret/0')).status).toBe(404);
     expect((await api('/api/marks/clip', { method: 'POST', body: { kind: 'win', id: 'w000000000000', at: 5, time: 1268, half: 'first' } })).status).toBe(404);
+    // Finding the reactions: refused when it is not a match, and a job that says so when nothing is recorded.
+    const find = (body) => api('/api/marks/find', { method: 'POST', body });
+    const action = { key: 'xgoal0001', time: 1268, half: 'first', label: '10', marks: [] };
+    const two = ['aaaaaaaaaaa', 'bbbbbbbbbbb'].map((id) => `https://www.youtube.com/watch?v=${id}`);
+    for (const body of [{ streams: two.slice(1), actions: [action] }, { streams: two, actions: [] }, { streams: two, actions: [{ ...action, key: '../x' }] }, { streams: two, actions: [{ ...action, file: '/etc' }] }]) expect((await find(body)).status).toBe(400);
+    const started = await find({ streams: two, actions: [action] });
+    expect(started).toMatchObject({ status: 202, data: { kind: 'mark-find', label: 'the reactions to 1 action in 2 streams' } });
+    let job = started.data;
+    while (job.finishedAt === null) job = (await api('/api/jobs')).data.find((one) => one.id === job.id);
+    expect(job).toMatchObject({ status: 'failed', error: expect.stringMatching(/None of these streams is recorded here/) });
     expect((await fetch(`${base}/media/marks/..%2F..%2Fsecret.mp4`)).status).toBe(404);
 
     await api('/api/sources', { method: 'PUT', body: source('agreed') });
