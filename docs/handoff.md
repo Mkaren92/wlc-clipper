@@ -1,20 +1,20 @@
 # Handoff: where the work stands, for the next Claude Code session
 
-Written on 2026-12-30, brought up to date on 2026-12-31 on the Windows 11 notebook. Read `CLAUDE.md` first: its rules hold everywhere. This file adds where the work stands and how the owner likes to work. **When it no longer describes the present, bring it up to date or delete it.**
+Written on 2026-12-30, brought up to date on 2027-01-02 on the Windows 11 notebook. Read `CLAUDE.md` first: its rules hold everywhere. This file adds where the work stands and how the owner likes to work. **When it no longer describes the present, bring it up to date or delete it.**
 
 ## Where the work stands
 
 The goal is a match day with little work by hand. The plan and its six steps are under "Next" in `docs/roadmap.md`; the reasons are in `docs/decisions.md`.
 
-| Step | State on 2026-12-31 |
+| Step | State on 2027-01-02 |
 |---|---|
 | 1. Teams page | Built, in use |
 | 2. Match day page: finds and records a planned match's streams | Used on 2026-12-30 for two real matches at once, 16 streams. One stream came out in 8 files; why was not looked into |
 | 3. The page on the phone, through ngrok | In use. The owner found its form for actions too small, and it was made larger (below) |
 | 5, first half. "Make the draft video" from marked clips | Built. A video of one of the two matches was made and uploaded |
 | The Windows 11 notebook | In use, with sync connected. `docs/always-on.md` has not been run |
-| **4. Finding each streamer's reaction by itself** | **Built on 2026-12-31 as "Find the reactions", at the owner's word. Measured on one match only** |
-| **5, second half, and 6. The videos and their upload with only the phone** | **Built on 2026-12-31 as "Make the videos". The owner ran it from their phone the same day and uploaded both videos as private. Deleting recordings: not begun** |
+| **4. Finding each streamer's reaction by itself** | **Built on 2026-12-31 as "Find the reactions", at the owner's word. Wrong on the second match (2027-01-02), mended the same day, then right in all 48 places** |
+| **5, second half, and 6. The videos and their upload with only the phone** | **Built on 2026-12-31 as "Make the videos". The owner has made and uploaded (as private) the videos of two matches with it. Deleting recordings: not begun** |
 
 ## Built on 2026-12-31
 
@@ -33,7 +33,8 @@ Committed and pushed the same day, together with some changes from the day befor
 One press on the Match day page or the phone (`src/matchDay/video.js`, `server/matchVideos.js`, `web/src/components/MatchVideos.vue`). The rules are in `CLAUDE.md`, the numbers in `docs/decisions.md`, "A match's videos with only the phone".
 
 - **It worked from the owner's phone on 2026-12-31**, sign-in and private uploads included, on the match the clip finder was measured on: 21 of 22 clips right, the wrong one on the list of places to look at. The clips, cards and compilations of that try were deleted at the owner's word.
-- **Ask after the next match**, best one with streamers of both clubs: how many of the listed places were wrong, and which of the two videos was published.
+- **The second match, 2027-01-02** (Brighton - Manchester United, six goals, 8 streams): all 24 clips of the first run were wrong, since the goals were entered minutes after they happened. After the fix the owner ran it again and said the clips are right: 48, none missing. What was wrong and what was changed is in `docs/decisions.md`, "The second match".
+- **Ask after the next match**, best one with streamers of both clubs, or one with a single goal (the case that can still go wrong): how many of the listed places were wrong, and which of the two videos was published.
 - Offered for later, if missed: leaving one wrong clip out on the phone.
 
 ## The notebook
@@ -42,12 +43,12 @@ About 920 GB free, 64 GB of memory (Ubuntu gets 31), 20 processor threads, an NV
 
 ## Step 4, built, and what it still needs
 
-The owner kept one match of 2026-12-30 for this, on the notebook: 8 recordings of about two hours, each in one piece (25 GB), and 24 clips, the same three moments (1:41, 24:30 and 66:31 on the match clock) marked in all 8. Each clip carries its mark inside the file (`goalTag` in `src/marks/sums.js`); where each mark is in its recording is only in that computer's browser, in the match's form on the Download page. The owner was asked to delete none of it, and not to clear that form, until this is measured. Recordings and marks do not sync.
+It was measured on one match of 2026-12-30: 8 recordings of about two hours, and 24 clips, the same three moments (1:41, 24:30 and 66:31 on the match clock) marked by the owner in all 8. Each clip carries its mark inside the file (`goalTag` in `src/marks/sums.js`). The owner has deleted those recordings since; the clips are kept (below). Recordings and marks do not sync.
 
 - **It is built** (2026-12-31): the button "Find the reactions" above the table of "Mark goals by hand". The code is `src/marks/find.js`, `react.js`, `loudness.js` and `reactProcess.js`; how it works, the numbers and what they are worth are in `docs/decisions.md`, "Finding each streamer's reaction"; its rules are in `CLAUDE.md`.
 - **Ask how it went after the next match**: how many "Check" cells were right, and whether any sure one was far off. Best a match with streamers of both clubs.
-- **Measuring again**: the scripts are in `~/clipper-measure` on the notebook, outside the project. `check1.mjs` listens to the recordings and compares one run with the marks, `check2.mjs` and then `rules.mjs` run the 115 cases (about a minute), `real.mjs` and then `ends.py` cut the clips into a temporary folder and compare them with the owner's by sound (`ends.py` needs numpy: run it with the project's `.venv/bin/python`). They read where each mark is from `truth.json`, made by `truth.py`. `halftime.mjs` moves each stream at half time; `variants.mjs` and `agree.mjs` compared the ways of handling that, from a copy of the code before it (`react-before-half-time.js`); `words.py` and `said.py` are the try with spoken words.
-- **Keep the 8 recordings and 24 clips** until a second match is marked: they are the only answers to test against. The clips are in `~/clips-marked-by-hand/` on the notebook since 2026-12-31, outside the project, with their checksums; the scripts read them there.
+- **Measuring again**: the scripts are in `~/clipper-measure` on the notebook, outside the project. They were written for the first match and need its recordings, so for another match they have to be given that one's recordings and places. `check1.mjs` listens to the recordings and compares one run with the marks, `check2.mjs` and then `rules.mjs` run the 115 cases (about a minute), `real.mjs` and then `ends.py` cut the clips into a temporary folder and compare them with the owner's by sound (`ends.py` needs numpy: run it with the project's `.venv/bin/python`). They read where each mark is from `truth.json`, made by `truth.py`. `halftime.mjs` moves each stream at half time; `variants.mjs` and `agree.mjs` compared the ways of handling that, from a copy of the code before it (`react-before-half-time.js`); `words.py` and `said.py` are the try with spoken words.
+- **What there is to test against now:** the 8 recordings of the second match, as long as the owner keeps them (in `recordings/` on 2027-01-02; the clips cut from them are right, and the owner was asked to keep the recordings only until they had looked at those), and the 24 clips of the first, which are in `~/clips-marked-by-hand/` on the notebook since 2026-12-31, outside the project, with their checksums; the scripts read them there.
 - **What failed before**, so it is not tried again as if new: listening for words such as "goal", reading the match timer off the picture, and guessing from one streamer's shout (wrong on about half the clips). Both are in `docs/decisions.md`.
 - The owner gives each action's kind and time by hand, from the phone or the PC. The search is only for the moment in each stream near it. Every recorded streamer is shown for every action.
 - `draftOf` in `src/compilation/draft.js` takes a plain list of actions with clips. Found reactions go into it once the owner has checked them.

@@ -47,7 +47,7 @@ printf 'CLIPPER_PHONE_LOGIN=%s\n' 'you@gmail.com' >> .env
 
 ## A video with only the phone
 
-1. During the match enter each goal, card and penalty with its **time on the match clock**: the clips are looked for by it.
+1. During the match enter each goal, card and penalty with its **time on the match clock**: the clips are looked for by it. Entering it some minutes later is fine.
 2. Press "The match has ended" and wait two minutes, until the recordings have stopped.
 3. Press **Make the videos**. It takes some minutes; the page may be closed meanwhile.
 4. Read the titles, change them if you like, and press **Upload both as private**.

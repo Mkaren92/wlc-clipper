@@ -1,11 +1,12 @@
 # Roadmap
 
-Last updated 2026-12-31. Update this file when something here changes.
+Last updated 2027-01-02. Update this file when something here changes.
 
 ## Built
 
 Version 1 of the spec is complete: all three "evenings".
 
+- Goals entered minutes late are found (2027-01-02): on the second match all 24 clips were of the wrong moment, because the tool took a goal to have happened when it was entered, and took a big chance for the only goal of the first half. With both mended the owner ran it again: 48 clips of six goals in 8 streams, all right
 - "Make the videos" (2026-12-31), on the Match day page and, behind a Google sign-in, on the phone: finds the reactions, cuts the clips, makes the cards and two videos (sure and almost sure clips; only sure ones), says which places to look at, and uploads both as private on one press
 - "Find the reactions" (2026-12-31), above the table of "Mark goals by hand": from the sound of the match's recordings it finds where each streamer reacts to each action, cuts the clip where it is sure for the owner to check, and says where to look where it is not
 - A match's cards from the phone (2026-12-31): the Match day page's form has everything a card has, with the score and the scorers counted from the goals where they are left empty, "Full time" among the actions, and "Make the cards", which makes one match on the Cards page from them and replaces that one when it is made again
@@ -83,7 +84,7 @@ Version 1 of the spec is complete: all three "evenings".
 - Uploading to YouTube (2026-12-01): the Upload page sends a clip or a generated compilation to one of the owner's own channels through Google's official API: private, unlisted or public, or private until a publish time; a compilation with its thumbnail; a record of what went where, and "Check" for how a video stands. Needs the owner's own Google Cloud project (`docs/youtube-upload.md`)
 - AI help, optional, through Claude Code's command line (no key) or OpenAI (with a key): `suggest` and "Suggest moments" propose ranges with a hook, title and description; "Suggest fixes" proposes caption word corrections
 
-858 tests pass (on 2026-12-31 in WSL on a Windows 11 notebook, ffmpeg 4.4.2; the 822 of the day before passed on the work PC too, Linux). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
+860 tests pass (on 2027-01-02 in WSL on a Windows 11 notebook, ffmpeg 4.4.2; the 822 of 2026-12-30 passed on the work PC too, Linux). None of them cover the dashboard's pages, none call the real AI service, and none reach YouTube, Twitch or Google (uploading is tested against a stand-in).
 
 ## Waiting on the owner
 
@@ -112,13 +113,14 @@ Version 1 of the spec is complete: all three "evenings".
 
 Found at the first match recorded live, on the home PC on 2026-12-02, and after:
 
+- **A match with one action and a louder moment near it** (2027-01-02): "Find the reactions" and "Make the videos" can take that moment for the action and call it sure. Each goal of the second match asked for alone was right in all 8 streams in 11 of 18 tries (`docs/decisions.md`). "Sure" would have to ask whether another kick-off fits as well; that needs measuring first.
 - **Two recordings fell a quarter of an hour behind the live stream** (2026-12-10, ISKO and Simz): at half-time their newest pictures showed 38:33 and 37:34, and they grew at about 0.6 of real time while ten others kept up. Picture and sound stayed together. The cause is not known. Parts from them wait until the recording reaches the goal. Probably the same cause as the six of 2026-12-12 (each recording downloading the sound of the largest version), fixed on 2026-12-13; not yet seen at a match.
 - **The Upload page's bar stayed at 0%** while a 685 MB compilation was sent in 61 s (8 MB pieces) and the job finished; the video arrived. One way for this to happen was mended on 2026-12-22: a page that never got an answer to one look at the jobs stopped looking for good. Whether that was the cause is not known, and no real upload has been watched since.
 
 ## Not verified
 
-- **"Make the videos" on a second match (2026-12-31).** The owner ran it from their phone, behind the Google sign-in, and uploaded both videos as private; it was the match the clip finder was measured on. Not tried: another match, streamers of both clubs, and a run while other matches are recorded. The next match is the test.
-- **"Find the reactions" on a second match (2026-12-31).** Measured on one match of 8 streams, all fans of one club, with three moments (`docs/decisions.md`), and driven in a hidden browser on a copy of the dashboard with those recordings. Not tried: another match, streamers of both clubs, the phone's real taps, more than 8 streams, and pressing it while recordings run. The next match is the test: count how many "Check" cells were right.
+- **"Make the videos" with streamers of both clubs.** The owner has made two matches with it and uploaded all four videos as private: 2026-12-31 from their phone, behind the Google sign-in, and 2027-01-02, with the recordings of two other matches starting meanwhile (48 clips, all right after the fix of that day). Not tried: streamers of both clubs, and a match with a single goal since the fix (see "Known faults").
+- **"Find the reactions" from its own button, at a match.** The sums are those of "Make the videos", measured on two matches of 8 streams, with the owner's real entry times in the second (`docs/decisions.md`). The button itself was driven only in a hidden browser on a copy of the dashboard. Not tried: streamers of both clubs, more than 8 streams, and pressing it while the match is on.
 - **The cards made from the phone (2026-12-31).** Tried by the owner on their phone, after the match, with three actions; the four cards were right in both finished videos. Not tried: entering the actions while a match is on, and red cards, VAR and disallowed goals from the phone.
 - **"Goal disallowed" in a finished compilation.** Its card, its silence and its chapter title are tested; no video was generated with one.
 - **One stream of 2026-12-30 came out in 8 files.** Its recording ended and went on again seven times; why is not known.
@@ -202,7 +204,7 @@ The owner was told about the rest on 2026-11-19 and accepted them as they are, a
 1. The Teams page: built.
 2. Planning a match: built (the Match day page). The owner names the two teams and the kick-off, for any match, also one of clubs not on the Teams page. The tool looks at which of the team's streamers are live and whether the stream's title is about this match (a fan channel can be live with a Q&A), and proposes the first 8; an unclear one waits for the owner. When two listed teams meet: the first 4 of each, a streamer on both lists counted once. At most 24 recordings, three matches at a time. Recording starts 5 minutes before kick-off, by itself with the clear ones if the owner has not answered, and ends two minutes after the owner says the match has ended.
 3. A phone page through ngrok, and only that page: built, and opened by the owner on their phone as a demo; off until `CLIPPER_PHONE=on` is in `.env` (`docs/phone.md`). Matches, recordings (how many, which streams), and the actions of the match (goal, red card, penalty, VAR and others) with the moment each was pressed. No paid football data service (the owner's choice). It touches the rule that only this machine reaches the dashboard, so the way in is settled first.
-4. Finding each streamer's reaction near an action: built (2026-12-31, "Find the reactions"), as proposals the owner checks. To be tried on another match, best one with streamers of both clubs, before anyone relies on it.
+4. Finding each streamer's reaction near an action: built (2026-12-31, "Find the reactions"), as proposals the owner checks. Right on a second match once a fault was mended (2027-01-02). Still to be tried with streamers of both clubs.
 5. The video made by itself, reactions only, with no goal video beside them. **The draft is built** (2026-12-30, "Make the draft video"): from clips marked by hand, on a button. It takes the reactions the tool found once the owner has checked them. **Without that check: built too** (2026-12-31, "Make the videos"), as two videos.
 6. The upload from the phone: **built** (2026-12-31), both videos as private; the owner looks at them in YouTube Studio. Left: leaving one wrong clip out on the phone and making the video again, if it is missed; and the match's recordings deleted after the upload.
 

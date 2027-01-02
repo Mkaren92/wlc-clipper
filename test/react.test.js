@@ -35,10 +35,10 @@ const waves = (() => {
   for (let at = KICKOFF - 600; at < SECOND + 3300; at += 20 + random() * 60) list.push({ at, loud: 4 + random() * 8, long: 2 + random() * 5 });
   return [...list.filter((wave) => happened.every((at) => Math.abs(wave.at - at) > 30)), ...happened.map((at) => ({ at, loud: 22, long: 6 }))];
 })();
-function stream(delay, seed, began = KICKOFF - 300 + seed * 11, seconds = 7800) {
+function stream(delay, seed, began = KICKOFF - 300 + seed * 11, seconds = 7800, crowd = waves) {
   const random = noise(seed + 10);
   const levels = Array.from({ length: seconds / STEP }, () => -45 + random() * 6);
-  for (const { at, loud, long } of waves) {
+  for (const { at, loud, long } of crowd) {
     const from = Math.round((at + delay - began) / STEP);
     for (let i = Math.max(0, from); i < Math.min(levels.length, from + long / STEP); i++) levels[i] += loud;
   }
@@ -95,6 +95,28 @@ describe('finding where each streamer reacts', () => {
     expect(found[2].filter((one) => one.sure)).toHaveLength(streams.length - 1); // the others are as sure as before
   }, 60_000);
 
+  it('finds goals that were entered minutes after they happened', () => {
+    // 2027-01-02: entered 2 to 5.5 minutes late, the whole second half was looked for too late, and surely.
+    const second = [300, 900, 1200].map((clock) => ({ seconds: 2700 + clock, half: 'second', tap: SECOND + clock + 160 + clock / 10 }));
+    const crowd = [...waves.filter((wave) => wave.at < SECOND || Math.abs(wave.at - SECOND - 300) > 30 && Math.abs(wave.at - SECOND - 900) > 30), ...[300, 900].map((clock) => ({ at: SECOND + clock, loud: 22, long: 6 }))];
+    const found = findReactions({ streams: DELAYS.map((delay, i) => stream(delay, i, undefined, undefined, crowd)), actions: second, kickoff: KICKOFF });
+    found.forEach((row, i) => row.forEach((one, s) => expect(Math.abs(one.at - SECOND - [300, 900, 1200][i] - DELAYS[s])).toBeLessThan(5)));
+  }, 60_000);
+
+  it('does not take a louder moment for the only goal of a half when the other half says it cannot be', () => {
+    // The same day: one goal in the first half, and a big chance missed after it that every streamer shouted louder at.
+    const again = FIRST + 62.5 * 60; // a short break, as on that day
+    const goals = [happened[0], again + 300, again + 1200];
+    const chance = { at: happened[0] + 150, loud: 30, long: 9 };
+    const crowd = [...waves.filter((wave) => wave.loud < 22 && [...goals, chance.at].every((at) => Math.abs(wave.at - at) > 30)), chance, ...goals.map((at) => ({ at, loud: 22, long: 6 }))];
+    const heard = DELAYS.map((delay, i) => stream(delay, i, undefined, undefined, crowd));
+    const first = (asked) => findReactions({ streams: heard, actions: asked, kickoff: KICKOFF })[0].map((one, s) => one.at - DELAYS[s]);
+    const second = [300, 1200].map((clock) => ({ seconds: 2700 + clock, half: 'second' }));
+    for (const at of first([actions[0], ...second])) expect(Math.abs(at - happened[0])).toBeLessThan(5);
+    // Alone, nothing tells the goal from the chance.
+    expect(Math.abs(first([actions[0]])[0] - chance.at)).toBeLessThan(5);
+  }, 60_000);
+
   it('looks for the kick-offs where a mark, a tap or the plan puts them', () => {
     const ask = (more) => kickoffs({ actions, marks: [], kickoff: null, ...more });
     expect(ask({})).toEqual({ first: null, second: null });
@@ -102,10 +124,12 @@ describe('finding where each streamer reacts', () => {
     expect(planned.first[0]).toBeLessThan(FIRST);
     expect(planned.second[0]).toBeLessThan(SECOND);
     expect(planned.second[1]).toBeGreaterThan(SECOND);
-    // Tapped 20 s late: near it. Tapped the next morning: as if it was not.
-    const tapped = (tap) => ask({ kickoff: KICKOFF, actions: [{ ...actions[0], tap }, actions[1], actions[2]] }).first;
-    expect(tapped(happened[0] + 20)).toEqual([FIRST + 20 - 90, FIRST + 20 + 90]);
+    // A tap says when it was at the latest, and the earliest one says most. Tapped the next morning: as if it was not.
+    const tapped = (...taps) => ask({ kickoff: KICKOFF, actions: actions.map((action, i) => ({ ...action, tap: taps[i] ?? null })) }).first;
+    expect(tapped(happened[0] + 20)).toEqual([planned.first[0], FIRST + 20 + 15]);
+    expect(tapped(happened[0] + 200, happened[1] + 60)).toEqual([planned.first[0], FIRST + 60 + 15]);
     expect(tapped(happened[0] + 40_000)).toEqual(planned.first);
+    expect(ask({ actions: [{ ...actions[0], tap: happened[0] + 20 }, actions[1], actions[2]] }).first).toEqual([FIRST + 35 - 600, FIRST + 35]);
     // A mark says where its half began, and about where the other did.
     const marked = ask({ marks: [{ action: 2, at: happened[2] }] });
     expect(marked.second).toEqual([SECOND, SECOND]);

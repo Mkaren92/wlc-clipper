@@ -34,8 +34,18 @@ const ELSEWHERE = steps(6);
 /** The first half kicks off this long after the planned time, and the second this long after that, in seconds. */
 const FIRST_KICK = [-60, 6 * 60];
 const SECOND_KICK = [61 * 60, 76 * 60];
-/** When an action was tapped says when it was to within this many seconds. A tap further off than the kick-offs allow was entered later. */
-const TAP_REACH = 90;
+/**
+ * The second half never kicks off sooner than this after the first: 45 minutes, the break and a minute
+ * added. With one goal in a half there is nothing else to tell it from a big chance two minutes later.
+ */
+const BETWEEN_KICKS = 61 * 60;
+/**
+ * An action is entered after it happened, never before, and often minutes after (2 to 5.5 on 2027-01-02, and
+ * one 43 minutes): so when it was tapped only says when it was at the latest. This many seconds are
+ * allowed for a time typed a little off. With no plan, it is looked for this far back.
+ */
+const TAP_EARLY = 15;
+const TAP_BACK = 10 * 60;
 /** The settings each question is asked with: an answer is sure only when all of them give it. */
 const WAYS = [
   { smooth: 10, wide: 30 },
@@ -240,12 +250,15 @@ export function kickoffs({ actions, kickoff, marks }) {
   for (const half of ['first', 'second']) {
     const marked = marks.filter((mark) => actions[mark.action].half === half).map((mark) => mark.at - clock(actions[mark.action]));
     const tapped = actions.filter((action) => action.half === half && Number.isFinite(action.tap)).map((action) => action.tap - clock(action))
-      .filter((at) => planned[half] === null || (at > planned[half][0] - TAP_REACH && at < planned[half][1] + TAP_REACH));
+      .filter((at) => planned[half] === null || (at > planned[half][0] && at < planned[half][1]));
     if (marked.length > 0) out[half] = [median(marked), median(marked)];
-    else if (tapped.length > 0) out[half] = [median(tapped) - TAP_REACH, median(tapped) + TAP_REACH];
+    else if (tapped.length > 0) {
+      const latest = Math.min(...tapped) + TAP_EARLY;
+      out[half] = planned[half] === null ? [latest - TAP_BACK, latest] : [planned[half][0], Math.min(planned[half][1], latest)];
+    }
   }
   // One half known by a mark says more of the other than the plan does.
-  const between = [SECOND_KICK[0], SECOND_KICK[1] - 60];
+  const between = [BETWEEN_KICKS, SECOND_KICK[1] - 60];
   const known = (half) => out[half] && (out[half][0] === out[half][1] || planned[half] === null);
   const tappedOrMarked = (half) => out[half] !== null && out[half] !== planned[half];
   if (known('first') && !tappedOrMarked('second')) out.second = [out.first[0] + between[0], out.first[1] + between[1]];
@@ -337,7 +350,11 @@ function fit({ loud, alike, actions, ranges, pins, length, reach, seed, halfTime
     for (let round = 0; round < 30; round++) {
       for (const half of halves) {
         if (fixedKick[half] === undefined) {
-          const [from, to] = ranges[half];
+          let [from, to] = ranges[half];
+          if (halves.length > 1) {
+            if (half === 'first') to = Math.max(from, Math.min(to, kick.second - steps(BETWEEN_KICKS)));
+            else from = Math.min(to, Math.max(from, kick.first + steps(BETWEEN_KICKS)));
+          }
           const sums = new Float32Array(to - from + 1);
           for (const i of inHalf[half]) {
             for (let s = 0; s < K; s++) {
